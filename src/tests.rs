@@ -2024,6 +2024,37 @@ mod team_create {
         wait(&mut [&mut h, &mut g], "edit after the freeze", |p| p[1].m.get(id).is_some_and(|o| o.pos.y == 9.0));
     }
 
+    /// A guest whose connection drops can rejoin with the same code and gets
+    /// the room as it is now (edits made while they were away included).
+    #[test]
+    fn dropped_guest_rejoins_with_the_same_code() {
+        let d = dir("rejoin");
+        let (mut hm, _, _) = host_map(&d);
+        let hs = Session::host(&mut hm, "H", [1, 1, 1], 0, false, d.join("host_cache")).unwrap();
+        let addr = format!("127.0.0.1:{}", hs.port);
+        let code = hs.code.clone();
+        let mut h = P::new(hs, hm);
+        let mut g = P::new(Session::join(&addr, &code, "G", [2, 2, 2], d.join("guest_cache")).unwrap(), Map::default());
+        wait(&mut [&mut h, &mut g], "join request", |p| p[0].s.pending.len() == 1);
+        let c = h.s.pending[0].conn;
+        h.s.approve(c, &h.m);
+        wait(&mut [&mut h, &mut g], "welcome", |p| p[1].s.welcomed);
+        // the connection drops
+        h.s.kick(c);
+        wait(&mut [&mut h, &mut g], "guest sees it", |p| p[1].s.ended.is_some());
+        // the room carries on without them
+        h.m.add(Object::brush(Shape::Box, Vec3::ONE, Vec3::new(9.0, 0.0, 0.0), [5; 3], Material::Wood));
+        let want = h.m.objects.len();
+        // rejoin: same code, approved again
+        let mut g = P::new(Session::join(&addr, &code, "G", [2, 2, 2], d.join("guest_cache")).unwrap(), Map::default());
+        wait(&mut [&mut h, &mut g], "second join request", |p| p[0].s.pending.len() == 1);
+        let c = h.s.pending[0].conn;
+        h.s.approve(c, &h.m);
+        wait(&mut [&mut h, &mut g], "back in with the current map", |p| p[1].s.welcomed && p[1].m.objects.len() == want);
+        let ids = |m: &Map| m.objects.iter().map(|o| o.id).collect::<Vec<_>>();
+        assert_eq!(ids(&g.m), ids(&h.m));
+    }
+
     /// A guest imports a Source map in the middle of a session: nobody gets
     /// dropped, and the host (and other guests) get every object, folder and
     /// texture, with each face's texture alignment intact.
@@ -4365,7 +4396,7 @@ pub(crate) mod bsp_import {
     }
 
     /// A 2x2 RGBA texture as a VTF 7.2 file.
-    fn tiny_vtf(w: u16, h: u16) -> Vec<u8> {
+    pub fn tiny_vtf(w: u16, h: u16) -> Vec<u8> {
         let mut v = b"VTF\0".to_vec();
         put_i(&mut v, 7);
         put_i(&mut v, 2);
@@ -5628,4 +5659,121 @@ fn runaway_plugins_hit_memory_limits() {
     let log = host.log[before..].join("\n");
     assert!(log.to_lowercase().contains("length") || log.to_lowercase().contains("size") || log.contains("too"), "the plugin's error is logged: {log}");
     let _ = std::fs::remove_file(&path);
+}
+
+// ---------------------------------------------------------------------------
+// Broken files never crash Anvil (a panic is a crash in the shipped build)
+// ---------------------------------------------------------------------------
+
+/// Randomly damaged copies of `good`: flipped bytes, cut short, grown.
+fn damaged(good: &[u8], rounds: usize, seed: u64) -> Vec<Vec<u8>> {
+    let mut s = seed | 1;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let mut out = Vec::new();
+    for r in 0..rounds {
+        let mut b = good.to_vec();
+        match r % 4 {
+            0 => b.truncate((next() as usize) % good.len().max(1)),
+            1 => b.extend((0..(next() % 64)).map(|_| next() as u8)),
+            _ => {}
+        }
+        for _ in 0..1 + r % 12 {
+            if b.is_empty() {
+                break;
+            }
+            let i = (next() as usize) % b.len();
+            b[i] = next() as u8;
+        }
+        out.push(b);
+    }
+    out
+}
+
+#[test]
+fn damaged_files_are_errors_not_crashes() {
+    let dir = out_dir("fuzz_files");
+    let mut models = ModelCache::default();
+    // a model in each format Anvil reads
+    let mut cube = Map::default();
+    cube.add(Object::brush(Shape::Box, Vec3::splat(2.0), Vec3::ZERO, [200; 3], Material::Wood));
+    let glb = crate::blender_export::scene_glb(&cube, &mut models, 1.0);
+    let obj = "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvn 0 0 1\nusemtl a\nf 1/1/1 2/2/1 3/3/1\nf 1/1/1 3/3/1 4/1/1\n";
+    std::fs::write(dir.join("m.mtl"), "newmtl a\nKd 1 1 1\nmap_Kd t.png\nmap_d t.png\n").unwrap();
+    let mut stl = vec![0u8; 80];
+    stl.extend(1u32.to_le_bytes());
+    for f in [0.0f32, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        stl.extend(f.to_le_bytes());
+    }
+    stl.extend([0, 0]);
+    let tri: Vec<u8> = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+    std::fs::write(dir.join("scene.bin"), &tri).unwrap();
+    let gltf = serde_json::json!({
+        "asset": { "version": "2.0" }, "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": [{ "mesh": 0, "children": [0] }],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }],
+        "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }, { "bufferView": 0, "componentType": 5123, "count": 3, "type": "SCALAR" }],
+        "bufferViews": [{ "buffer": 0, "byteLength": 36 }], "buffers": [{ "uri": "scene.bin", "byteLength": 36 }]
+    })
+    .to_string();
+    let cases: Vec<(&str, Vec<u8>)> = vec![("m.glb", glb), ("m.obj", obj.as_bytes().to_vec()), ("m.stl", stl), ("m.gltf", gltf.into_bytes())];
+    for (name, good) in &cases {
+        let p = dir.join(name);
+        std::fs::write(&p, good).unwrap();
+        assert!(crate::mesh::load_model(&p.to_string_lossy()).is_ok(), "{name} loads as made");
+        for (i, bad) in damaged(good, 300, 0x51ed_2701 ^ name.len() as u64).into_iter().enumerate() {
+            std::fs::write(&p, &bad).unwrap();
+            let _ = crate::mesh::load_model(&p.to_string_lossy());
+            let _ = i;
+        }
+    }
+    // Source textures and materials
+    let vtf = bsp_import::tiny_vtf(4, 4);
+    assert!(crate::source::decode_vtf(&vtf, 1024).is_ok());
+    for bad in damaged(&vtf, 400, 7) {
+        let _ = crate::source::decode_vtf(&bad, 1024);
+    }
+    let vmt = b"\"VertexLitGeneric\"\n{\n\t\"$basetexture\" \"a/b\"\n\t\"$alphatest\" \"1\"\n\tproxies { Sine { resultVar \"$alpha\" } }\n}\n".to_vec();
+    for bad in damaged(&vmt, 300, 11) {
+        let _ = crate::source::parse_vmt(&String::from_utf8_lossy(&bad));
+    }
+    // archives: GMA and VPK headers that lie about sizes and counts
+    for (name, magic) in [("x.gma", b"GMAD".to_vec()), ("x_dir.vpk", 0x55aa_1234u32.to_le_bytes().to_vec())] {
+        let mut good = magic.clone();
+        good.extend((0..256u32).map(|i| (i * 7) as u8));
+        let p = dir.join(name);
+        for bad in damaged(&good, 200, 13) {
+            std::fs::write(&p, &bad).unwrap();
+            if name.ends_with(".gma") {
+                let _ = crate::source::Gma::open(&p);
+            } else {
+                let _ = crate::source::Vpk::open(&p);
+            }
+        }
+    }
+    // models (MDL / VVD / VTX): garbage behind each name
+    for (i, bad) in damaged(&[b"IDST".as_slice(), &[0u8; 400]].concat(), 200, 17).into_iter().enumerate() {
+        let read = |r: &str| -> Option<Vec<u8>> {
+            if r.ends_with(".mdl") {
+                Some(bad.clone())
+            } else {
+                Some(bad.iter().rev().cloned().collect())
+            }
+        };
+        let _ = crate::source::load_mdl(&read, "models/x.mdl");
+        let _ = i;
+    }
+    // maps: a broken .anvil is an error message
+    let mut m = Map::default();
+    m.add(Object::brush(Shape::Box, Vec3::ONE, Vec3::ZERO, [1, 2, 3], Material::Plastic));
+    let p = dir.join("m.anvil");
+    m.save(&p).unwrap();
+    let good = std::fs::read(&p).unwrap();
+    for bad in damaged(&good, 300, 19) {
+        std::fs::write(&p, &bad).unwrap();
+        let _ = Map::load(&p);
+    }
 }

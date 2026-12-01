@@ -18,6 +18,11 @@ pub(crate) struct TeamUi {
     pub pending_seen: usize,
     /// A room-code search in progress (the code, and where the answer comes).
     finding: Option<(String, std::sync::mpsc::Receiver<Result<std::net::SocketAddr, String>>)>,
+    /// How this PC last joined a room (false: by room code, true: by
+    /// address), to offer Rejoin when the connection drops.
+    last_join: Option<bool>,
+    /// The last session ended without you leaving it: offer Rejoin.
+    can_rejoin: bool,
 }
 
 enum Act {
@@ -93,8 +98,14 @@ impl AnvilApp {
             self.dirty = true;
         }
         if let Some(why) = ended {
+            let guest = self.team.as_ref().is_some_and(|s| !s.host);
             team::end_ranges(&mut self.map);
             self.team = None;
+            // dropped (not left on purpose): the Team window offers Rejoin
+            self.team_ui.can_rejoin = guest && why != "You left the session.";
+            if self.team_ui.can_rejoin {
+                self.team_ui.open = true;
+            }
             self.team_ui.message = why.clone();
             self.status = why;
             return;
@@ -269,6 +280,16 @@ impl AnvilApp {
             ui.separator();
             match &self.team {
                 None => {
+                    if let (true, Some(by_addr)) = (self.team_ui.can_rejoin, self.team_ui.last_join) {
+                        ui.horizontal(|ui| {
+                            let code = crate::room::normalize(&self.team_ui.join_code).map(|c| pretty_code(&c)).unwrap_or_default();
+                            if ui.button(RichText::new(format!("Rejoin {code}")).strong()).on_hover_text("Connect to the same room again (you get the room's current map)").clicked() {
+                                act = Some(if by_addr { Act::JoinAddr } else { Act::Join });
+                            }
+                            ui.label(RichText::new("The connection to the room dropped.").weak());
+                        });
+                        ui.separator();
+                    }
                     ui.label(RichText::new("Create a room").strong());
                     ui.label(RichText::new("You get a room code to send your friends, and you click Allow for each one who knocks.").small().weak());
                     if ui.button("Create room").clicked() {
@@ -411,7 +432,7 @@ impl AnvilApp {
             }
             if !self.team_ui.message.is_empty() {
                 ui.separator();
-                ui.label(RichText::new(&self.team_ui.message).color(Color32::from_rgb(255, 170, 60)));
+                ui.label(RichText::new(&self.team_ui.message).color(ui.visuals().warn_fg_color));
             }
         });
         if !open {
@@ -445,6 +466,8 @@ impl AnvilApp {
                     let _ = tx.send(crate::room::find(&c2, &targets, &crate::room::PORTS, std::time::Duration::from_secs(4)));
                 });
                 self.team_ui.finding = Some((code, rx));
+                self.team_ui.last_join = Some(false);
+                self.team_ui.can_rejoin = false;
             }
             Act::JoinAddr => {
                 self.settings.team_name = team::clean_name(&self.settings.team_name);
@@ -453,12 +476,17 @@ impl AnvilApp {
                     return;
                 }
                 match Session::join(&self.settings.team_join_addr, &self.team_ui.join_code, &self.settings.team_name, self.settings.team_color, team::default_cache_dir()) {
-                    Ok(s) => self.team = Some(s),
+                    Ok(s) => {
+                        self.team = Some(s);
+                        self.team_ui.last_join = Some(true);
+                        self.team_ui.can_rejoin = false;
+                    }
                     Err(e) => self.team_ui.message = e,
                 }
                 let _ = self.settings.save();
             }
             Act::Leave => {
+                self.team_ui.can_rejoin = false;
                 if let Some(mut s) = self.team.take() {
                     s.leave(if s.host { "The host stopped the session." } else { "left" });
                     team::end_ranges(&mut self.map);
