@@ -20,14 +20,40 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 pub enum Child {
-    SpecialMesh { mesh_type: u32, mesh_id: Option<String>, scale: Vec3 },
-    PointLight { range: f32, brightness: f32, color: [u8; 3] },
-    StringValue { name: String, value: String },
+    SpecialMesh {
+        mesh_type: u32,
+        mesh_id: Option<String>,
+        scale: Vec3,
+    },
+    PointLight {
+        range: f32,
+        brightness: f32,
+        color: [u8; 3],
+    },
+    StringValue {
+        name: String,
+        value: String,
+    },
     /// face: NormalId (0 Right, 1 Top, 2 Back, 3 Left, 4 Bottom, 5 Front)
-    Texture { face: u32, id: String, su: f32, sv: f32, ou: f32, ov: f32, tint: [u8; 3] },
-    Decal { face: u32, id: String, transparency: f32 },
+    Texture {
+        face: u32,
+        id: String,
+        su: f32,
+        sv: f32,
+        ou: f32,
+        ov: f32,
+        tint: [u8; 3],
+    },
+    Decal {
+        face: u32,
+        id: String,
+        transparency: f32,
+    },
     ProximityPrompt(crate::map::PromptSpec),
-    Script { name: String, source: String },
+    Script {
+        name: String,
+        source: String,
+    },
 }
 
 pub struct Part {
@@ -49,10 +75,27 @@ pub struct Part {
 
 pub enum Node {
     Part(Part),
-    Model { name: String, children: Vec<Node> },
-    MaterialVariant { name: String, base: Material, color_id: String, normal_id: String, roughness_id: String, metalness_id: String, studs: f32 },
+    Model {
+        name: String,
+        children: Vec<Node>,
+    },
+    MaterialVariant {
+        name: String,
+        base: Material,
+        color_id: String,
+        normal_id: String,
+        roughness_id: String,
+        metalness_id: String,
+        studs: f32,
+    },
     /// A model uploaded through Open Cloud, inserted with InsertService (Luau only).
-    Insert { name: String, asset_id: String, pos: Vec3, rot: Mat3, scale: f32 },
+    Insert {
+        name: String,
+        asset_id: String,
+        pos: Vec3,
+        rot: Mat3,
+        scale: f32,
+    },
 }
 
 const MESH_SPHERE: u32 = 3;
@@ -295,23 +338,13 @@ impl Ctx<'_> {
             }
             Kind::Prop { model, scale, roblox_mesh_id } => {
                 let entry = self.settings.model_library.iter().find(|m| m.path == *model);
-                let mesh_id = if roblox_mesh_id.trim().is_empty() {
-                    entry.map(|m| m.roblox_mesh_id.clone()).unwrap_or_default()
-                } else {
-                    roblox_mesh_id.clone()
-                };
+                let mesh_id = if roblox_mesh_id.trim().is_empty() { entry.map(|m| m.roblox_mesh_id.clone()).unwrap_or_default() } else { roblox_mesh_id.clone() };
                 let model_id = entry.map(|m| m.roblox_model_id.clone()).unwrap_or_default();
                 let (mn, mx) = cache.get(model).map(|m| m.bounds()).unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
                 let center = (mn + mx) * 0.5 * *scale;
                 let size = ((mx - mn) * *scale).abs().max(Vec3::splat(0.05));
                 if mesh_id.trim().is_empty() && !model_id.trim().is_empty() {
-                    out.push(Node::Insert {
-                        name: o.name.clone(),
-                        asset_id: model_id.trim().to_string(),
-                        pos: (o.pos + rot * center) * s,
-                        rot,
-                        scale: scale.x,
-                    });
+                    out.push(Node::Insert { name: o.name.clone(), asset_id: model_id.trim().to_string(), pos: (o.pos + rot * center) * s, rot, scale: scale.x });
                 } else {
                     let mut p = self.part(o, "Part", size, o.pos + rot * center, rot);
                     p.shape = Some(1);
@@ -550,13 +583,7 @@ impl Xml {
         let _ = writeln!(self.out, "<Color3uint8 name=\"{n}\">{v}</Color3uint8>");
     }
     fn color3(&mut self, n: &str, c: [u8; 3]) {
-        let _ = writeln!(
-            self.out,
-            "<Color3 name=\"{n}\"><R>{}</R><G>{}</G><B>{}</B></Color3>",
-            c[0] as f32 / 255.0,
-            c[1] as f32 / 255.0,
-            c[2] as f32 / 255.0
-        );
+        let _ = writeln!(self.out, "<Color3 name=\"{n}\"><R>{}</R><G>{}</G><B>{}</B></Color3>", c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
     }
     fn content(&mut self, n: &str, url: Option<&str>) {
         match url.filter(|u| !u.trim().is_empty()) {
@@ -801,21 +828,7 @@ fn lua_str(s: &str) -> String {
 
 fn lua_cframe(p: Vec3, rot: Mat3) -> String {
     let r = |row: usize, col: usize| rot.col(col)[row];
-    format!(
-        "CFrame.new({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
-        p.x,
-        p.y,
-        p.z,
-        r(0, 0),
-        r(0, 1),
-        r(0, 2),
-        r(1, 0),
-        r(1, 1),
-        r(1, 2),
-        r(2, 0),
-        r(2, 1),
-        r(2, 2)
-    )
+    format!("CFrame.new({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})", p.x, p.y, p.z, r(0, 0), r(0, 1), r(0, 2), r(1, 0), r(1, 1), r(1, 2), r(2, 0), r(2, 1), r(2, 2))
 }
 
 fn lua_node(out: &mut String, n: &Node, parent: &str, depth: usize) {
@@ -914,12 +927,7 @@ fn lua_node(out: &mut String, n: &Node, parent: &str, depth: usize) {
                         );
                     }
                     Child::StringValue { name, value } => {
-                        let _ = writeln!(
-                            out,
-                            "local sv = Instance.new(\"StringValue\")\nsv.Name = {}\nsv.Value = {}\nsv.Parent = p",
-                            lua_str(name),
-                            lua_str(value)
-                        );
+                        let _ = writeln!(out, "local sv = Instance.new(\"StringValue\")\nsv.Name = {}\nsv.Value = {}\nsv.Parent = p", lua_str(name), lua_str(value));
                     }
                     Child::Texture { face, id, su, sv, ou, ov, tint } => {
                         let _ = writeln!(

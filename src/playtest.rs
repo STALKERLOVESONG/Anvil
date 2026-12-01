@@ -2,10 +2,10 @@
 //! 16 studs/s walk, 50 studs/s jump, 196.2 studs/s^2 gravity) that collides
 //! with the level so you can check scale.
 
-use std::sync::Arc;
 use crate::mesh::WorldMesh;
 use crate::view3d::Camera;
 use glam::{Vec2, Vec3};
+use std::sync::Arc;
 
 struct Collider {
     min: Vec3,
@@ -78,16 +78,7 @@ impl Play {
         let colliders = scene
             .iter()
             .filter(|w| w.solid)
-            .map(|w| Collider {
-                min: w.min,
-                max: w.max,
-                tris: w
-                    .mesh
-                    .tris
-                    .iter()
-                    .map(|t| [w.pos[t[0] as usize], w.pos[t[1] as usize], w.pos[t[2] as usize]])
-                    .collect(),
-            })
+            .map(|w| Collider { min: w.min, max: w.max, tris: w.mesh.tris.iter().map(|t| [w.pos[t[0] as usize], w.pos[t[1] as usize], w.pos[t[2] as usize]]).collect() })
             .collect();
         Play { pos: spawn, vel: Vec3::ZERO, yaw, pitch: 0.0, grounded: false, spawn, s: units_per_stud, colliders }
     }
@@ -138,13 +129,7 @@ impl Play {
             for off in offsets {
                 let mut c = self.pos + Vec3::Y * off;
                 for col in &self.colliders {
-                    if c.x < col.min.x - r
-                        || c.y < col.min.y - r
-                        || c.z < col.min.z - r
-                        || c.x > col.max.x + r
-                        || c.y > col.max.y + r
-                        || c.z > col.max.z + r
-                    {
+                    if c.x < col.min.x - r || c.y < col.min.y - r || c.z < col.min.z - r || c.x > col.max.x + r || c.y > col.max.y + r || c.z > col.max.z + r {
                         continue;
                     }
                     for t in &col.tris {

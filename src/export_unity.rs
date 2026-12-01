@@ -13,10 +13,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 fn sanitize(s: &str) -> String {
-    let out: String = s
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-        .collect();
+    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     if out.is_empty() {
         "object".into()
     } else {
@@ -77,12 +74,7 @@ pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: 
             .iter()
             .map(|t| {
                 let stem = Path::new(&t.image).file_stem().and_then(|s| s.to_str()).unwrap_or("tex").to_string();
-                let key = format!(
-                    "{}_{}{}",
-                    sanitize(&stem),
-                    fnv(&format!("{}|{:?}|{}", t.image, t.tint, t.metallic)) % 100_000,
-                    if decal { "_decal" } else { "" }
-                );
+                let key = format!("{}_{}{}", sanitize(&stem), fnv(&format!("{}|{:?}|{}", t.image, t.tint, t.metallic)) % 100_000, if decal { "_decal" } else { "" });
                 let mut def = TextureDef::new(stem, t.image.clone());
                 def.normal_map = t.normal.clone();
                 def.metallic = t.metallic;
@@ -171,8 +163,7 @@ pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: 
         let c = m.color; // textured materials carry their tint here
         let (r, g, b) = (c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
         let _ = writeln!(mtl, "\nnewmtl {name}\nKa 0 0 0\nKd {r:.4} {g:.4} {b:.4}");
-        let metal = m.tex.as_ref().is_some_and(|t| t.metallic)
-            || matches!(m.material, Material::Metal | Material::Foil | Material::DiamondPlate | Material::CorrodedMetal);
+        let metal = m.tex.as_ref().is_some_and(|t| t.metallic) || matches!(m.material, Material::Metal | Material::Foil | Material::DiamondPlate | Material::CorrodedMetal);
         let spec = if metal || matches!(m.material, Material::Glass | Material::Ice) { 0.6 } else { 0.08 };
         let _ = writeln!(mtl, "Ks {spec} {spec} {spec}\nNs 40");
         if metal {
@@ -213,11 +204,7 @@ pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: 
 /// Editor script that adds a menu item creating lights and spawn points.
 fn entity_script(map: &Map, settings: &Settings, stem: &str) -> Option<String> {
     let s = settings.unity_scale;
-    let ents: Vec<_> = map
-        .objects
-        .iter()
-        .filter(|o| !o.hidden && matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Teleport { .. } | Kind::Target {}))
-        .collect();
+    let ents: Vec<_> = map.objects.iter().filter(|o| !o.hidden && matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Teleport { .. } | Kind::Target {})).collect();
     if ents.is_empty() {
         return None;
     }

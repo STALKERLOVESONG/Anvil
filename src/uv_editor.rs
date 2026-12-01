@@ -81,7 +81,11 @@ pub(crate) struct UvEditor {
 // ---------------------------------------------------------------------------
 
 fn nz(x: f32) -> f32 {
-    if x.abs() < 1e-4 { 1.0 } else { x }
+    if x.abs() < 1e-4 {
+        1.0
+    } else {
+        x
+    }
 }
 
 /// Tile size in studs for these settings.
@@ -140,12 +144,7 @@ pub fn fit_params(obj: &Object, face: Option<usize>, t: &TextureDef, cur: &TexPa
     }
     let size = b - a;
     let ts = tile(t, &base);
-    Some(TexParams {
-        scale: Vec2::new(if size.x > 1e-4 { size.x } else { 1.0 }, if size.y > 1e-4 { size.y } else { 1.0 }),
-        offset: -a * ts,
-        rotation: 0.0,
-        tint: cur.tint,
-    })
+    Some(TexParams { scale: Vec2::new(if size.x > 1e-4 { size.x } else { 1.0 }, if size.y > 1e-4 { size.y } else { 1.0 }), offset: -a * ts, rotation: 0.0, tint: cur.tint })
 }
 
 /// Slide the texture by `delta` (in UV units as shown).
@@ -181,7 +180,11 @@ pub fn rotated(t: &TextureDef, p0: &TexParams, pivot: Vec2, deg: f32) -> TexPara
 }
 
 fn snap_to(x: f32, step: f32) -> f32 {
-    if step > 0.0 { (x / step).round() * step } else { x }
+    if step > 0.0 {
+        (x / step).round() * step
+    } else {
+        x
+    }
 }
 
 /// Offsets on 1/8 tiles, scales on 1/8 steps, rotation on 15 degrees.
@@ -206,7 +209,13 @@ pub fn snapped(t: &TextureDef, p: TexParams, what: char) -> TexParams {
 
 fn norm_deg(d: f32) -> f32 {
     let r = d % 360.0;
-    if r > 180.0 { r - 360.0 } else if r <= -180.0 { r + 360.0 } else { r }
+    if r > 180.0 {
+        r - 360.0
+    } else if r <= -180.0 {
+        r + 360.0
+    } else {
+        r
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -401,7 +410,11 @@ impl AnvilApp {
                 let np = match d.handle {
                     Handle::Move => {
                         let np = moved(&td, &d.p0, cur - d.start);
-                        if free { np } else { snapped(&td, np, 'm') }
+                        if free {
+                            np
+                        } else {
+                            snapped(&td, np, 'm')
+                        }
                     }
                     Handle::Scale(sign) => {
                         let (a0, a1) = (d.start - d.pivot, cur - d.pivot);
@@ -436,7 +449,13 @@ impl AnvilApp {
         if resp.drag_stopped() {
             self.uv.drag = None;
         }
-        ui.label(RichText::new("Drag inside: move · corners: scale (Shift = even) · ring: rotate · Ctrl: no snap · scroll: zoom. In the 3D view, Alt+drag a face slides its texture, Alt+Shift+drag turns it.").small().weak());
+        ui.label(
+            RichText::new(
+                "Drag inside: move · corners: scale (Shift = even) · ring: rotate · Ctrl: no snap · scroll: zoom. In the 3D view, Alt+drag a face slides its texture, Alt+Shift+drag turns it.",
+            )
+            .small()
+            .weak(),
+        );
 
         // --- buttons + numbers ---
         let mut np: Option<TexParams> = None;

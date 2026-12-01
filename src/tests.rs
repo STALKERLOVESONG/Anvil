@@ -46,23 +46,13 @@ fn sample_map() -> Map {
     let mut map = Map::default();
     map.name = "Sample".into();
     for (i, shape) in Shape::ALL.into_iter().enumerate() {
-        let mut o = Object::new(
-            Kind::Brush { shape, size: Vec3::new(4.0, 6.0, 8.0), steps: 4, holes: Vec::new() },
-            Vec3::new(i as f32 * 10.0, 3.0, 0.0),
-            [200, 100, 50],
-            Material::Brick,
-        );
+        let mut o = Object::new(Kind::Brush { shape, size: Vec3::new(4.0, 6.0, 8.0), steps: 4, holes: Vec::new() }, Vec3::new(i as f32 * 10.0, 3.0, 0.0), [200, 100, 50], Material::Brick);
         o.rot.y = 30.0;
         map.add(o);
     }
     map.add(Object::new(Kind::Light { range: 20.0, brightness: 2.0 }, Vec3::new(0.0, 8.0, 0.0), [255, 240, 200], Material::Neon));
     map.add(Object::new(Kind::Spawn { size: Vec3::new(6.0, 1.0, 6.0) }, Vec3::new(0.0, 0.5, 10.0), [90, 200, 110], Material::SmoothPlastic));
-    map.add(Object::new(
-        Kind::Prop { model: "missing_model.obj".into(), scale: Vec3::ONE, roblox_mesh_id: "1234567".into() },
-        Vec3::new(0.0, 0.0, -10.0),
-        [255, 255, 255],
-        Material::Plastic,
-    ));
+    map.add(Object::new(Kind::Prop { model: "missing_model.obj".into(), scale: Vec3::ONE, roblox_mesh_id: "1234567".into() }, Vec3::new(0.0, 0.0, -10.0), [255, 255, 255], Material::Plastic));
     map
 }
 
@@ -102,10 +92,7 @@ fn wedge_pairs_rebuild_the_triangle() {
     // Each wedge's sloped profile, in our WedgePart convention (tall side at +Z),
     // must lie inside the source triangle and together cover its area. This
     // checks our wedge orientation against the classic Roblox triangle method.
-    let tris = [
-        [Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 7.0, 2.0)],
-        [Vec3::new(1.0, 2.0, 3.0), Vec3::new(-4.0, 5.0, 1.0), Vec3::new(2.0, -3.0, 6.0)],
-    ];
+    let tris = [[Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 7.0, 2.0)], [Vec3::new(1.0, 2.0, 3.0), Vec3::new(-4.0, 5.0, 1.0), Vec3::new(2.0, -3.0, 6.0)]];
     let wedge = unit_wedge();
     for t in tris {
         let area = (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5;
@@ -143,10 +130,14 @@ fn concave_footprint_triangulates_and_extrudes() {
     assert!((area - 48.0).abs() < 1e-3, "top area {area} (must be +Y facing and cover the L)");
     // every face points away from the solid (check against the prism's side midpoint direction)
     let m = polymesh::poly_trimesh(&verts, &faces);
-    let total_vol: f32 = m.tris.iter().map(|t| {
-        let (a, b, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
-        a.dot(b.cross(c)) / 6.0
-    }).sum();
+    let total_vol: f32 = m
+        .tris
+        .iter()
+        .map(|t| {
+            let (a, b, c) = (m.pos[t[0] as usize], m.pos[t[1] as usize], m.pos[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum();
     assert!((total_vol - 96.0).abs() < 1e-2, "signed volume {total_vol} (positive = outward winding)");
 
     // extruding the top face keeps the mesh closed and adds 6 side quads
@@ -154,10 +145,14 @@ fn concave_footprint_triangulates_and_extrudes() {
     polymesh::extrude(&mut v, &mut f, &[0], 3.0);
     assert_eq!(f.len(), faces.len() + 6);
     let m2 = polymesh::poly_trimesh(&v, &f);
-    let vol2: f32 = m2.tris.iter().map(|t| {
-        let (a, b, c) = (m2.pos[t[0] as usize], m2.pos[t[1] as usize], m2.pos[t[2] as usize]);
-        a.dot(b.cross(c)) / 6.0
-    }).sum();
+    let vol2: f32 = m2
+        .tris
+        .iter()
+        .map(|t| {
+            let (a, b, c) = (m2.pos[t[0] as usize], m2.pos[t[1] as usize], m2.pos[t[2] as usize]);
+            a.dot(b.cross(c)) / 6.0
+        })
+        .sum();
     assert!((vol2 - 48.0 * 5.0).abs() < 1e-2, "extruded volume {vol2}");
 }
 
@@ -374,7 +369,11 @@ fn renders_textured_scene() {
     normal.save(dir.join("normal.png")).unwrap();
     let paper = image::RgbaImage::from_fn(64, 64, |x, y| {
         let d = ((x as f32 - 32.0).powi(2) + (y as f32 - 32.0).powi(2)).sqrt();
-        if d < 28.0 { image::Rgba([30, 30, 30, 255]) } else { image::Rgba([0, 0, 0, 0]) }
+        if d < 28.0 {
+            image::Rgba([30, 30, 30, 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
     });
     paper.save(dir.join("paper.png")).unwrap();
 
@@ -730,7 +729,8 @@ mod source_content {
         let mut map = Map::default();
         map.add(Object::brush(Shape::Box, Vec3::new(20.0, 1.0, 20.0), Vec3::new(0.0, -0.5, 0.0), [110, 112, 118], Material::Slate));
         for (i, x) in [-2.5f32, 0.0, 2.5].iter().enumerate() {
-            let mut p = Object::new(Kind::Prop { model: obj.to_string_lossy().to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::new(*x, 0.0, 0.0), [255, 255, 255], Material::Metal);
+            let mut p =
+                Object::new(Kind::Prop { model: obj.to_string_lossy().to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::new(*x, 0.0, 0.0), [255, 255, 255], Material::Metal);
             p.rot.y = i as f32 * 40.0;
             map.add(p);
         }
@@ -766,11 +766,7 @@ fn package_round_trip_works_on_another_pc() {
     image::RgbaImage::from_pixel(8, 8, image::Rgba([128, 128, 255, 255])).save(src.join("bricks_n.png")).unwrap();
     image::RgbaImage::from_pixel(8, 8, image::Rgba([30, 200, 30, 255])).save(src.join("tex").join("crate.png")).unwrap();
     std::fs::write(src.join("crate.mtl"), "newmtl wood\nKd 1 1 1\nmap_Kd tex/crate.png\n").unwrap();
-    std::fs::write(
-        src.join("crate.obj"),
-        "mtllib crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl wood\nf 1/1/1 2/2/1 3/3/1\n",
-    )
-    .unwrap();
+    std::fs::write(src.join("crate.obj"), "mtllib crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl wood\nf 1/1/1 2/2/1 3/3/1\n").unwrap();
     let mut map = Map::default();
     map.name = "shared".into();
     let mut t = TextureDef::new("bricks".into(), src.join("bricks.png").to_string_lossy().to_string());
@@ -872,7 +868,13 @@ fn bench_heavy_scene() {
     map.add(floor);
     for i in 0..30 {
         for j in 0..30 {
-            let mut o = Object::brush(if (i + j) % 5 == 0 { Shape::Cylinder } else { Shape::Box }, Vec3::new(3.0, 6.0, 3.0), Vec3::new(i as f32 * 8.0 - 120.0, 3.0, j as f32 * 8.0 - 120.0), [255, 255, 255], Material::Brick);
+            let mut o = Object::brush(
+                if (i + j) % 5 == 0 { Shape::Cylinder } else { Shape::Box },
+                Vec3::new(3.0, 6.0, 3.0),
+                Vec3::new(i as f32 * 8.0 - 120.0, 3.0, j as f32 * 8.0 - 120.0),
+                [255, 255, 255],
+                Material::Brick,
+            );
             if (i + j) % 2 == 0 {
                 o.texture = Some(tex);
             }
@@ -938,7 +940,16 @@ fn bench_heavy_scene() {
     }
     let high = t.elapsed() / frames;
     println!("BENCH lighting 1280x720: medium {medium:?}, high {high:?}");
-    println!("BENCH objects={} | scene rebuild {:?} | cached scene {:?} | render 1280x720: {:?} all cores vs {:?} one core | whole-map clone {:?} | team sync tick {:?}", map.objects.len(), full, cached, multi, single, clone, tick);
+    println!(
+        "BENCH objects={} | scene rebuild {:?} | cached scene {:?} | render 1280x720: {:?} all cores vs {:?} one core | whole-map clone {:?} | team sync tick {:?}",
+        map.objects.len(),
+        full,
+        cached,
+        multi,
+        single,
+        clone,
+        tick
+    );
     let (w, h, px) = r.pixels();
     image::RgbaImage::from_raw(w as u32, h as u32, px.to_vec()).unwrap().save(dir.join("bench.png")).unwrap();
 }
@@ -1093,7 +1104,14 @@ mod faces_and_views {
         let dir = out_dir("faces_export");
         let (mut map, a, b) = textures(&dir);
         map.add(Object::brush(Shape::Box, Vec3::new(40.0, 1.0, 30.0), Vec3::new(0.0, -0.5, 0.0), [110, 112, 118], Material::Slate));
-        let walls = crate::building::house_walls(&[Vec3::new(-10.0, 0.0, -8.0), Vec3::new(10.0, 0.0, -8.0), Vec3::new(10.0, 0.0, 8.0), Vec3::new(-10.0, 0.0, 8.0)], 1.0, 8.0, 0.0, [255, 255, 255], Material::Brick);
+        let walls = crate::building::house_walls(
+            &[Vec3::new(-10.0, 0.0, -8.0), Vec3::new(10.0, 0.0, -8.0), Vec3::new(10.0, 0.0, 8.0), Vec3::new(-10.0, 0.0, 8.0)],
+            1.0,
+            8.0,
+            0.0,
+            [255, 255, 255],
+            Material::Brick,
+        );
         for mut w in walls {
             w.texture = Some(a);
             *w.face_tex_mut(2) = Some(FaceTex { texture: Some(b), params: TexParams { tint: [220, 60, 50], ..TexParams::default() }, uv: None });
@@ -1421,11 +1439,7 @@ mod team_create {
         let secret = elsewhere.join("secret.png");
         image::RgbaImage::from_pixel(2, 2, image::Rgba([1, 2, 3, 255])).save(&secret).unwrap();
         std::fs::write(pack.join("models").join("barrel.mtl"), format!("newmtl wood\nKd 1 1 1\nmap_Kd ../textures/wood.png\nmap_Bump {}\n", secret.display())).unwrap();
-        std::fs::write(
-            pack.join("models").join("barrel.obj"),
-            "mtllib barrel.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl wood\nf 1/1 2/2 3/3\n",
-        )
-        .unwrap();
+        std::fs::write(pack.join("models").join("barrel.obj"), "mtllib barrel.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl wood\nf 1/1 2/2 3/3\n").unwrap();
         let model = pack.join("models").join("barrel.obj").to_string_lossy().to_string();
         let mut hm = Map::default();
         hm.add(Object::new(Kind::Prop { model: model.clone(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [255; 3], Material::Wood));
@@ -1542,7 +1556,13 @@ mod team_create {
         // and a received .gltf may only point at those files
         let files = vec![("x_mesh.bin".to_string(), vec![0u8; 4])];
         assert!(check_gltf(br#"{"buffers":[{"uri":"x_mesh.bin","byteLength":4}]}"#, &files).is_ok());
-        for bad in [r#"{"buffers":[{"uri":"../../secret.bin"}]}"#, r#"{"images":[{"uri":"C:/Users/me/a.png"}]}"#, r#"{"images":[{"uri":"other.png"}]}"#, r#"{"buffers":[{"uri":"\\\\pc\\share\\a.bin"}]}"#, "MZ"] {
+        for bad in [
+            r#"{"buffers":[{"uri":"../../secret.bin"}]}"#,
+            r#"{"images":[{"uri":"C:/Users/me/a.png"}]}"#,
+            r#"{"images":[{"uri":"other.png"}]}"#,
+            r#"{"buffers":[{"uri":"\\\\pc\\share\\a.bin"}]}"#,
+            "MZ",
+        ] {
             assert!(check_gltf(bad.as_bytes(), &files).is_err(), "{bad}");
         }
     }
@@ -1652,7 +1672,16 @@ mod team_create {
             let mine = crate::mesh::load_model(&local.to_string_lossy()).unwrap();
             let tex: Vec<&String> = mine.materials.iter().filter(|t| !t.is_empty()).collect();
             let size: u64 = std::fs::read_dir(local.parent().unwrap()).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
-            println!("REAL {}: {} tris (host {}), {} textured materials (host {}), {} KB sent (file {} KB)", m.rsplit(['/', '\\']).next().unwrap(), mine.tris.len(), theirs.tris.len(), tex.len(), theirs.materials.iter().filter(|t| !t.is_empty()).count(), size / 1024, std::fs::metadata(m).unwrap().len() / 1024);
+            println!(
+                "REAL {}: {} tris (host {}), {} textured materials (host {}), {} KB sent (file {} KB)",
+                m.rsplit(['/', '\\']).next().unwrap(),
+                mine.tris.len(),
+                theirs.tris.len(),
+                tex.len(),
+                theirs.materials.iter().filter(|t| !t.is_empty()).count(),
+                size / 1024,
+                std::fs::metadata(m).unwrap().len() / 1024
+            );
             assert_eq!(mine.tris.len(), theirs.tris.len());
             assert_eq!(tex.len(), theirs.materials.iter().filter(|t| !t.is_empty()).count());
             assert!(tex.iter().all(|t| image::image_dimensions(t).is_ok()));
@@ -2163,9 +2192,7 @@ fn far_grid_fades_out_instead_of_shimmering() {
     r.render(&ctx, rect, &cam, &opts, &[], &[], &HashMap::new(), &mut crate::texture::TexCache::default());
     let (w, h, px) = r.pixels();
     // how far each row is from the background, on average
-    let row_diff = |y: usize| -> f32 {
-        (0..w).map(|x| (0..3).map(|c| (px[(y * w + x) * 4 + c] as f32 - bg[c] as f32).abs()).sum::<f32>()).sum::<f32>() / w as f32
-    };
+    let row_diff = |y: usize| -> f32 { (0..w).map(|x| (0..3).map(|c| (px[(y * w + x) * 4 + c] as f32 - bg[c] as f32).abs()).sum::<f32>()).sum::<f32>() / w as f32 };
     image::RgbaImage::from_raw(w as u32, h as u32, px.to_vec()).unwrap().save(out_dir("grid").join("grid.png")).unwrap();
     let horizon = (0..h).rev().find(|y| row_diff(*y) < 0.5).unwrap_or(0);
     let near = row_diff(h - 5);
@@ -2649,9 +2676,7 @@ mod security_and_updates {
 #[test]
 fn mesh_booleans_have_the_right_volume() {
     use crate::mesh_csg::*;
-    let vol = |polys: &[Vec<Vec3>]| -> f32 {
-        polys.iter().map(|p| (1..p.len() - 1).map(|i| p[0].dot(p[i].cross(p[i + 1])) / 6.0).sum::<f32>()).sum()
-    };
+    let vol = |polys: &[Vec<Vec3>]| -> f32 { polys.iter().map(|p| (1..p.len() - 1).map(|i| p[0].dot(p[i].cross(p[i + 1])) / 6.0).sum::<f32>()).sum() };
     let mut models = ModelCache::default();
     let a = Object::brush(Shape::Box, Vec3::splat(2.0), Vec3::ZERO, [0; 3], Material::Plastic);
     let b = Object::brush(Shape::Box, Vec3::splat(2.0), Vec3::new(1.0, 0.5, 0.0), [0; 3], Material::Plastic);
@@ -2868,7 +2893,9 @@ mod plugin_web_api {
                   "thumbnails": { "images": [ { "url": "https://media.sketchfab.com/t_small.jpeg", "width": 100, "height": 100 },
                                               { "url": "https://media.sketchfab.com/t.jpeg", "width": 256, "height": 144 } ] } },
                 { "uid": "bbb222", "name": "Crate" }
-            ]}).to_string().as_bytes(),
+            ]})
+            .to_string()
+            .as_bytes(),
         );
         ev(&mut host, "q", "old barrel");
         ev(&mut host, "search", "");
@@ -3453,7 +3480,11 @@ fn building_renders_clean() {
     let dir = out_dir("building");
     let ctx = eframe::egui::Context::default();
     let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(800.0, 450.0));
-    for (name, eye, at) in [("outside_top", Vec3::new(26.0, 18.0, -7.0), Vec3::new(20.0, 12.0, 0.0)), ("outside_low", Vec3::new(25.0, -2.0, -6.0), Vec3::new(20.0, 0.0, 0.0)), ("inside", Vec3::new(3.0, 6.0, 11.0), Vec3::new(19.0, 8.0, 1.0))] {
+    for (name, eye, at) in [
+        ("outside_top", Vec3::new(26.0, 18.0, -7.0), Vec3::new(20.0, 12.0, 0.0)),
+        ("outside_low", Vec3::new(25.0, -2.0, -6.0), Vec3::new(20.0, 0.0, 0.0)),
+        ("inside", Vec3::new(3.0, 6.0, 11.0), Vec3::new(19.0, 8.0, 1.0)),
+    ] {
         let cam = Camera::looking_at(eye, at);
         let opts = RenderOpts { fov: 70.0, grid: 1.0, plane_y: 0.0, show_grid: false, outlines: false, bg: [58, 66, 80], scale: 1.0, filter: true, lighting: Default::default() };
         let mut r = Renderer::default();
@@ -3591,7 +3622,11 @@ fn bench_busy_map() {
     let ctx = eframe::egui::Context::default();
     let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(1280.0, 720.0));
     let mut tc = crate::texture::TexCache::default();
-    for (name, eye, at, lit) in [("overview", Vec3::new(-30.0, 30.0, -40.0), Vec3::new(40.0, 0.0, 30.0), false), ("street", Vec3::new(-14.0, 5.0, -16.0), Vec3::new(60.0, 3.0, 50.0), false), ("street lit", Vec3::new(-14.0, 5.0, -16.0), Vec3::new(60.0, 3.0, 50.0), true)] {
+    for (name, eye, at, lit) in [
+        ("overview", Vec3::new(-30.0, 30.0, -40.0), Vec3::new(40.0, 0.0, 30.0), false),
+        ("street", Vec3::new(-14.0, 5.0, -16.0), Vec3::new(60.0, 3.0, 50.0), false),
+        ("street lit", Vec3::new(-14.0, 5.0, -16.0), Vec3::new(60.0, 3.0, 50.0), true),
+    ] {
         let cam = Camera::looking_at(eye, at);
         let mut opts = RenderOpts { fov: 70.0, grid: 1.0, plane_y: 0.0, show_grid: true, outlines: true, bg: [58, 66, 80], scale: 1.0, filter: true, lighting: Default::default() };
         opts.lighting.on = lit;
@@ -3703,7 +3738,17 @@ fn bench_real_map() {
             ("user3", Vec3::new(18.0, 2.5, 31.5), Vec3::new(-100.0, 4.0, 40.0)),
         ] {
             let cam = Camera::looking_at(eye, at);
-            let opts = RenderOpts { fov: 70.0, grid: 1.0, plane_y: 0.0, show_grid: true, outlines: true, bg: [58, 66, 80], scale: 1.0, filter: true, lighting: crate::lighting::preset(q, sun, true, st.fog_distance, true) };
+            let opts = RenderOpts {
+                fov: 70.0,
+                grid: 1.0,
+                plane_y: 0.0,
+                show_grid: true,
+                outlines: true,
+                bg: [58, 66, 80],
+                scale: 1.0,
+                filter: true,
+                lighting: crate::lighting::preset(q, sun, true, st.fog_distance, true),
+            };
             let mut r = Renderer::default();
             r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
             let n = 4;
@@ -3738,7 +3783,17 @@ fn bench_real_map_features() {
         if let Ok(d) = std::env::var("ANVIL_TEXDIM") {
             tc.set_max_dim(d.parse().unwrap());
         }
-        let opts = RenderOpts { fov: 70.0, grid: 1.0, plane_y: 0.0, show_grid: grid, outlines: true, bg: [58, 66, 80], scale: 1.0, filter, lighting: crate::lighting::preset(lit, sun, true, st.fog_distance, true) };
+        let opts = RenderOpts {
+            fov: 70.0,
+            grid: 1.0,
+            plane_y: 0.0,
+            show_grid: grid,
+            outlines: true,
+            bg: [58, 66, 80],
+            scale: 1.0,
+            filter,
+            lighting: crate::lighting::preset(lit, sun, true, st.fog_distance, true),
+        };
         let mut r = Renderer::default();
         r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
         let n = 10;
@@ -3843,10 +3898,7 @@ fn far_ground_edge_is_straight() {
         r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut crate::texture::TexCache::default());
         let (w, h, px) = r.pixels();
         // columns under the far edge itself (it spans about ±320 px around the middle)
-        let tops: Vec<usize> = (w / 2 - 250..w / 2 + 250)
-            .step_by(3)
-            .map(|x| (0..h).find(|y| px[(y * w + x) * 4 + 1] > 0).unwrap_or(h))
-            .collect();
+        let tops: Vec<usize> = (w / 2 - 250..w / 2 + 250).step_by(3).map(|x| (0..h).find(|y| px[(y * w + x) * 4 + 1] > 0).unwrap_or(h)).collect();
         let (lo, hi) = (*tops.iter().min().unwrap(), *tops.iter().max().unwrap());
         assert!(hi < h, "the ground shows");
         assert!(hi - lo <= 1, "far edge rows {lo}..{hi} (should be one straight line)");
@@ -3966,7 +4018,11 @@ fn plugin_programs_are_fenced() {
     assert_eq!(run_program(plugin, "Fence test", &exe, &[], &[], ""), Err("you said no".into()));
     // and a plugin that didn't ask for programs can't use any of it
     let mut host = crate::plugins::PluginHost::new();
-    std::fs::write(host.dir.join("no_programs_test.rhai"), "fn info() { #{ name: \"np\", kind: \"panel\" } }\nfn panel() { [] }\nfn panel_event(id, v) { pick_folder(\"x\"); run_program(\"nothing.exe\", []); }\n").unwrap();
+    std::fs::write(
+        host.dir.join("no_programs_test.rhai"),
+        "fn info() { #{ name: \"np\", kind: \"panel\" } }\nfn panel() { [] }\nfn panel_event(id, v) { pick_folder(\"x\"); run_program(\"nothing.exe\", []); }\n",
+    )
+    .unwrap();
     host.approve(&crate::plugins::trust_key("no_programs_test.rhai", &std::fs::read(host.dir.join("no_programs_test.rhai")).unwrap()));
     host.reload();
     let idx = host.plugins.iter().position(|p| p.file == "no_programs_test.rhai").expect("loads");
@@ -4208,11 +4264,14 @@ fn mcp_tools_build_a_house() {
     assert_eq!(cut["cut"], wall1);
     let roof = call("add_roof", json!({ "kind": "hip", "min": [0, 0], "max": [30, 20], "base_y": 10, "height": 5 }));
     assert!(roof["id"].as_u64().is_some());
-    let added = call("add_objects", json!({ "objects": [
+    let added = call(
+        "add_objects",
+        json!({ "objects": [
         { "kind": "box", "pos": [40, 1, 0], "size": [2, 2, 2], "material": "brick", "name": "Crate", "folder": "Yard" },
         { "kind": "spawn", "pos": [15, 0.1, -10] },
         { "kind": "nonsense", "pos": [0, 0, 0] }
-    ] }));
+    ] }),
+    );
     assert_eq!(added["ids"].as_array().unwrap().iter().filter(|x| x.is_u64()).count(), 2, "{added}");
     assert_eq!(added["errors"][0]["index"], 2, "the unknown kind is refused, the rest added: {added}");
     // the map on disk has it all
@@ -4280,7 +4339,6 @@ fn cut_out_and_see_through_textures() {
     assert!(!red(l) && red(r), "see-through: the same, blended ({l:?} {r:?})");
 }
 
-
 // ---------------------------------------------------------------------------
 // Source map (.bsp) import
 // ---------------------------------------------------------------------------
@@ -4335,14 +4393,7 @@ pub(crate) mod bsp_import {
 
     /// The six planes of a box (outward normals).
     fn box_planes(mn: [f32; 3], mx: [f32; 3]) -> Vec<([f32; 3], f32)> {
-        vec![
-            ([1.0, 0.0, 0.0], mx[0]),
-            ([-1.0, 0.0, 0.0], -mn[0]),
-            ([0.0, 1.0, 0.0], mx[1]),
-            ([0.0, -1.0, 0.0], -mn[1]),
-            ([0.0, 0.0, 1.0], mx[2]),
-            ([0.0, 0.0, -1.0], -mn[2]),
-        ]
+        vec![([1.0, 0.0, 0.0], mx[0]), ([-1.0, 0.0, 0.0], -mn[0]), ([0.0, 1.0, 0.0], mx[1]), ([0.0, -1.0, 0.0], -mn[1]), ([0.0, 0.0, 1.0], mx[2]), ([0.0, 0.0, -1.0], -mn[2])]
     }
 
     pub const S: [f32; 4] = [0.6, 0.8, 0.0, 13.0];
@@ -4367,7 +4418,7 @@ pub(crate) mod bsp_import {
         add_brush(&mut planes, [0.0, 100.0, 0.0], [64.0, 116.0, 64.0], [2; 6], 0x10000); // player clip
         add_brush(&mut planes, [-16.0, -16.0, 0.0], [16.0, 16.0, 48.0], [0; 6], 1); // func_breakable, local
         add_brush(&mut planes, [200.0, 0.0, -16.0], [328.0, 128.0, 0.0], [1, 1, 1, 1, 0, 1], 1); // displacement's brush
-        // the displacement face: the top of the last brush
+                                                                                                 // the displacement face: the top of the last brush
         let disp_plane = planes.len() as u16 - 2; // +Z of the last box
         let verts: Vec<[f32; 3]> = vec![[200.0, 0.0, 0.0], [328.0, 0.0, 0.0], [328.0, 128.0, 0.0], [200.0, 128.0, 0.0]];
 
@@ -5020,7 +5071,6 @@ pub(crate) mod bsp_import {
     }
 }
 
-
 /// Imports a real map with generated debug textures (see uvdebug.py) from
 /// ANVIL_UVDEBUG_DIR and saves it to ANVIL_UVDEBUG_OUT, to look at.
 #[test]
@@ -5038,7 +5088,6 @@ fn bsp_uv_debug_import() {
     crate::bsp::apply(&mut map, imp);
     map.save(std::path::Path::new(&out)).unwrap();
 }
-
 
 // ---------------------------------------------------------------------------
 // Wall tool trim
@@ -5194,7 +5243,8 @@ fn sketchfab_profile() {
     for uid in uids {
         let t = Instant::now();
         let api = format!("https://api.sketchfab.com/v3/models/{uid}/download");
-        let info = w::http_get(&api, &[("Authorization".into(), format!("Token {token}"))], &hosts).or_else(|_| w::http_get(&api, &[("Authorization".into(), format!("Bearer {token}"))], &hosts)).unwrap();
+        let info =
+            w::http_get(&api, &[("Authorization".into(), format!("Token {token}"))], &hosts).or_else(|_| w::http_get(&api, &[("Authorization".into(), format!("Bearer {token}"))], &hosts)).unwrap();
         let t_api = t.elapsed();
         let v: serde_json::Value = serde_json::from_str(&info).unwrap();
         for kind in ["glb", "gltf"] {

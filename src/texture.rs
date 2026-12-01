@@ -20,10 +20,7 @@ fn downsample(w: usize, h: usize, src: &[u8]) -> (usize, usize, Vec<u8>) {
             let (x0, y0) = ((x * 2).min(w - 1), (y * 2).min(h - 1));
             let (x1, y1) = ((x * 2 + 1).min(w - 1), (y * 2 + 1).min(h - 1));
             for c in 0..4 {
-                let s = src[(y0 * w + x0) * 4 + c] as u32
-                    + src[(y0 * w + x1) * 4 + c] as u32
-                    + src[(y1 * w + x0) * 4 + c] as u32
-                    + src[(y1 * w + x1) * 4 + c] as u32;
+                let s = src[(y0 * w + x0) * 4 + c] as u32 + src[(y0 * w + x1) * 4 + c] as u32 + src[(y1 * w + x0) * 4 + c] as u32 + src[(y1 * w + x1) * 4 + c] as u32;
                 out[(y * nw + x) * 4 + c] = ((s + 2) / 4) as u8;
             }
         }
@@ -227,11 +224,7 @@ pub fn load(path: &str, max_dim: u32) -> Option<Arc<TexImage>> {
 }
 
 pub fn content_type(path: &str) -> &'static str {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",
         "bmp" => "image/bmp",

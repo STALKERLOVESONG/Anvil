@@ -10,7 +10,13 @@ use std::sync::Arc;
 /// A small drawn eye (crossed out when hidden). Click toggles.
 pub(crate) fn eye_button(ui: &mut egui::Ui, visible: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 14.0), Sense::click());
-    let col = if resp.hovered() { Color32::WHITE } else if visible { Color32::from_gray(200) } else { Color32::from_gray(95) };
+    let col = if resp.hovered() {
+        Color32::WHITE
+    } else if visible {
+        Color32::from_gray(200)
+    } else {
+        Color32::from_gray(95)
+    };
     let p = ui.painter();
     let c = rect.center();
     let (w, h) = (7.0, 4.2);

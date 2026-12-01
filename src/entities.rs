@@ -7,9 +7,8 @@ use crate::view2d::View2D;
 use eframe::egui::{self, vec2, Align2, Color32, FontId, Painter, Rect, RichText, Stroke};
 use glam::Vec3;
 
-pub const KEYS: [&str; 30] = [
-    "E", "F", "Q", "R", "T", "G", "H", "X", "C", "V", "B", "Z", "Y", "U", "I", "O", "P", "J", "K", "L", "N", "M", "One", "Two", "Three", "Four", "Space", "Return", "LeftShift", "Tab",
-];
+pub const KEYS: [&str; 30] =
+    ["E", "F", "Q", "R", "T", "G", "H", "X", "C", "V", "B", "Z", "Y", "U", "I", "O", "P", "J", "K", "L", "N", "M", "One", "Two", "Three", "Four", "Space", "Return", "LeftShift", "Tab"];
 pub const PADS: [&str; 10] = ["ButtonX", "ButtonY", "ButtonA", "ButtonB", "ButtonR1", "ButtonL1", "ButtonR2", "ButtonL2", "DPadUp", "DPadDown"];
 
 /// Enum.KeyCode value for a key name (letters are their lowercase ASCII code).

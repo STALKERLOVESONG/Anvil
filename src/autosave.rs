@@ -19,7 +19,11 @@ pub fn dir() -> PathBuf {
 /// A name safe for a file.
 fn clean(s: &str) -> String {
     let c: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    if c.is_empty() { "map".into() } else { c }
+    if c.is_empty() {
+        "map".into()
+    } else {
+        c
+    }
 }
 
 /// The autosave file for a map: a saved map's own (by its file name), or

@@ -24,11 +24,12 @@ fn perp(a: Vec3) -> (Vec3, Vec3) {
 
 pub fn ring(c: Vec3, a: Vec3, r: f32) -> Vec<Vec3> {
     let (u, v) = perp(a);
-    (0..=48).map(|i| {
-        let t = i as f32 / 48.0 * std::f32::consts::TAU;
-        c + (u * t.cos() + v * t.sin()) * r
-    })
-    .collect()
+    (0..=48)
+        .map(|i| {
+            let t = i as f32 / 48.0 * std::f32::consts::TAU;
+            c + (u * t.cos() + v * t.sin()) * r
+        })
+        .collect()
 }
 
 pub fn handle_len(view: &ViewInfo, c: Vec3) -> f32 {
@@ -178,9 +179,17 @@ fn plane_point(o: Vec3, d: Vec3, c: Vec3) -> Vec3 {
 #[derive(Clone, Copy, Debug)]
 pub enum Xf {
     Move(Vec3),
-    Rotate { q: Quat, pivot: Vec3, deg: f32 },
+    Rotate {
+        q: Quat,
+        pivot: Vec3,
+        deg: f32,
+    },
     /// axis = ZERO means uniform.
-    Scale { axis: Vec3, f: f32, pivot: Vec3 },
+    Scale {
+        axis: Vec3,
+        f: f32,
+        pivot: Vec3,
+    },
 }
 
 impl Xf {

@@ -119,17 +119,8 @@ pub fn poly_trimesh(verts: &[Vec3], faces: &[Vec<u32>]) -> TriMesh {
 /// Box as 8 shared vertices and 6 quads.
 pub fn box_poly(size: Vec3) -> (Vec<Vec3>, Vec<Vec<u32>>) {
     let h = size * 0.5;
-    let verts = (0..8)
-        .map(|i| Vec3::new(if i & 1 != 0 { h.x } else { -h.x }, if i & 2 != 0 { h.y } else { -h.y }, if i & 4 != 0 { h.z } else { -h.z }))
-        .collect();
-    let faces = vec![
-        vec![5, 1, 3, 7],
-        vec![0, 4, 6, 2],
-        vec![6, 7, 3, 2],
-        vec![0, 1, 5, 4],
-        vec![4, 5, 7, 6],
-        vec![1, 0, 2, 3],
-    ];
+    let verts = (0..8).map(|i| Vec3::new(if i & 1 != 0 { h.x } else { -h.x }, if i & 2 != 0 { h.y } else { -h.y }, if i & 4 != 0 { h.z } else { -h.z })).collect();
+    let faces = vec![vec![5, 1, 3, 7], vec![0, 4, 6, 2], vec![6, 7, 3, 2], vec![0, 1, 5, 4], vec![4, 5, 7, 6], vec![1, 0, 2, 3]];
     (verts, faces)
 }
 
@@ -179,15 +170,8 @@ pub fn weld(m: &TriMesh) -> (Vec<Vec3>, Vec<Vec<u32>>) {
         });
         remap.push(id);
     }
-    let tris: Vec<[u32; 3]> = m
-        .tris
-        .iter()
-        .map(|t| [remap[t[0] as usize], remap[t[1] as usize], remap[t[2] as usize]])
-        .filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2])
-        .collect();
-    let normal = |t: &[u32; 3]| {
-        (verts[t[1] as usize] - verts[t[0] as usize]).cross(verts[t[2] as usize] - verts[t[0] as usize]).normalize_or_zero()
-    };
+    let tris: Vec<[u32; 3]> = m.tris.iter().map(|t| [remap[t[0] as usize], remap[t[1] as usize], remap[t[2] as usize]]).filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).collect();
+    let normal = |t: &[u32; 3]| (verts[t[1] as usize] - verts[t[0] as usize]).cross(verts[t[2] as usize] - verts[t[0] as usize]).normalize_or_zero();
     // directed edge -> triangle
     let mut edge_tri: HashMap<(u32, u32), usize> = HashMap::new();
     for (i, t) in tris.iter().enumerate() {
@@ -363,10 +347,17 @@ pub struct Piece {
 pub fn plane_cut(verts: &[Vec3], faces: &[Vec<u32>], p: Vec3, n: Vec3, split: bool) -> (Option<Piece>, Option<Piece>) {
     let n = n.normalize_or_zero();
     let eps = 1e-5;
-    let d: Vec<f32> = verts.iter().map(|v| {
-        let x = (*v - p).dot(n);
-        if x.abs() < eps { 0.0 } else { x }
-    }).collect();
+    let d: Vec<f32> = verts
+        .iter()
+        .map(|v| {
+            let x = (*v - p).dot(n);
+            if x.abs() < eps {
+                0.0
+            } else {
+                x
+            }
+        })
+        .collect();
     let mut out = verts.to_vec();
     let mut dist = d.clone();
     let mut cuts: HashMap<(u32, u32), u32> = HashMap::new();

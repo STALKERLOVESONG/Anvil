@@ -26,10 +26,7 @@ pub(crate) fn preview(ctx: &egui::Context, cache: &mut TexCache, previews: &mut 
 }
 
 fn pick_image() -> Option<String> {
-    rfd::FileDialog::new()
-        .add_filter("Image", &["png", "jpg", "jpeg", "bmp", "tga"])
-        .pick_file()
-        .map(|p| p.to_string_lossy().to_string())
+    rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "bmp", "tga"]).pick_file().map(|p| p.to_string_lossy().to_string())
 }
 
 impl AnvilApp {
@@ -40,17 +37,12 @@ impl AnvilApp {
         let mut open = true;
         let before = self.settings.clone();
         let mut add_model = false;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .default_width(580.0)
-            .default_height(660.0)
-            .vscroll(true)
-            .show(ctx, |ui| {
-                add_model = settings_ui(ui, &mut self.settings);
-                egui::CollapsingHeader::new("Experimental: live sync to Roblox Studio / Blender").default_open(false).show(ui, |ui| {
-                    self.live_settings_ui(ui);
-                });
+        egui::Window::new("Settings").open(&mut open).default_width(580.0).default_height(660.0).vscroll(true).show(ctx, |ui| {
+            add_model = settings_ui(ui, &mut self.settings);
+            egui::CollapsingHeader::new("Experimental: live sync to Roblox Studio / Blender").default_open(false).show(ui, |ui| {
+                self.live_settings_ui(ui);
             });
+        });
         if !open {
             self.show_settings = false;
         }
@@ -323,11 +315,7 @@ impl AnvilApp {
                     new_plugin = true;
                 }
             });
-            ui.label(
-                RichText::new("Plugins are Rhai scripts (.rhai) in the plugins folder. The template lists the editor API. Reload after editing.")
-                    .small()
-                    .weak(),
-            );
+            ui.label(RichText::new("Plugins are Rhai scripts (.rhai) in the plugins folder. The template lists the editor API. Reload after editing.").small().weak());
             ui.separator();
             egui::ScrollArea::vertical().id_salt("plugin_list").max_height(280.0).show(ui, |ui| {
                 for (i, p) in self.plugins.plugins.iter().enumerate() {
@@ -621,9 +609,7 @@ impl AnvilApp {
                 ui.horizontal(|ui| {
                     ui.label(format!("Map asset: {id}"));
                     if ui.button("Copy insert snippet").on_hover_text("Paste into Studio's Command Bar").clicked() {
-                        ctx.copy_text(format!(
-                            "local m = game:GetService(\"InsertService\"):LoadAsset({id}) for _, c in ipairs(m:GetChildren()) do c.Parent = workspace end m:Destroy()"
-                        ));
+                        ctx.copy_text(format!("local m = game:GetService(\"InsertService\"):LoadAsset({id}) for _, c in ipairs(m:GetChildren()) do c.Parent = workspace end m:Destroy()"));
                     }
                 });
             }
@@ -768,13 +754,15 @@ pub(crate) fn settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
             ui.checkbox(&mut s.texture_filtering, "Bilinear filtering (exports always use the original images)");
             ui.end_row();
             ui.label("Lighting quality");
-            egui::ComboBox::from_id_salt("light_q").selected_text(crate::lighting::QUALITY_NAMES[s.light_quality.min(4) as usize]).show_ui(ui, |ui| {
-                for (i, name) in crate::lighting::QUALITY_NAMES.iter().enumerate() {
-                    ui.selectable_value(&mut s.light_quality, i as u8, *name);
-                }
-            })
-            .response
-            .on_hover_text("Low: sky light, point lights, fog. Medium: + sun shadows. High: + soft shadows and ambient occlusion. Ultra: sharper, wider shadows.");
+            egui::ComboBox::from_id_salt("light_q")
+                .selected_text(crate::lighting::QUALITY_NAMES[s.light_quality.min(4) as usize])
+                .show_ui(ui, |ui| {
+                    for (i, name) in crate::lighting::QUALITY_NAMES.iter().enumerate() {
+                        ui.selectable_value(&mut s.light_quality, i as u8, *name);
+                    }
+                })
+                .response
+                .on_hover_text("Low: sky light, point lights, fog. Medium: + sun shadows. High: + soft shadows and ambient occlusion. Ultra: sharper, wider shadows.");
             ui.end_row();
             ui.label("Sun direction");
             ui.horizontal(|ui| {

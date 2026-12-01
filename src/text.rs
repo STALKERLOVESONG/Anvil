@@ -136,10 +136,7 @@ impl OutlineBuilder for Flatten {
         for i in 1..=10 {
             let t = i as f32 / 10.0;
             let u = 1.0 - t;
-            let p = self.pt(
-                u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x,
-                u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y,
-            );
+            let p = self.pt(u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x, u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y);
             self.push(p);
         }
         self.last = (x, y);
@@ -258,7 +255,8 @@ pub fn text_mesh(font_path: &str, text: &str, height: f32, depth: f32) -> Result
                 let ccw = (pb - pa).cross(pc - pa).z > 0.0;
                 let (a, b, c) = if ccw { (a, b, c) } else { (a, c, b) };
                 faces.push(vec![base + a, base + b, base + c]); // front (+Z)
-                faces.push(vec![base + n as u32 + a, base + n as u32 + c, base + n as u32 + b]); // back (-Z)
+                faces.push(vec![base + n as u32 + a, base + n as u32 + c, base + n as u32 + b]);
+                // back (-Z)
             }
             // side walls along every ring
             let mut start = 0u32;

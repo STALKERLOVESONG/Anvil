@@ -26,8 +26,15 @@ pub struct Creator {
 pub enum CloudMsg {
     Log(String),
     /// slot: 0 color, 1 normal, 2 roughness, 3 metalness
-    TextureId { tex: u64, slot: u8, id: String },
-    ModelId { path: String, id: String },
+    TextureId {
+        tex: u64,
+        slot: u8,
+        id: String,
+    },
+    ModelId {
+        path: String,
+        id: String,
+    },
     MapId(String),
     Finished,
 }
@@ -48,11 +55,7 @@ pub struct Job {
 // ----- API key storage (kept out of maps and settings) ----------------------
 
 fn secrets_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("anvil_secrets.json")
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from(".")).join("anvil_secrets.json")
 }
 
 /// The saved Open Cloud key. It's stored encrypted with Windows DPAPI (only
@@ -93,21 +96,8 @@ fn trim_to(s: &str, n: usize) -> String {
 }
 
 /// Builds the multipart body for POST /assets/v1/assets.
-pub fn multipart_body(
-    boundary: &str,
-    asset_type: &str,
-    display_name: &str,
-    description: &str,
-    creator: &Creator,
-    file_name: &str,
-    file_type: &str,
-    bytes: &[u8],
-) -> Vec<u8> {
-    let creator_json = if creator.group {
-        serde_json::json!({ "groupId": creator.id.trim() })
-    } else {
-        serde_json::json!({ "userId": creator.id.trim() })
-    };
+pub fn multipart_body(boundary: &str, asset_type: &str, display_name: &str, description: &str, creator: &Creator, file_name: &str, file_type: &str, bytes: &[u8]) -> Vec<u8> {
+    let creator_json = if creator.group { serde_json::json!({ "groupId": creator.id.trim() }) } else { serde_json::json!({ "userId": creator.id.trim() }) };
     let request = serde_json::json!({
         "assetType": asset_type,
         "displayName": trim_to(display_name, 50),
@@ -117,13 +107,7 @@ pub fn multipart_body(
     .to_string();
     let mut body = Vec::with_capacity(bytes.len() + 1024);
     body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"request\"\r\n\r\n{request}\r\n").as_bytes());
-    body.extend(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"fileContent\"; filename=\"{}\"\r\nContent-Type: {file_type}\r\n\r\n",
-            file_name.replace('"', "")
-        )
-        .as_bytes(),
-    );
+    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"fileContent\"; filename=\"{}\"\r\nContent-Type: {file_type}\r\n\r\n", file_name.replace('"', "")).as_bytes());
     body.extend(bytes);
     body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
@@ -197,23 +181,14 @@ pub fn upload_asset(
     for _ in 0..40 {
         std::thread::sleep(Duration::from_secs_f32(wait));
         wait = (wait * 1.5).min(8.0);
-        let r = ureq::get(&format!("{OPERATIONS_URL}/{op}"))
-            .set("x-api-key", key.trim())
-            .timeout(Duration::from_secs(60))
-            .call()
-            .map_err(read_error)?;
+        let r = ureq::get(&format!("{OPERATIONS_URL}/{op}")).set("x-api-key", key.trim()).timeout(Duration::from_secs(60)).call().map_err(read_error)?;
         let t = r.into_string().map_err(|e| e.to_string())?;
         let v: serde_json::Value = serde_json::from_str(&t).map_err(|_| format!("Unexpected reply: {}", trim_to(&t, 300)))?;
         if v.get("done").and_then(|d| d.as_bool()) == Some(true) {
             if let Some(id) = asset_id_of(&v) {
                 return Ok(id);
             }
-            let msg = v
-                .get("error")
-                .or_else(|| v.get("status"))
-                .and_then(|e| e.get("message"))
-                .and_then(|m| m.as_str())
-                .unwrap_or("upload failed");
+            let msg = v.get("error").or_else(|| v.get("status")).and_then(|e| e.get("message")).and_then(|m| m.as_str()).unwrap_or("upload failed");
             return Err(msg.to_string());
         }
     }

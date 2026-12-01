@@ -14,10 +14,7 @@ use crate::settings::{ModelEntry, Preset, Settings};
 use crate::texture::TexCache;
 use crate::view2d::{self, View2D, ViewKind};
 use crate::view3d::{pick_ray, ray_plane, Camera, RenderOpts, Renderer};
-use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Key, PointerButton, Pos2, Rect, RichText, Sense, Stroke,
-    StrokeKind,
-};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Key, PointerButton, Pos2, Rect, RichText, Sense, Stroke, StrokeKind};
 use glam::{Mat3, Quat, Vec2, Vec3};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -143,28 +140,89 @@ pub(crate) enum Layout {
 
 pub(crate) enum Drag {
     None,
-    Move2D { view: usize, start_uv: Vec2, bmin_uv: Vec2, bmin: Vec3, bmax: Vec3, origs: Vec<(u64, Vec3)> },
-    Resize2D { view: usize, handle: (i32, i32), uv_min: Vec2, uv_max: Vec2, wmin: Vec3, wmax: Vec3, origs: Vec<Object> },
-    Marquee { view: usize, start: Pos2 },
-    Create2D { view: usize, start_uv: Vec2 },
-    Wall2D { view: usize, start: Vec3 },
-    Move3D { plane_y: f32, start: Vec3, bmin: Vec3, bmax: Vec3, origs: Vec<(u64, Vec3)> },
-    Wall3D { start: Vec3 },
-    EditMove2D { view: usize, start_uv: Vec2, origs: Vec<(u32, Vec3)> },
-    EditMove3D { plane_y: f32, start: Vec3, origs: Vec<(u32, Vec3)> },
+    Move2D {
+        view: usize,
+        start_uv: Vec2,
+        bmin_uv: Vec2,
+        bmin: Vec3,
+        bmax: Vec3,
+        origs: Vec<(u64, Vec3)>,
+    },
+    Resize2D {
+        view: usize,
+        handle: (i32, i32),
+        uv_min: Vec2,
+        uv_max: Vec2,
+        wmin: Vec3,
+        wmax: Vec3,
+        origs: Vec<Object>,
+    },
+    Marquee {
+        view: usize,
+        start: Pos2,
+    },
+    Create2D {
+        view: usize,
+        start_uv: Vec2,
+    },
+    Wall2D {
+        view: usize,
+        start: Vec3,
+    },
+    Move3D {
+        plane_y: f32,
+        start: Vec3,
+        bmin: Vec3,
+        bmax: Vec3,
+        origs: Vec<(u64, Vec3)>,
+    },
+    Wall3D {
+        start: Vec3,
+    },
+    EditMove2D {
+        view: usize,
+        start_uv: Vec2,
+        origs: Vec<(u32, Vec3)>,
+    },
+    EditMove3D {
+        plane_y: f32,
+        start: Vec3,
+        origs: Vec<(u32, Vec3)>,
+    },
     /// view: Some(2D view index) or None for the 3D view
-    EditMarquee { view: Option<usize>, start: Pos2 },
+    EditMarquee {
+        view: Option<usize>,
+        start: Pos2,
+    },
     /// A gizmo plugin owns this drag (slot: 0 = 3D, 1-3 = 2D views)
-    Gizmo { slot: usize },
+    Gizmo {
+        slot: usize,
+    },
     /// The vertex / face gizmo in mesh edit mode.
-    EditGizmo { slot: usize, g: crate::gizmo::GDrag, starts: Vec<(u32, Vec3)> },
+    EditGizmo {
+        slot: usize,
+        g: crate::gizmo::GDrag,
+        starts: Vec<(u32, Vec3)>,
+    },
     /// Knife line (slot: 0 = 3D, 1-3 = 2D views), start in screen space.
-    Knife { slot: usize, start: Pos2 },
+    Knife {
+        slot: usize,
+        start: Pos2,
+    },
     /// Door / window tool held down: preview, cut on release.
-    Opening { slot: usize },
+    Opening {
+        slot: usize,
+    },
     /// Building / Polygon with Shift: drag out an exact rectangle (Alt = square).
-    Outline2D { view: usize, start: Vec3, square: bool },
-    Outline3D { start: Vec3, square: bool },
+    Outline2D {
+        view: usize,
+        start: Vec3,
+        square: bool,
+    },
+    Outline3D {
+        start: Vec3,
+        square: bool,
+    },
 }
 
 pub(crate) struct BrushTemplate {
@@ -411,9 +469,7 @@ pub(crate) fn apply_scale(map: &mut Map, origs: &[Object], omin: Vec3, omax: Vec
             }
             let f = (nmax[a] - nmin[a]) / oe;
             obj.pos[a] = nmin[a] + (o.pos[a] - omin[a]) * f;
-            let k = (0..3)
-                .max_by(|&i, &j| rm.col(i)[a].abs().partial_cmp(&rm.col(j)[a].abs()).unwrap_or(std::cmp::Ordering::Equal))
-                .unwrap_or(a);
+            let k = (0..3).max_by(|&i, &j| rm.col(i)[a].abs().partial_cmp(&rm.col(j)[a].abs()).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(a);
             match &mut obj.kind {
                 Kind::Brush { size, holes, .. } => {
                     size[k] *= f;
@@ -914,14 +970,7 @@ impl AnvilApp {
             BrushTemplate { shape: p.shape, size: p.size, color: p.color, material: p.material, steps: p.steps, transparency: p.transparency }
         } else {
             let s = &self.settings;
-            BrushTemplate {
-                shape: self.brush_shape,
-                size: s.default_size,
-                color: s.default_color,
-                material: s.default_material,
-                steps: s.default_steps,
-                transparency: 0.0,
-            }
+            BrushTemplate { shape: self.brush_shape, size: s.default_size, color: s.default_color, material: s.default_material, steps: s.default_steps, transparency: 0.0 }
         }
     }
 
@@ -977,12 +1026,7 @@ impl AnvilApp {
                 Some(Self::make_brush(&t, pos, t.size))
             }
             Tool::Prop => match &self.active_model {
-                Some(m) => Some(Object::new(
-                    Kind::Prop { model: m.clone(), scale: Vec3::ONE, roblox_mesh_id: String::new() },
-                    at,
-                    [200, 200, 200],
-                    Material::SmoothPlastic,
-                )),
+                Some(m) => Some(Object::new(Kind::Prop { model: m.clone(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, at, [200, 200, 200], Material::SmoothPlastic)),
                 None => return Err("Pick a model in the Library panel first (Models > Add…)".into()),
             },
             Tool::Light => {
@@ -1132,14 +1176,7 @@ impl AnvilApp {
 
     /// Runs enabled "move" plugins over a drag delta.
     fn hook_move(&mut self, scene: &[Arc<WorldMesh>], bmin: Vec3, bmax: Vec3, mut wd: Vec3) -> Vec3 {
-        let enabled: Vec<usize> = self
-            .plugins
-            .plugins
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.kind == PluginKind::Move && self.settings.enabled_plugins.contains(&p.file))
-            .map(|(i, _)| i)
-            .collect();
+        let enabled: Vec<usize> = self.plugins.plugins.iter().enumerate().filter(|(_, p)| p.kind == PluginKind::Move && self.settings.enabled_plugins.contains(&p.file)).map(|(i, _)| i).collect();
         if enabled.is_empty() {
             return wd;
         }
@@ -1156,10 +1193,7 @@ impl AnvilApp {
         if self.tool != Tool::Select || self.selection.is_empty() || self.edit.is_some() || self.play.is_some() {
             return None;
         }
-        self.plugins
-            .plugins
-            .iter()
-            .position(|p| p.kind == PluginKind::Gizmo && self.settings.enabled_plugins.contains(&p.file))
+        self.plugins.plugins.iter().position(|p| p.kind == PluginKind::Gizmo && self.settings.enabled_plugins.contains(&p.file))
     }
 
     /// Applies a plugin result without adding an undo step (live drags).
@@ -1265,12 +1299,7 @@ impl AnvilApp {
         if !self.dirty {
             return true;
         }
-        rfd::MessageDialog::new()
-            .set_title("Unsaved changes")
-            .set_description("Discard unsaved changes to this map?")
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes
+        rfd::MessageDialog::new().set_title("Unsaved changes").set_description("Discard unsaved changes to this map?").set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
     }
 
     pub(crate) fn reset_after_load(&mut self) {
@@ -1298,11 +1327,7 @@ impl AnvilApp {
         if !self.confirm_discard() {
             return;
         }
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("Anvil map or package", &["anvil", "anvilpak"])
-            .add_filter("Anvil map", &["anvil"])
-            .add_filter("Shared package", &["anvilpak"])
-            .pick_file()
+        let Some(p) = rfd::FileDialog::new().add_filter("Anvil map or package", &["anvil", "anvilpak"]).add_filter("Anvil map", &["anvil"]).add_filter("Shared package", &["anvilpak"]).pick_file()
         else {
             return;
         };
@@ -1364,11 +1389,7 @@ impl AnvilApp {
     }
 
     pub(crate) fn save_package(&mut self) {
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("Shared Anvil package", &["anvilpak"])
-            .set_file_name(format!("{}.anvilpak", self.map.name))
-            .save_file()
-        else {
+        let Some(p) = rfd::FileDialog::new().add_filter("Shared Anvil package", &["anvilpak"]).set_file_name(format!("{}.anvilpak", self.map.name)).save_file() else {
             return;
         };
         self.status = match crate::package::save_package(&self.map, &self.settings, &p) {
@@ -1400,11 +1421,7 @@ impl AnvilApp {
     }
 
     fn save_as(&mut self) {
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("Anvil map", &["anvil"])
-            .set_file_name(format!("{}.anvil", self.map.name))
-            .save_file()
-        else {
+        let Some(p) = rfd::FileDialog::new().add_filter("Anvil map", &["anvil"]).set_file_name(format!("{}.anvil", self.map.name)).save_file() else {
             return;
         };
         if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
@@ -1414,11 +1431,7 @@ impl AnvilApp {
     }
 
     pub(crate) fn export_unity(&mut self) {
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("Wavefront OBJ (Unity)", &["obj"])
-            .set_file_name(format!("{}.obj", self.map.name))
-            .save_file()
-        else {
+        let Some(p) = rfd::FileDialog::new().add_filter("Wavefront OBJ (Unity)", &["obj"]).set_file_name(format!("{}.obj", self.map.name)).save_file() else {
             return;
         };
         self.status = match export_unity::export(&self.map, &mut self.models, &self.settings, &p) {
@@ -1428,11 +1441,7 @@ impl AnvilApp {
     }
 
     pub(crate) fn export_rbxmx(&mut self) {
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("Roblox XML model", &["rbxmx"])
-            .set_file_name(format!("{}.rbxmx", self.map.name))
-            .save_file()
-        else {
+        let Some(p) = rfd::FileDialog::new().add_filter("Roblox XML model", &["rbxmx"]).set_file_name(format!("{}.rbxmx", self.map.name)).save_file() else {
             return;
         };
         self.status = match export_roblox::export_rbxmx(&self.map, &mut self.models, &self.settings, &p) {
@@ -1442,11 +1451,7 @@ impl AnvilApp {
     }
 
     pub(crate) fn export_luau(&mut self) {
-        let Some(p) = rfd::FileDialog::new()
-            .add_filter("Luau script", &["lua", "luau"])
-            .set_file_name(format!("{}_import.lua", self.map.name))
-            .save_file()
-        else {
+        let Some(p) = rfd::FileDialog::new().add_filter("Luau script", &["lua", "luau"]).set_file_name(format!("{}_import.lua", self.map.name)).save_file() else {
             return;
         };
         self.status = match export_roblox::export_luau(&self.map, &mut self.models, &self.settings, &p) {
@@ -1543,13 +1548,7 @@ impl AnvilApp {
                 look = Vec2::new(d.x, d.y);
             }
             let k = |key: Key| if i.key_down(key) { 1.0 } else { 0.0 };
-            PlayInput {
-                forward: k(Key::W) - k(Key::S),
-                right: k(Key::D) - k(Key::A),
-                jump: i.key_down(Key::Space),
-                run: i.modifiers.shift,
-                look: look * sens,
-            }
+            PlayInput { forward: k(Key::W) - k(Key::S), right: k(Key::D) - k(Key::A), jump: i.key_down(Key::Space), run: i.modifiers.shift, look: look * sens }
         });
         let dt = ctx.input(|i| i.stable_dt);
         let Some((play, _)) = self.play.as_mut() else { return };
@@ -1578,11 +1577,7 @@ impl AnvilApp {
         painter.text(
             rect.min + vec2(10.0, 8.0),
             Align2::LEFT_TOP,
-            format!(
-                "PLAYTEST  ·  WASD move · mouse look · Space jump · Shift run · Esc exit\n{:.1} studs/s{}",
-                speed,
-                if grounded { "" } else { "  (airborne)" }
-            ),
+            format!("PLAYTEST  ·  WASD move · mouse look · Space jump · Shift run · Esc exit\n{:.1} studs/s{}", speed, if grounded { "" } else { "  (airborne)" }),
             FontId::proportional(14.0),
             Color32::WHITE,
         );
@@ -2019,13 +2014,7 @@ impl AnvilApp {
                     }
                 });
                 ui.menu_button("View", |ui| {
-                    let items = [
-                        ("Four views", Layout::Quad),
-                        ("3D only", Layout::Single(0)),
-                        ("Top only", Layout::Single(1)),
-                        ("Front only", Layout::Single(2)),
-                        ("Side only", Layout::Single(3)),
-                    ];
+                    let items = [("Four views", Layout::Quad), ("3D only", Layout::Single(0)), ("Top only", Layout::Single(1)), ("Front only", Layout::Single(2)), ("Side only", Layout::Single(3))];
                     for (label, l) in items {
                         if ui.selectable_label(self.layout == l, label).clicked() {
                             ui.close_menu();
@@ -2421,12 +2410,7 @@ impl AnvilApp {
                             ui.end_row();
                         }
                         ui.label("Roblox Mesh ID");
-                        let hint = lib
-                            .iter()
-                            .find(|m| m.path == *model)
-                            .map(|m| m.roblox_mesh_id.clone())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| "from library".into());
+                        let hint = lib.iter().find(|m| m.path == *model).map(|m| m.roblox_mesh_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "from library".into());
                         changed |= ui.add(egui::TextEdit::singleline(roblox_mesh_id).hint_text(hint)).changed();
                         ui.end_row();
                     }
@@ -2490,14 +2474,11 @@ impl AnvilApp {
                         ui.label(if i == 0 { "Texture transparency" } else { "" });
                         ui.horizontal(|ui| {
                             let mut want = *cur;
-                            egui::ComboBox::from_id_salt(("insp_tex_alpha", *tid))
-                                .selected_text(["Solid", "Cut out", "See-through"][(*cur).min(2) as usize])
-                                .width(95.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut want, 0, "Solid");
-                                    ui.selectable_value(&mut want, 1, "Cut out").on_hover_text("The picture's see-through parts are holes: fences, grates, leaves");
-                                    ui.selectable_value(&mut want, 2, "See-through").on_hover_text("Blended by the picture's alpha: glass, water");
-                                });
+                            egui::ComboBox::from_id_salt(("insp_tex_alpha", *tid)).selected_text(["Solid", "Cut out", "See-through"][(*cur).min(2) as usize]).width(95.0).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut want, 0, "Solid");
+                                ui.selectable_value(&mut want, 1, "Cut out").on_hover_text("The picture's see-through parts are holes: fences, grates, leaves");
+                                ui.selectable_value(&mut want, 2, "See-through").on_hover_text("Blended by the picture's alpha: glass, water");
+                            });
                             ui.label(RichText::new(name).small().weak()).on_hover_text("This is the texture's setting: everything using it changes");
                             if want != *cur {
                                 set_tex_alpha = Some((*tid, want));
@@ -2745,11 +2726,7 @@ impl AnvilApp {
             let count = self.map.folder_objects(f.id).len();
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
                 .show_header(ui, |ui| {
-                    if ui
-                        .selectable_label(false, RichText::new(format!("▣ {}  ({count})", f.name)).strong())
-                        .on_hover_text("Select everything in this folder")
-                        .clicked()
-                    {
+                    if ui.selectable_label(false, RichText::new(format!("▣ {}  ({count})", f.name)).strong()).on_hover_text("Select everything in this folder").clicked() {
                         act.select_folder = Some(f.id);
                     }
                     if ui.small_button("hide").on_hover_text("Hide / show the folder").clicked() {
@@ -3300,13 +3277,7 @@ impl AnvilApp {
                     painter.rect_stroke(hr, CornerRadius::ZERO, Stroke::new(1.0f32, Color32::BLACK), StrokeKind::Inside);
                 }
                 let size = bmax - bmin;
-                painter.text(
-                    r.center_top() - vec2(0.0, 8.0),
-                    Align2::CENTER_BOTTOM,
-                    format!("{} x {}", fmt_num(size[ua]), fmt_num(size[va])),
-                    font.clone(),
-                    Color32::from_rgb(255, 205, 70),
-                );
+                painter.text(r.center_top() - vec2(0.0, 8.0), Align2::CENTER_BOTTOM, format!("{} x {}", fmt_num(size[ua]), fmt_num(size[va])), font.clone(), Color32::from_rgb(255, 205, 70));
             }
         }
 
@@ -3379,12 +3350,7 @@ impl AnvilApp {
 
         painter.text(rect.min + vec2(8.0, 5.0), Align2::LEFT_TOP, view.label(), FontId::proportional(13.0), Color32::from_gray(170));
         let hovered = self.hovered_slot == Some(vi + 1);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0f32, if hovered { Color32::from_gray(120) } else { Color32::from_gray(45) }),
-            StrokeKind::Inside,
-        );
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0f32, if hovered { Color32::from_gray(120) } else { Color32::from_gray(45) }), StrokeKind::Inside);
     }
 
     fn view_3d(&mut self, ui: &mut egui::Ui, rect: Rect, scene: &[Arc<WorldMesh>]) {
@@ -3518,12 +3484,7 @@ impl AnvilApp {
             self.set_view(v, rect);
         }
         let hovered = self.hovered_slot == Some(0);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0f32, if hovered { Color32::from_gray(140) } else { Color32::from_gray(45) }),
-            StrokeKind::Inside,
-        );
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0f32, if hovered { Color32::from_gray(140) } else { Color32::from_gray(45) }), StrokeKind::Inside);
     }
 
     /// Right-mouse look + WASD fly, middle-drag pan and scroll dolly.
@@ -3690,11 +3651,7 @@ impl AnvilApp {
                     Tool::Layout | Tool::Polygon => {
                         if let Some(q) = ray_plane(o, d, self.work_y) {
                             let w = self.straight_point(Vec3::new(q.x, self.work_y, q.z), mods.command);
-                            let near_first = self
-                                .layout_pts
-                                .first()
-                                .and_then(|f| self.cam.project(rect, fov, *f))
-                                .is_some_and(|s| (s - p).length() < 9.0);
+                            let near_first = self.layout_pts.first().and_then(|f| self.cam.project(rect, fov, *f)).is_some_and(|s| (s - p).length() < 9.0);
                             self.layout_click(w, near_first);
                         }
                     }
@@ -4035,13 +3992,8 @@ impl AnvilApp {
     pub(crate) fn set_view(&mut self, v: u8, rect: Rect) {
         const BACK: f32 = 5000.0;
         let fw = self.cam.forward();
-        let target = if self.cam.is_ortho() {
-            self.cam.pos + fw * BACK
-        } else {
-            ray_plane(self.cam.pos, fw, self.work_y)
-                .filter(|p| (*p - self.cam.pos).length() < 400.0)
-                .unwrap_or(self.cam.pos + fw * 40.0)
-        };
+        let target =
+            if self.cam.is_ortho() { self.cam.pos + fw * BACK } else { ray_plane(self.cam.pos, fw, self.work_y).filter(|p| (*p - self.cam.pos).length() < 400.0).unwrap_or(self.cam.pos + fw * 40.0) };
         if v == 0 {
             match self.persp_cam.take() {
                 Some(c) => self.cam = c,
@@ -4099,11 +4051,7 @@ impl AnvilApp {
 
     /// Move / Rotate / Scale and Local / Global buttons.
     fn gizmo_toolbar(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .selectable_label(self.settings.collisions, "⛶ Collisions")
-            .on_hover_text("On: moving and rotating stop flush against other parts instead of passing through them")
-            .clicked()
-        {
+        if ui.selectable_label(self.settings.collisions, "⛶ Collisions").on_hover_text("On: moving and rotating stop flush against other parts instead of passing through them").clicked() {
             self.settings.collisions = !self.settings.collisions;
             let _ = self.settings.save();
         }
@@ -4116,11 +4064,7 @@ impl AnvilApp {
             }
         }
         let space = if self.gizmo_local { "Local" } else { "Global" };
-        if ui
-            .selectable_label(self.gizmo_local, space)
-            .on_hover_text("X: move / rotate / scale along the object's own axes (Local) or the world's (Global)")
-            .clicked()
-        {
+        if ui.selectable_label(self.gizmo_local, space).on_hover_text("X: move / rotate / scale along the object's own axes (Local) or the world's (Global)").clicked() {
             self.gizmo_local = !self.gizmo_local;
         }
     }

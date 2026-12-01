@@ -40,10 +40,7 @@ fn fnv(s: &str) -> u64 {
 
 /// Disk cache name: changes whenever the file changes.
 pub fn cache_key(key: &str) -> String {
-    let stamp = std::fs::metadata(key)
-        .ok()
-        .map(|m| format!("{}:{:?}", m.len(), m.modified().ok()))
-        .unwrap_or_default();
+    let stamp = std::fs::metadata(key).ok().map(|m| format!("{}:{:?}", m.len(), m.modified().ok())).unwrap_or_default();
     format!("{:016x}.png", fnv(&format!("{VERSION}|{key}|{stamp}")))
 }
 

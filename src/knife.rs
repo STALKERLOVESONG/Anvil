@@ -2,8 +2,8 @@
 //! ("Split") or just add an edge across their faces ("Slice").
 
 use crate::app::{AnvilApp, Drag};
-use crate::map::{FaceTex, Hole, Kind, Map, Object, Shape};
 use crate::csg::box_minus;
+use crate::map::{FaceTex, Hole, Kind, Map, Object, Shape};
 use crate::mesh::{box_face_dir, brush_mesh, stair_boxes, WorldMesh};
 use crate::polymesh::{box_poly, newell, plane_cut, weld, Piece};
 use crate::view2d::View2D;

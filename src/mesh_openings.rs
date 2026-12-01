@@ -60,7 +60,11 @@ pub fn box_edges(center: Vec3, size: Vec3, rot: Quat) -> Vec<(Vec3, Vec3)> {
 }
 
 fn snap(v: f32, g: f32) -> f32 {
-    if g > 0.0 { (v / g).round() * g } else { v }
+    if g > 0.0 {
+        (v / g).round() * g
+    } else {
+        v
+    }
 }
 
 /// A 2D view's "ray" through a point: straight along the view's depth axis.

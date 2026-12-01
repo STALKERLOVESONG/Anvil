@@ -427,12 +427,7 @@ impl Object {
     }
 
     pub fn rotation(&self) -> Quat {
-        Quat::from_euler(
-            EulerRot::YXZ,
-            self.rot.y.to_radians(),
-            self.rot.x.to_radians(),
-            self.rot.z.to_radians(),
-        )
+        Quat::from_euler(EulerRot::YXZ, self.rot.y.to_radians(), self.rot.x.to_radians(), self.rot.z.to_radians())
     }
 
     pub fn set_rotation(&mut self, q: Quat) {
@@ -496,16 +491,7 @@ pub struct Map {
 
 impl Default for Map {
     fn default() -> Self {
-        Map {
-            version: 2,
-            name: "untitled".into(),
-            objects: Vec::new(),
-            folders: Vec::new(),
-            textures: Vec::new(),
-            next_id: 0,
-            id_base: 0,
-            local_next: 0,
-        }
+        Map { version: 2, name: "untitled".into(), objects: Vec::new(), folders: Vec::new(), textures: Vec::new(), next_id: 0, id_base: 0, local_next: 0 }
     }
 }
 
@@ -517,14 +503,7 @@ impl Map {
         }
         let top = self.id_base + (1u64 << 40);
         if self.local_next < self.id_base {
-            let used = self
-                .objects
-                .iter()
-                .map(|o| o.id)
-                .chain(self.folders.iter().map(|f| f.id))
-                .chain(self.textures.iter().map(|t| t.id))
-                .filter(|i| *i >= self.id_base && *i < top)
-                .max();
+            let used = self.objects.iter().map(|o| o.id).chain(self.folders.iter().map(|f| f.id)).chain(self.textures.iter().map(|t| t.id)).filter(|i| *i >= self.id_base && *i < top).max();
             self.local_next = used.unwrap_or(self.id_base);
         }
         self.local_next += 1;
@@ -628,14 +607,7 @@ impl Map {
     pub fn load(path: &Path) -> Result<Map, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
         let mut map: Map = serde_json::from_str(&text).map_err(|e| format!("Not a valid Anvil map: {e}"))?;
-        let max = map
-            .objects
-            .iter()
-            .map(|o| o.id)
-            .chain(map.folders.iter().map(|f| f.id))
-            .chain(map.textures.iter().map(|t| t.id))
-            .max()
-            .unwrap_or(0);
+        let max = map.objects.iter().map(|o| o.id).chain(map.folders.iter().map(|f| f.id)).chain(map.textures.iter().map(|t| t.id)).max().unwrap_or(0);
         map.next_id = map.next_id.max(max);
         Ok(map)
     }

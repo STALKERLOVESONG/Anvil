@@ -167,7 +167,8 @@ pub fn collision_gltf(map: &Map, models: &mut ModelCache, k: f32, props: bool) -
     surfaces.sort_unstable();
     surfaces.dedup();
     let materials: Vec<Value> = surfaces.iter().map(|s| json!({ "name": s, "pbrMetallicRoughness": { "baseColorFactor": [0.55, 0.55, 0.55, 1.0] } })).collect();
-    let meshes: Vec<Value> = surfaces.iter().enumerate().map(|(i, s)| json!({ "name": format!("cube {s}"), "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": i }] })).collect();
+    let meshes: Vec<Value> =
+        surfaces.iter().enumerate().map(|(i, s)| json!({ "name": format!("cube {s}"), "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1, "material": i }] })).collect();
     let mut nodes: Vec<Value> = boxes
         .iter()
         .map(|b| {

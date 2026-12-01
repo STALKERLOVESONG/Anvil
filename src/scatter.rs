@@ -88,7 +88,11 @@ impl AnvilApp {
         let mut open = true;
         let mut act = 0;
         egui::Window::new("Randomize").open(&mut open).resizable(false).show(ctx, |ui| {
-            ui.label(RichText::new("Small random changes to each selected object, only on the axes you tick. E.g. X/Z offset + Y rotation makes chairs look placed by hand without floating or tilting.").small().weak());
+            ui.label(
+                RichText::new("Small random changes to each selected object, only on the axes you tick. E.g. X/Z offset + Y rotation makes chairs look placed by hand without floating or tilting.")
+                    .small()
+                    .weak(),
+            );
             let s = &mut self.settings;
             egui::Grid::new("scatter").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 ui.label("Offset on");

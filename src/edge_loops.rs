@@ -6,7 +6,11 @@ use std::collections::HashMap;
 
 /// An edge with its smaller vertex first.
 pub fn key(a: u32, b: u32) -> [u32; 2] {
-    if a < b { [a, b] } else { [b, a] }
+    if a < b {
+        [a, b]
+    } else {
+        [b, a]
+    }
 }
 
 /// Every edge of the faces, once.

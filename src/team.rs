@@ -64,17 +64,55 @@ pub struct Presence {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "t")]
 pub enum Msg {
-    Hello { proto: u32, app: String, name: String, color: [u8; 3], code: String },
-    Refuse { reason: String },
-    Welcome { you: PeerInfo, id_base: u64, map: Map, peers: Vec<PeerInfo> },
-    Joined { peer: PeerInfo },
-    Left { peer: u32 },
-    Presence { peer: u32, p: Presence },
-    Upsert { from: u32, seq: u64, objects: Vec<Object> },
-    Remove { from: u32, seq: u64, ids: Vec<u64> },
-    Meta { from: u32, seq: u64, name: String, folders: Vec<Folder>, textures: Vec<TextureDef> },
-    Ack { seq: u64 },
-    AssetReq { path: String },
+    Hello {
+        proto: u32,
+        app: String,
+        name: String,
+        color: [u8; 3],
+        code: String,
+    },
+    Refuse {
+        reason: String,
+    },
+    Welcome {
+        you: PeerInfo,
+        id_base: u64,
+        map: Map,
+        peers: Vec<PeerInfo>,
+    },
+    Joined {
+        peer: PeerInfo,
+    },
+    Left {
+        peer: u32,
+    },
+    Presence {
+        peer: u32,
+        p: Presence,
+    },
+    Upsert {
+        from: u32,
+        seq: u64,
+        objects: Vec<Object>,
+    },
+    Remove {
+        from: u32,
+        seq: u64,
+        ids: Vec<u64>,
+    },
+    Meta {
+        from: u32,
+        seq: u64,
+        name: String,
+        folders: Vec<Folder>,
+        textures: Vec<TextureDef>,
+    },
+    Ack {
+        seq: u64,
+    },
+    AssetReq {
+        path: String,
+    },
     /// A file the map uses. For an .obj, `extra` carries its .mtl files and
     /// textures as (flat file name, base64) so props arrive textured.
     AssetData {
@@ -83,8 +121,12 @@ pub enum Msg {
         #[serde(default)]
         extra: Vec<(String, String)>,
     },
-    AssetMissing { path: String },
-    Bye { reason: String },
+    AssetMissing {
+        path: String,
+    },
+    Bye {
+        reason: String,
+    },
     /// Sent when a link has been quiet for a while, so a peer whose window
     /// is busy (a file dialog open) isn't mistaken for a dead connection.
     Ping,
@@ -174,7 +216,11 @@ pub fn lan_ip() -> Option<IpAddr> {
 pub fn clean_name(s: &str) -> String {
     let t: String = s.chars().filter(|c| !c.is_control()).take(32).collect();
     let t = t.trim();
-    if t.is_empty() { "Player".into() } else { t.to_string() }
+    if t.is_empty() {
+        "Player".into()
+    } else {
+        t.to_string()
+    }
 }
 
 fn clean_text(s: &str, max: usize) -> String {
@@ -462,7 +508,19 @@ pub fn validate_meta(name: &str, folders: &[Folder], textures: &[TextureDef]) ->
         return Err("bad folder".into());
     }
     for t in textures {
-        if t.id == 0 || t.name.chars().count() > 256 || t.image.len() > 1024 || t.normal_map.len() > 1024 || t.roughness_map.len() > 1024 || t.metalness_map.len() > 1024 || t.roblox_roughness_id.len() > 128 || t.roblox_metalness_id.len() > 128 || t.roblox_image_id.len() > 128 || t.roblox_normal_id.len() > 128 || !ok_v2(t.scale) || !ok_v2(t.offset) {
+        if t.id == 0
+            || t.name.chars().count() > 256
+            || t.image.len() > 1024
+            || t.normal_map.len() > 1024
+            || t.roughness_map.len() > 1024
+            || t.metalness_map.len() > 1024
+            || t.roblox_roughness_id.len() > 128
+            || t.roblox_metalness_id.len() > 128
+            || t.roblox_image_id.len() > 128
+            || t.roblox_normal_id.len() > 128
+            || !ok_v2(t.scale)
+            || !ok_v2(t.offset)
+        {
             return Err(format!("bad texture {}", t.id));
         }
     }
@@ -779,13 +837,7 @@ impl Session {
         s.code = new_invite_code();
         s.port = port;
         s.allow_internet = allow_internet;
-        let shared = Arc::new(HostShared {
-            code: s.code.clone(),
-            allow_internet,
-            fails: Mutex::new(HashMap::new()),
-            handshakes: AtomicUsize::new(0),
-            next_conn: AtomicU32::new(HOST_ID + 1),
-        });
+        let shared = Arc::new(HostShared { code: s.code.clone(), allow_internet, fails: Mutex::new(HashMap::new()), handshakes: AtomicUsize::new(0), next_conn: AtomicU32::new(HOST_ID + 1) });
         let (tx, stop) = (s.tx.clone(), s.stop.clone());
         std::thread::spawn(move || listen_loop(listener, shared, tx, stop));
         s.id_base = (HOST_ID as u64) << 40;
@@ -1447,11 +1499,7 @@ impl Drop for Session {
 
 /// Where downloaded Team Create files go (next to anvil.exe).
 pub fn default_cache_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("team_files")
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from(".")).join("team_files")
 }
 
 /// After leaving a session: plain ids again, continuing after the highest one.

@@ -58,10 +58,8 @@ pub struct Mounts {
     pub materials: Vec<String>,
 }
 
-const SKIP_DIRS: [&str; 18] = [
-    "models", "materials", "sound", "maps", "bin", "platform", "cfg", "data", "lua", "gamemodes", "resource", "screenshots", "saves", "demos",
-    "dupes", "media", "particles", "scripts",
-];
+const SKIP_DIRS: [&str; 18] =
+    ["models", "materials", "sound", "maps", "bin", "platform", "cfg", "data", "lua", "gamemodes", "resource", "screenshots", "saves", "demos", "dupes", "media", "particles", "scripts"];
 
 fn is_content_root(d: &Path) -> bool {
     d.join("models").is_dir() || d.join("materials").is_dir()
@@ -299,11 +297,7 @@ pub fn detect_steam() -> Vec<String> {
 
 /// Where imported content is written: `content/` next to anvil.exe.
 pub fn content_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("content")
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from(".")).join("content")
 }
 
 pub struct MaterialFiles {
@@ -373,10 +367,7 @@ fn save_vtf_png(m: &dyn Content, vtf_rel: &str, out: &Path) -> Result<(), String
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    image::RgbaImage::from_raw(img.w, img.h, img.data)
-        .ok_or("bad image size")?
-        .save(out)
-        .map_err(|e| e.to_string())
+    image::RgbaImage::from_raw(img.w, img.h, img.data).ok_or("bad image size")?.save(out).map_err(|e| e.to_string())
 }
 
 /// Decodes a material's base texture for previews.

@@ -52,9 +52,7 @@ impl TriMesh {
     }
 
     pub fn add_box(&mut self, mn: Vec3, mx: Vec3) {
-        let p = |x: bool, y: bool, z: bool| {
-            Vec3::new(if x { mx.x } else { mn.x }, if y { mx.y } else { mn.y }, if z { mx.z } else { mn.z })
-        };
+        let p = |x: bool, y: bool, z: bool| Vec3::new(if x { mx.x } else { mn.x }, if y { mx.y } else { mn.y }, if z { mx.z } else { mn.z });
         let (f, t) = (false, true);
         self.quad(p(t, f, t), p(t, f, f), p(t, t, f), p(t, t, t)); // +X
         self.quad(p(f, f, f), p(f, f, t), p(f, t, t), p(f, t, f)); // -X
@@ -250,11 +248,7 @@ pub fn decal_quad(size: Vec2) -> TriMesh {
 const MAX_WIRE_EDGES: usize = 12_000;
 
 pub fn load_model(path: &str) -> Result<TriMesh, String> {
-    let ext = Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if crate::texture::is_network_path(path) {
         return Err("Network paths (\\\\server\\...) aren't opened, for safety. Copy the file to this PC.".into());
     }

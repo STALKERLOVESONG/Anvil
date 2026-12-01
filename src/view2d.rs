@@ -1,9 +1,9 @@
 //! Orthographic Top / Front / Side views (Hammer-style grid views).
 
-use std::sync::Arc;
 use crate::mesh::WorldMesh;
 use eframe::egui::{pos2, Color32, Painter, Pos2, Rect, Stroke};
 use glam::{Vec2, Vec3};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewKind {
@@ -155,12 +155,7 @@ pub fn pick(view: &View2D, rect: Rect, scene: &[Arc<WorldMesh>], p: Pos2) -> Opt
         let mut pri = None;
         if wm.mesh.edges.iter().any(|e| dist_to_segment(p, pts[e[0] as usize], pts[e[1] as usize]) < 5.0) {
             pri = Some(0u8);
-        } else if wm
-            .mesh
-            .tris
-            .iter()
-            .any(|t| in_triangle(p, pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]))
-        {
+        } else if wm.mesh.tris.iter().any(|t| in_triangle(p, pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize])) {
             pri = Some(1u8);
         }
         if let Some(pr) = pri {

@@ -38,7 +38,11 @@ fn c32(c: [u8; 3]) -> Color32 {
 }
 
 fn pretty_code(c: &str) -> String {
-    if c.len() == 8 { format!("{}-{}", &c[..4], &c[4..]) } else { c.to_string() }
+    if c.len() == 8 {
+        format!("{}-{}", &c[..4], &c[4..])
+    } else {
+        c.to_string()
+    }
 }
 
 impl AnvilApp {

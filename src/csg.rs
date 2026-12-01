@@ -10,11 +10,8 @@ use glam::Vec3;
 pub fn box_minus(size: Vec3, holes: &[Hole]) -> Vec<(Vec3, Vec3)> {
     let bmin = -size * 0.5;
     let bmax = size * 0.5;
-    let hs: Vec<(Vec3, Vec3)> = holes
-        .iter()
-        .map(|h| (h.min.min(h.max).max(bmin), h.max.max(h.min).min(bmax)))
-        .filter(|(a, b)| (b.x - a.x) > 1e-4 && (b.y - a.y) > 1e-4 && (b.z - a.z) > 1e-4)
-        .collect();
+    let hs: Vec<(Vec3, Vec3)> =
+        holes.iter().map(|h| (h.min.min(h.max).max(bmin), h.max.max(h.min).min(bmax))).filter(|(a, b)| (b.x - a.x) > 1e-4 && (b.y - a.y) > 1e-4 && (b.z - a.z) > 1e-4).collect();
     if hs.is_empty() {
         return vec![(bmin, bmax)];
     }
@@ -35,11 +32,7 @@ pub fn box_minus(size: Vec3, holes: &[Hole]) -> Vec<(Vec3, Vec3)> {
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {
-                let c = Vec3::new(
-                    (cuts[0][i] + cuts[0][i + 1]) * 0.5,
-                    (cuts[1][j] + cuts[1][j + 1]) * 0.5,
-                    (cuts[2][k] + cuts[2][k + 1]) * 0.5,
-                );
+                let c = Vec3::new((cuts[0][i] + cuts[0][i + 1]) * 0.5, (cuts[1][j] + cuts[1][j + 1]) * 0.5, (cuts[2][k] + cuts[2][k + 1]) * 0.5);
                 solid[idx(i, j, k)] = !hs.iter().any(|(a, b)| c.cmpgt(*a).all() && c.cmplt(*b).all());
             }
         }
@@ -84,10 +77,7 @@ pub fn box_minus(size: Vec3, holes: &[Hole]) -> Vec<(Vec3, Vec3)> {
                         }
                     }
                 }
-                out.push((
-                    Vec3::new(cuts[0][i], cuts[1][j], cuts[2][k]),
-                    Vec3::new(cuts[0][i2 + 1], cuts[1][j2 + 1], cuts[2][k2 + 1]),
-                ));
+                out.push((Vec3::new(cuts[0][i], cuts[1][j], cuts[2][k]), Vec3::new(cuts[0][i2 + 1], cuts[1][j2 + 1], cuts[2][k2 + 1])));
             }
         }
     }

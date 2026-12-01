@@ -215,7 +215,11 @@ struct LitCtx<'a> {
 impl LitCtx<'_> {
     #[inline]
     fn view_z(&self, z: f32) -> f32 {
-        if self.ortho { (1.0 - z) * ORTHO_FAR } else { 1.0 / z }
+        if self.ortho {
+            (1.0 - z) * ORTHO_FAR
+        } else {
+            1.0 / z
+        }
     }
     #[inline]
     fn world(&self, px: f32, py: f32, z: f32) -> Vec3 {
@@ -271,8 +275,18 @@ struct Paint {
 
 enum Shade {
     /// fast = lit the old way; base = unlit color for per-pixel lighting.
-    Flat { fast: [u8; 3], base: [f32; 3], alpha: f32, sel: bool },
-    Tex { paint: Arc<Paint>, k: f32, selected: bool, tbn: Mat3 },
+    Flat {
+        fast: [u8; 3],
+        base: [f32; 3],
+        alpha: f32,
+        sel: bool,
+    },
+    Tex {
+        paint: Arc<Paint>,
+        k: f32,
+        selected: bool,
+        tbn: Mat3,
+    },
 }
 
 /// A screen-space triangle: p = (x, y, depth), w = perspective weight.
@@ -613,7 +627,19 @@ impl Renderer {
         // without AO, fog is added while drawing (no extra pass over the screen)
         let fog_col = if sky { lg.sky_horizon } else { [o.bg[0] as f32, o.bg[1] as f32, o.bg[2] as f32] };
         let fog_in_fill = lg.on && lg.fog && !ortho && !lg.ao;
-        let lc = lg.on.then(|| LitCtx { l: lg, shadow: shadow.as_deref(), cam: cam.pos, r: br, u: bu, f: bf, cx: w as f32 * 0.5, cy: h as f32 * 0.5, k: cam.px_scale(h as f32, o.fov), ortho, fog: fog_in_fill.then_some(fog_col) });
+        let lc = lg.on.then(|| LitCtx {
+            l: lg,
+            shadow: shadow.as_deref(),
+            cam: cam.pos,
+            r: br,
+            u: bu,
+            f: bf,
+            cx: w as f32 * 0.5,
+            cy: h as f32 * 0.5,
+            k: cam.px_scale(h as f32, o.fov),
+            ortho,
+            fog: fog_in_fill.then_some(fog_col),
+        });
         let lc = lc.as_ref();
 
         // pass 1 (row bands in parallel): background, grid, solid surfaces
@@ -630,33 +656,39 @@ impl Renderer {
         let b_sel = bin(&frame.sel, nb, rows, line_y);
         let frame = &frame;
         let o = &*o;
-        let shaded: usize = self.color.par_chunks_mut(w * 4 * rows).zip(self.depth.par_chunks_mut(w * rows)).enumerate().map(|(bi, (cb, db))| {
-            let y0 = bi * rows;
-            if sky {
-                for (ry, row) in cb.chunks_exact_mut(w * 4).enumerate() {
-                    let lc = lc.expect("sky needs lighting");
-                    let d = (lc.f + lc.u * (-((y0 + ry) as f32 + 0.5 - lc.cy) / lc.k)).normalize_or_zero();
-                    let s = crate::lighting::sky_color(lg, d.y);
-                    let px = [s[0] as u8, s[1] as u8, s[2] as u8, 255];
-                    for p in row.chunks_exact_mut(4) {
-                        p.copy_from_slice(&px);
+        let shaded: usize = self
+            .color
+            .par_chunks_mut(w * 4 * rows)
+            .zip(self.depth.par_chunks_mut(w * rows))
+            .enumerate()
+            .map(|(bi, (cb, db))| {
+                let y0 = bi * rows;
+                if sky {
+                    for (ry, row) in cb.chunks_exact_mut(w * 4).enumerate() {
+                        let lc = lc.expect("sky needs lighting");
+                        let d = (lc.f + lc.u * (-((y0 + ry) as f32 + 0.5 - lc.cy) / lc.k)).normalize_or_zero();
+                        let s = crate::lighting::sky_color(lg, d.y);
+                        let px = [s[0] as u8, s[1] as u8, s[2] as u8, 255];
+                        for p in row.chunks_exact_mut(4) {
+                            p.copy_from_slice(&px);
+                        }
+                    }
+                } else {
+                    for px in cb.chunks_exact_mut(4) {
+                        px.copy_from_slice(&bg);
                     }
                 }
-            } else {
-                for px in cb.chunks_exact_mut(4) {
-                    px.copy_from_slice(&bg);
+                db.fill(0.0);
+                let mut band = Band { w, y0, rows: db.len() / w, color: cb, depth: db, ortho, bilinear: o.filter, lit: lc, shaded: 0 };
+                for &i in &b_grid[bi] {
+                    band.line(&frame.grid[i as usize]);
                 }
-            }
-            db.fill(0.0);
-            let mut band = Band { w, y0, rows: db.len() / w, color: cb, depth: db, ortho, bilinear: o.filter, lit: lc, shaded: 0 };
-            for &i in &b_grid[bi] {
-                band.line(&frame.grid[i as usize]);
-            }
-            for &i in &b_opaque[bi] {
-                band.fill(&frame.opaque[i as usize], true);
-            }
-            band.shaded
-        }).sum();
+                for &i in &b_opaque[bi] {
+                    band.fill(&frame.opaque[i as usize], true);
+                }
+                band.shaded
+            })
+            .sum();
 
         let t_p1 = t0.elapsed();
         // pass 2: ambient occlusion and fog, reading the finished depth buffer
@@ -729,16 +761,7 @@ fn bin<T>(items: &[T], nb: usize, rows: usize, yr: impl Fn(&T) -> (f32, f32)) ->
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_frame(
-    w: usize,
-    h: usize,
-    cam: &Camera,
-    o: &RenderOpts,
-    scene: &[Arc<WorldMesh>],
-    selected: &[u64],
-    remote_sel: &HashMap<u64, [u8; 3]>,
-    textures: &mut TexCache,
-) -> Frame {
+fn build_frame(w: usize, h: usize, cam: &Camera, o: &RenderOpts, scene: &[Arc<WorldMesh>], selected: &[u64], remote_sel: &HashMap<u64, [u8; 3]>, textures: &mut TexCache) -> Frame {
     let k = cam.px_scale(h as f32, o.fov);
     let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.5);
     let ortho = cam.is_ortho();
@@ -824,7 +847,13 @@ fn build_frame(
         }
         let r = (wm.max - wm.min).length() * 0.5;
         let c = cam.to_view((wm.min + wm.max) * 0.5, &basis);
-        let px = if ortho { r * k } else if c.z > r + NEAR { r * k / c.z } else { f32::MAX };
+        let px = if ortho {
+            r * k
+        } else if c.z > r + NEAR {
+            r * k / c.z
+        } else {
+            f32::MAX
+        };
         px >= 0.35
     };
     // one shared Paint per texture slot (loading textures needs the cache, so
@@ -869,149 +898,149 @@ fn build_frame(
         .into_par_iter()
         .map(|(wm, paints)| {
             let mut part = Frame::default();
-        let sel = selected.contains(&wm.id);
-        let vs: Vec<Vec3> = wm.pos.iter().map(|p| cam.to_view(*p, &basis)).collect();
-        let has_uv = wm.tri_uv.len() == wm.mesh.tris.len();
-        // point lights that can reach this object at all
-        let obj_lights: u64 = if o.lighting.on {
-            let (c, r) = ((wm.min + wm.max) * 0.5, (wm.max - wm.min).length() * 0.5);
-            o.lighting.lights.iter().take(64).enumerate().filter(|(_, l)| (l.pos - c).length() < l.range + r).fold(0u64, |m, (i, _)| m | (1u64 << i))
-        } else {
-            0
-        };
-        let deferred_obj = wm.alpha < 0.999 || wm.decal;
-        let base = [wm.color[0] as f32, wm.color[1] as f32, wm.color[2] as f32];
-        // far away, a detailed model is drawn from a simpler version whose
-        // merged vertices are at most ~1.5 pixels apart on screen
-        let near_z = if ortho {
-            1.0
-        } else {
-            let c = cam.to_view((wm.min + wm.max) * 0.5, &basis);
-            (c.z - (wm.max - wm.min).length() * 0.5).max(NEAR)
-        };
-        let lod = wm.lods.iter().rev().find(|l| l.cell * wm.lod_scale * k / near_z < 1.5);
-        let all: Vec<(u32, [u32; 3])>;
-        let tri_list: &[(u32, [u32; 3])] = match lod {
-            Some(l) => &l.tris,
-            None => {
-                all = wm.mesh.tris.iter().enumerate().map(|(i, t)| (i as u32, *t)).collect();
-                &all
-            }
-        };
-        for &(ti, t) in tri_list {
-            let ti = ti as usize;
-            let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
-            let (a, b, c) = (wm.pos[i0], wm.pos[i1], wm.pos[i2]);
-            let n = (b - a).cross(c - a);
-            let len = n.length();
-            if len < 1e-9 {
-                continue;
-            }
-            let n = n / len;
-            let facing = if ortho { n.dot(fwd) } else { n.dot(a - cam.pos) };
-            if facing >= 0.0 {
-                continue; // back face
-            }
-            let tri = [vs[i0], vs[i1], vs[i2]];
-            if tri.iter().all(|v| v.z < NEAR) {
-                continue;
-            }
-            let slot = wm.tri_tex.get(ti).copied().unwrap_or(if wm.texs.is_empty() { NO_TEX } else { 0 });
-            let paint = if has_uv && slot != NO_TEX { paints.get(slot as usize).cloned().flatten() } else { None };
-            let metallic = paint.as_ref().is_some_and(|p| p.metallic);
-            let uv = if paint.is_some() { wm.tri_uv[ti] } else { [Vec2::ZERO; 3] };
-            let mut poly = [(Vec3::ZERO, Vec2::ZERO); 4];
-            let cnt = clip_near([(tri[0], uv[0]), (tri[1], uv[1]), (tri[2], uv[2])], &mut poly);
-            if cnt < 3 {
-                continue;
-            }
-            let mut pp = [Vec3::ZERO; 4];
-            let mut ww = [0.0f32; 4];
-            let mut uvw = [Vec2::ZERO; 4];
-            for q in 0..cnt {
-                let (p, wq) = proj(poly[q].0);
-                pp[q] = p;
-                ww[q] = wq;
-                uvw[q] = poly[q].1 * wq;
-            }
-            // off screen, or so small it covers no pixel center: nothing to draw
-            let (mut mnx, mut mxx, mut mny, mut mxy) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-            for q in pp.iter().take(cnt) {
-                mnx = mnx.min(q.x);
-                mxx = mxx.max(q.x);
-                mny = mny.min(q.y);
-                mxy = mxy.max(q.y);
-            }
-            if mxx < 0.0 || mxy < 0.0 || mnx > wf || mny > hf || (mnx - 0.5).ceil() > (mxx - 0.5).floor() || (mny - 0.5).ceil() > (mxy - 0.5).floor() {
-                continue;
-            }
-            let kf = light(n, metallic);
-            let depth = (tri[0].z + tri[1].z + tri[2].z) / 3.0;
-            let tsize = paint.as_ref().map(|p| Vec2::new(p.tex.w as f32, p.tex.h as f32)).unwrap_or(Vec2::ONE);
-            for q in 1..cnt - 1 {
-                // gradients of the affine attributes (U*w, V*w in texels, and w)
-                let grad = {
-                    let (a, b, c) = (pp[0], pp[q], pp[q + 1]);
-                    let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                    if area.abs() < 1e-9 {
-                        [0.0; 6]
-                    } else {
-                        let inv = 1.0 / area;
-                        let (d0x, d0y) = (-(c.y - b.y) * inv, (c.x - b.x) * inv);
-                        let (d1x, d1y) = (-(a.y - c.y) * inv, (a.x - c.x) * inv);
-                        let (d2x, d2y) = (-(d0x + d1x), -(d0y + d1y));
-                        let f = |f0: f32, f1: f32, f2: f32| (f0 * d0x + f1 * d1x + f2 * d2x, f0 * d0y + f1 * d1y + f2 * d2y);
-                        let (ux, uy) = f(uvw[0].x * tsize.x, uvw[q].x * tsize.x, uvw[q + 1].x * tsize.x);
-                        let (vx, vy) = f(uvw[0].y * tsize.y, uvw[q].y * tsize.y, uvw[q + 1].y * tsize.y);
-                        let (wx, wy) = f(ww[0], ww[q], ww[q + 1]);
-                        [ux, uy, vx, vy, wx, wy]
-                    }
-                };
-                let shade = match &paint {
-                    Some(p) => Shade::Tex { paint: p.clone(), k: kf, selected: sel, tbn: wm.tri_tbn.get(ti).copied().unwrap_or(Mat3::IDENTITY) },
-                    None => Shade::Flat { fast: finish(base, kf, sel), base, alpha: wm.alpha, sel },
-                };
-                let lmask = if obj_lights == 0 {
-                    0
-                } else {
-                    let tc = (a + b + c) / 3.0;
-                    let tr = (a - tc).length().max((b - tc).length()).max((c - tc).length());
-                    let mut m = 0u64;
-                    let mut bits = obj_lights;
-                    while bits != 0 {
-                        let i = bits.trailing_zeros() as usize;
-                        bits &= bits - 1;
-                        let l = &o.lighting.lights[i];
-                        if (l.pos - tc).length() < l.range + tr && n.dot(l.pos - tc) > -tr {
-                            m |= 1 << i;
-                        }
-                    }
-                    m
-                };
-                let rt = RTri { p: [pp[0], pp[q], pp[q + 1]], w: [ww[0], ww[q], ww[q + 1]], uvw: [uvw[0], uvw[q], uvw[q + 1]], shade, grad, tsize, n, metallic, lmask };
-                let see_through = matches!(&rt.shade, Shade::Tex { paint, .. } if paint.mode == 2);
-                if deferred_obj || see_through {
-                    part.deferred.push((depth, rt));
-                } else {
-                    part.opaque.push(rt);
-                }
-            }
-        }
-        // outlines and selection wireframes
-        let sel_col = if sel { Some([255, 215, 70]) } else { remote_sel.get(&wm.id).copied() };
-        // detailed models (props) get no outline: hundreds of edges per prop drew
-        // dark wireframes over them and slowed big maps down
-        if sel_col.is_some() || (o.outlines && !wm.decal && wm.mesh.edges.len() <= 400) {
-            let (col, bias, list) = match sel_col {
-                Some(c) => (c, 1.02, &mut part.sel),
-                None => ([(wm.color[0] as f32 * 0.4) as u8, (wm.color[1] as f32 * 0.4) as u8, (wm.color[2] as f32 * 0.4) as u8], 1.004, &mut part.outlines),
+            let sel = selected.contains(&wm.id);
+            let vs: Vec<Vec3> = wm.pos.iter().map(|p| cam.to_view(*p, &basis)).collect();
+            let has_uv = wm.tri_uv.len() == wm.mesh.tris.len();
+            // point lights that can reach this object at all
+            let obj_lights: u64 = if o.lighting.on {
+                let (c, r) = ((wm.min + wm.max) * 0.5, (wm.max - wm.min).length() * 0.5);
+                o.lighting.lights.iter().take(64).enumerate().filter(|(_, l)| (l.pos - c).length() < l.range + r).fold(0u64, |m, (i, _)| m | (1u64 << i))
+            } else {
+                0
             };
-            for e in &wm.mesh.edges {
-                if let Some((a, b)) = clip_segment(vs[e[0] as usize], vs[e[1] as usize]) {
-                    list.push(RLine { a: proj(a).0, b: proj(b).0, col, bias, test: true, fade: None });
+            let deferred_obj = wm.alpha < 0.999 || wm.decal;
+            let base = [wm.color[0] as f32, wm.color[1] as f32, wm.color[2] as f32];
+            // far away, a detailed model is drawn from a simpler version whose
+            // merged vertices are at most ~1.5 pixels apart on screen
+            let near_z = if ortho {
+                1.0
+            } else {
+                let c = cam.to_view((wm.min + wm.max) * 0.5, &basis);
+                (c.z - (wm.max - wm.min).length() * 0.5).max(NEAR)
+            };
+            let lod = wm.lods.iter().rev().find(|l| l.cell * wm.lod_scale * k / near_z < 1.5);
+            let all: Vec<(u32, [u32; 3])>;
+            let tri_list: &[(u32, [u32; 3])] = match lod {
+                Some(l) => &l.tris,
+                None => {
+                    all = wm.mesh.tris.iter().enumerate().map(|(i, t)| (i as u32, *t)).collect();
+                    &all
+                }
+            };
+            for &(ti, t) in tri_list {
+                let ti = ti as usize;
+                let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+                let (a, b, c) = (wm.pos[i0], wm.pos[i1], wm.pos[i2]);
+                let n = (b - a).cross(c - a);
+                let len = n.length();
+                if len < 1e-9 {
+                    continue;
+                }
+                let n = n / len;
+                let facing = if ortho { n.dot(fwd) } else { n.dot(a - cam.pos) };
+                if facing >= 0.0 {
+                    continue; // back face
+                }
+                let tri = [vs[i0], vs[i1], vs[i2]];
+                if tri.iter().all(|v| v.z < NEAR) {
+                    continue;
+                }
+                let slot = wm.tri_tex.get(ti).copied().unwrap_or(if wm.texs.is_empty() { NO_TEX } else { 0 });
+                let paint = if has_uv && slot != NO_TEX { paints.get(slot as usize).cloned().flatten() } else { None };
+                let metallic = paint.as_ref().is_some_and(|p| p.metallic);
+                let uv = if paint.is_some() { wm.tri_uv[ti] } else { [Vec2::ZERO; 3] };
+                let mut poly = [(Vec3::ZERO, Vec2::ZERO); 4];
+                let cnt = clip_near([(tri[0], uv[0]), (tri[1], uv[1]), (tri[2], uv[2])], &mut poly);
+                if cnt < 3 {
+                    continue;
+                }
+                let mut pp = [Vec3::ZERO; 4];
+                let mut ww = [0.0f32; 4];
+                let mut uvw = [Vec2::ZERO; 4];
+                for q in 0..cnt {
+                    let (p, wq) = proj(poly[q].0);
+                    pp[q] = p;
+                    ww[q] = wq;
+                    uvw[q] = poly[q].1 * wq;
+                }
+                // off screen, or so small it covers no pixel center: nothing to draw
+                let (mut mnx, mut mxx, mut mny, mut mxy) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+                for q in pp.iter().take(cnt) {
+                    mnx = mnx.min(q.x);
+                    mxx = mxx.max(q.x);
+                    mny = mny.min(q.y);
+                    mxy = mxy.max(q.y);
+                }
+                if mxx < 0.0 || mxy < 0.0 || mnx > wf || mny > hf || (mnx - 0.5).ceil() > (mxx - 0.5).floor() || (mny - 0.5).ceil() > (mxy - 0.5).floor() {
+                    continue;
+                }
+                let kf = light(n, metallic);
+                let depth = (tri[0].z + tri[1].z + tri[2].z) / 3.0;
+                let tsize = paint.as_ref().map(|p| Vec2::new(p.tex.w as f32, p.tex.h as f32)).unwrap_or(Vec2::ONE);
+                for q in 1..cnt - 1 {
+                    // gradients of the affine attributes (U*w, V*w in texels, and w)
+                    let grad = {
+                        let (a, b, c) = (pp[0], pp[q], pp[q + 1]);
+                        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                        if area.abs() < 1e-9 {
+                            [0.0; 6]
+                        } else {
+                            let inv = 1.0 / area;
+                            let (d0x, d0y) = (-(c.y - b.y) * inv, (c.x - b.x) * inv);
+                            let (d1x, d1y) = (-(a.y - c.y) * inv, (a.x - c.x) * inv);
+                            let (d2x, d2y) = (-(d0x + d1x), -(d0y + d1y));
+                            let f = |f0: f32, f1: f32, f2: f32| (f0 * d0x + f1 * d1x + f2 * d2x, f0 * d0y + f1 * d1y + f2 * d2y);
+                            let (ux, uy) = f(uvw[0].x * tsize.x, uvw[q].x * tsize.x, uvw[q + 1].x * tsize.x);
+                            let (vx, vy) = f(uvw[0].y * tsize.y, uvw[q].y * tsize.y, uvw[q + 1].y * tsize.y);
+                            let (wx, wy) = f(ww[0], ww[q], ww[q + 1]);
+                            [ux, uy, vx, vy, wx, wy]
+                        }
+                    };
+                    let shade = match &paint {
+                        Some(p) => Shade::Tex { paint: p.clone(), k: kf, selected: sel, tbn: wm.tri_tbn.get(ti).copied().unwrap_or(Mat3::IDENTITY) },
+                        None => Shade::Flat { fast: finish(base, kf, sel), base, alpha: wm.alpha, sel },
+                    };
+                    let lmask = if obj_lights == 0 {
+                        0
+                    } else {
+                        let tc = (a + b + c) / 3.0;
+                        let tr = (a - tc).length().max((b - tc).length()).max((c - tc).length());
+                        let mut m = 0u64;
+                        let mut bits = obj_lights;
+                        while bits != 0 {
+                            let i = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let l = &o.lighting.lights[i];
+                            if (l.pos - tc).length() < l.range + tr && n.dot(l.pos - tc) > -tr {
+                                m |= 1 << i;
+                            }
+                        }
+                        m
+                    };
+                    let rt = RTri { p: [pp[0], pp[q], pp[q + 1]], w: [ww[0], ww[q], ww[q + 1]], uvw: [uvw[0], uvw[q], uvw[q + 1]], shade, grad, tsize, n, metallic, lmask };
+                    let see_through = matches!(&rt.shade, Shade::Tex { paint, .. } if paint.mode == 2);
+                    if deferred_obj || see_through {
+                        part.deferred.push((depth, rt));
+                    } else {
+                        part.opaque.push(rt);
+                    }
                 }
             }
-        }
+            // outlines and selection wireframes
+            let sel_col = if sel { Some([255, 215, 70]) } else { remote_sel.get(&wm.id).copied() };
+            // detailed models (props) get no outline: hundreds of edges per prop drew
+            // dark wireframes over them and slowed big maps down
+            if sel_col.is_some() || (o.outlines && !wm.decal && wm.mesh.edges.len() <= 400) {
+                let (col, bias, list) = match sel_col {
+                    Some(c) => (c, 1.02, &mut part.sel),
+                    None => ([(wm.color[0] as f32 * 0.4) as u8, (wm.color[1] as f32 * 0.4) as u8, (wm.color[2] as f32 * 0.4) as u8], 1.004, &mut part.outlines),
+                };
+                for e in &wm.mesh.edges {
+                    if let Some((a, b)) = clip_segment(vs[e[0] as usize], vs[e[1] as usize]) {
+                        list.push(RLine { a: proj(a).0, b: proj(b).0, col, bias, test: true, fade: None });
+                    }
+                }
+            }
             part
         })
         .collect();
@@ -1036,16 +1065,8 @@ fn build_frame(
 /// crease (floor meeting a wall) the neighbors are closer than that, which
 /// darkens it. Flat floors seen at an angle don't get false shadows.
 /// (sin, cos) of the 8 small per-pixel AO rotations (k * 0.098 rad).
-const AO_ROT: [(f32, f32); 8] = [
-    (0.0000000, 1.0000000),
-    (0.0978432, 0.9952018),
-    (0.1947475, 0.9808534),
-    (0.2897829, 0.9570924),
-    (0.3820375, 0.9241468),
-    (0.4706259, 0.8823329),
-    (0.5546980, 0.8320517),
-    (0.6334471, 0.7737860),
-];
+const AO_ROT: [(f32, f32); 8] =
+    [(0.0000000, 1.0000000), (0.0978432, 0.9952018), (0.1947475, 0.9808534), (0.2897829, 0.9570924), (0.3820375, 0.9241468), (0.4706259, 0.8823329), (0.5546980, 0.8320517), (0.6334471, 0.7737860)];
 
 fn post_light(color: &mut [u8], depth: &[f32], w: usize, rows: usize, lc: &LitCtx, fog_col: [f32; 3]) {
     let l = lc.l;

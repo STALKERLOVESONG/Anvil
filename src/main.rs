@@ -2,22 +2,22 @@
 
 mod app;
 mod autosave;
-mod clipboard;
-mod branding;
 mod blender_export;
+mod branding;
 mod bsp;
 mod bsp_ui;
 mod building;
-mod content_ui;
+mod clipboard;
 mod cloud;
 mod collide;
+mod content_ui;
 mod csg;
 mod edge_loops;
 mod editmode;
 mod entities;
 mod export_roblox;
-mod faces_ui;
 mod export_unity;
+mod faces_ui;
 mod gizmo;
 mod glb;
 mod gltf;
@@ -26,11 +26,13 @@ mod knife;
 mod lighting;
 mod livesync;
 mod map;
+mod mcp;
 mod mesh;
 mod mesh_csg;
 mod mesh_openings;
 mod model_alpha;
-mod mcp;
+mod mount;
+mod package;
 mod play_export;
 mod playtest;
 mod plugin_panels;
@@ -44,18 +46,16 @@ mod secure;
 mod settings;
 mod source;
 mod stairs;
-mod mount;
-mod package;
 mod team;
 mod team_ui;
 mod text;
-mod updater;
+mod texture;
 mod themes;
+mod thumbs;
 mod tool_panel;
 mod trim;
-mod thumbs;
+mod updater;
 mod uv_editor;
-mod texture;
 mod view2d;
 mod view3d;
 mod windows;
@@ -71,17 +71,10 @@ fn main() -> eframe::Result<()> {
         mcp::serve();
         return Ok(());
     }
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1500.0, 920.0])
-        .with_min_inner_size([900.0, 600.0])
-        .with_title("Anvil");
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1500.0, 920.0]).with_min_inner_size([900.0, 600.0]).with_title("Anvil");
     if let Some(icon) = branding::window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native(
-        "Anvil",
-        options,
-        Box::new(|cc| Ok(Box::new(app::AnvilApp::new(cc)))),
-    )
+    eframe::run_native("Anvil", options, Box::new(|cc| Ok(Box::new(app::AnvilApp::new(cc)))))
 }

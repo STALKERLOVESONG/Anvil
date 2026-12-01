@@ -56,7 +56,13 @@ impl Plane {
             .iter()
             .map(|v| {
                 let t = self.n.dot(*v) - self.w;
-                let k = if t < -EPS { BACK } else if t > EPS { FRONT } else { COP };
+                let k = if t < -EPS {
+                    BACK
+                } else if t > EPS {
+                    FRONT
+                } else {
+                    COP
+                };
                 kind |= k;
                 k
             })
@@ -351,11 +357,15 @@ impl AnvilApp {
                     o.text = None;
                 }
                 self.selection = vec![base.id];
-                self.status = format!("Boolean {}: done ({} tool shape(s) used up). Tab edits the result.", match op {
-                    Op::Union => "union",
-                    Op::Subtract => "subtract",
-                    Op::Intersect => "intersect",
-                }, tools.len());
+                self.status = format!(
+                    "Boolean {}: done ({} tool shape(s) used up). Tab edits the result.",
+                    match op {
+                        Op::Union => "union",
+                        Op::Subtract => "subtract",
+                        Op::Intersect => "intersect",
+                    },
+                    tools.len()
+                );
             }
             None => {
                 self.map.remove(&[base.id]);

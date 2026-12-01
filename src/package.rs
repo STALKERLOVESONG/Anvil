@@ -18,11 +18,7 @@ fn file_name(p: &str) -> String {
 
 /// Packages open into `packages/<name>/` next to anvil.exe.
 pub fn packages_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("packages")
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from(".")).join("packages")
 }
 
 /// Path value of an .mtl / .obj line like `map_Kd -s 1 1 1 tex/a.png` (last token).
@@ -196,11 +192,7 @@ pub fn save_package(map: &Map, settings: &Settings, path: &Path) -> Result<Strin
             }
         }
     }
-    let library: Vec<ModelEntry> = settings
-        .model_library
-        .iter()
-        .filter_map(|e| model_map.get(&e.path).map(|d| ModelEntry { path: d.clone(), ..e.clone() }))
-        .collect();
+    let library: Vec<ModelEntry> = settings.model_library.iter().filter_map(|e| model_map.get(&e.path).map(|d| ModelEntry { path: d.clone(), ..e.clone() })).collect();
 
     let file = std::fs::File::create(path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
     let mut zw = zip::ZipWriter::new(file);
@@ -253,7 +245,7 @@ pub fn open_package(path: &Path) -> Result<Opened, String> {
     for i in 0..za.len() {
         let mut f = za.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = f.enclosed_name() else { continue }; // refuses ../ paths
-        // never trust the sizes a zip claims: count while reading
+                                                             // never trust the sizes a zip claims: count while reading
         if f.size() > MAX_FILE_BYTES {
             return Err(format!("{} is too big ({} MB) for a package", rel.display(), f.size() / 1_000_000));
         }

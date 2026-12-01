@@ -74,7 +74,12 @@ fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     if !allowed_url(url) {
         return Err("Refusing to download from outside GitHub".into());
     }
-    let resp = ureq::get(url).set("User-Agent", "Anvil-updater").set("Accept", "application/vnd.github+json").timeout(std::time::Duration::from_secs(60)).call().map_err(|e| format!("Couldn't reach GitHub: {e}"))?;
+    let resp = ureq::get(url)
+        .set("User-Agent", "Anvil-updater")
+        .set("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(60))
+        .call()
+        .map_err(|e| format!("Couldn't reach GitHub: {e}"))?;
     if !allowed_url(resp.get_url()) {
         return Err("GitHub redirected somewhere unexpected; not downloading".into());
     }

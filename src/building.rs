@@ -123,7 +123,11 @@ pub fn inset_outline(pts: &[Vec3], d: f32) -> Vec<Vec3> {
     let area: f32 = (0..n).map(|i| pts[i].x * pts[(i + 1) % n].z - pts[(i + 1) % n].x * pts[i].z).sum();
     let inward = |a: Vec3, b: Vec3| {
         let e = Vec3::new(b.x - a.x, 0.0, b.z - a.z).normalize_or_zero();
-        if area > 0.0 { Vec3::new(-e.z, 0.0, e.x) } else { Vec3::new(e.z, 0.0, -e.x) }
+        if area > 0.0 {
+            Vec3::new(-e.z, 0.0, e.x)
+        } else {
+            Vec3::new(e.z, 0.0, -e.x)
+        }
     };
     (0..n)
         .map(|i| {
@@ -222,10 +226,7 @@ impl AnvilApp {
             return;
         }
         self.layout_pts.push(p);
-        self.status = format!(
-            "{} point(s). Click the first point, double-click or press Enter to close. Backspace undoes a point.",
-            self.layout_pts.len()
-        );
+        self.status = format!("{} point(s). Click the first point, double-click or press Enter to close. Backspace undoes a point.", self.layout_pts.len());
     }
 
     pub(crate) fn close_layout(&mut self) {
@@ -361,13 +362,7 @@ impl AnvilApp {
     /// Boolean carve: every selected Box brush cuts a hole into each other
     /// Box brush it overlaps, then the cutters are removed.
     pub(crate) fn carve_selection(&mut self) {
-        let cutters: Vec<Object> = self
-            .selection
-            .iter()
-            .filter_map(|id| self.map.get(*id))
-            .filter(|o| matches!(o.kind, Kind::Brush { shape: Shape::Box, .. }))
-            .cloned()
-            .collect();
+        let cutters: Vec<Object> = self.selection.iter().filter_map(|id| self.map.get(*id)).filter(|o| matches!(o.kind, Kind::Brush { shape: Shape::Box, .. })).cloned().collect();
         if cutters.is_empty() {
             self.status = "Select one or more Box brushes to carve with".into();
             return;
@@ -375,9 +370,7 @@ impl AnvilApp {
         let corners = |o: &Object| -> Vec<Vec3> {
             let Kind::Brush { size, .. } = o.kind else { return Vec::new() };
             let h = size * 0.5;
-            (0..8)
-                .map(|i| o.to_world(Vec3::new(if i & 1 != 0 { h.x } else { -h.x }, if i & 2 != 0 { h.y } else { -h.y }, if i & 4 != 0 { h.z } else { -h.z })))
-                .collect()
+            (0..8).map(|i| o.to_world(Vec3::new(if i & 1 != 0 { h.x } else { -h.x }, if i & 2 != 0 { h.y } else { -h.y }, if i & 4 != 0 { h.z } else { -h.z }))).collect()
         };
         let mut new_map = self.map.clone();
         let mut touched = Vec::new();
@@ -463,4 +456,3 @@ pub fn trim_hole(t: &Object, corners: &[Vec3]) -> Option<Hole> {
     mx[thin] = half[thin] + 0.1;
     Some(Hole { min: mn, max: mx })
 }
-

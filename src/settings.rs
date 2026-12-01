@@ -26,15 +26,7 @@ pub struct Preset {
 
 impl Preset {
     fn new(name: &str, shape: Shape, size: [f32; 3], color: [u8; 3], material: Material) -> Self {
-        Preset {
-            name: name.into(),
-            shape,
-            size: Vec3::from(size),
-            color,
-            material,
-            steps: 8,
-            transparency: 0.0,
-        }
+        Preset { name: name.into(), shape, size: Vec3::from(size), color, material, steps: 8, transparency: 0.0 }
     }
 }
 
@@ -334,11 +326,7 @@ impl Default for Settings {
 impl Settings {
     /// Settings live next to the executable so the editor stays portable.
     pub fn path() -> PathBuf {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("anvil_settings.json")
+        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from(".")).join("anvil_settings.json")
     }
 
     pub fn load() -> Self {

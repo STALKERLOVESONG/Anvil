@@ -13,12 +13,8 @@ use glam::Vec3;
 /// by the Building tool). None if the walls were changed too much to tell.
 pub fn building_outline(map: &Map, folder: Option<u64>) -> Option<(Vec<Vec3>, f32, f32, f32)> {
     let folder = folder?;
-    let mut walls: Vec<(usize, &Object)> = map
-        .objects
-        .iter()
-        .filter(|o| o.folder == Some(folder))
-        .filter_map(|o| o.name.strip_prefix("Wall").and_then(|n| n.parse::<usize>().ok()).map(|n| (n, o)))
-        .collect();
+    let mut walls: Vec<(usize, &Object)> =
+        map.objects.iter().filter(|o| o.folder == Some(folder)).filter_map(|o| o.name.strip_prefix("Wall").and_then(|n| n.parse::<usize>().ok()).map(|n| (n, o))).collect();
     walls.sort_by_key(|w| w.0);
     let n = walls.len();
     if n < 3 || walls.iter().enumerate().any(|(i, w)| w.0 != i + 1) {
@@ -295,7 +291,8 @@ impl AnvilApp {
             match &p.kind {
                 Kind::Brush { size, .. } => {
                     let hs = *size * 0.5;
-                    let c: Vec<Vec3> = (0..8).map(|i| p.to_world(Vec3::new(if i & 1 != 0 { hs.x } else { -hs.x }, if i & 2 != 0 { hs.y } else { -hs.y }, if i & 4 != 0 { hs.z } else { -hs.z }))).collect();
+                    let c: Vec<Vec3> =
+                        (0..8).map(|i| p.to_world(Vec3::new(if i & 1 != 0 { hs.x } else { -hs.x }, if i & 2 != 0 { hs.y } else { -hs.y }, if i & 4 != 0 { hs.z } else { -hs.z }))).collect();
                     for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
                         out.push((c[a], c[b]));
                     }

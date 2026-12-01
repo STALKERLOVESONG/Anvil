@@ -137,11 +137,8 @@ impl Vpk {
         let e = self.files.get(rel)?;
         let mut out = e.preload.clone();
         if e.len > 0 {
-            let (file, off) = if e.archive == 0x7fff {
-                (self.path.clone(), self.data_start + e.offset as u64)
-            } else {
-                (PathBuf::from(format!("{}_{:03}.vpk", self.base, e.archive)), e.offset as u64)
-            };
+            let (file, off) =
+                if e.archive == 0x7fff { (self.path.clone(), self.data_start + e.offset as u64) } else { (PathBuf::from(format!("{}_{:03}.vpk", self.base, e.archive)), e.offset as u64) };
             let mut f = File::open(file).ok()?;
             f.seek(SeekFrom::Start(off)).ok()?;
             let mut buf = vec![0u8; e.len as usize];
@@ -566,10 +563,7 @@ pub fn load_mdl(read: &dyn Fn(&str) -> Option<Vec<u8>>, rel: &str) -> Result<Sou
     }
     let base = rel.trim_end_matches(".mdl").to_string();
     let vvd = read(&format!("{base}.vvd")).ok_or("missing .vvd vertex file")?;
-    let vtx = ["dx90.vtx", "vtx", "dx80.vtx", "sw.vtx"]
-        .iter()
-        .find_map(|e| read(&format!("{base}.{e}")))
-        .ok_or("missing .vtx mesh file")?;
+    let vtx = ["dx90.vtx", "vtx", "dx80.vtx", "sw.vtx"].iter().find_map(|e| read(&format!("{base}.{e}"))).ok_or("missing .vtx mesh file")?;
     let bad = |w: &str| format!("corrupt model ({w})");
 
     // materials: texture names + search dirs, mapped through skin family 0

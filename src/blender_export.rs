@@ -359,12 +359,8 @@ print("ANVIL_BLEND_OK")
 
 /// Makes a .blend from a .glb with Blender in the background.
 pub fn make_blend(blender: &Path, glb: &Path, out: &Path) -> Result<(), String> {
-    let res = std::process::Command::new(blender)
-        .args(["-b", "--factory-startup", "--python-expr", BLENDER_SCRIPT, "--"])
-        .arg(glb)
-        .arg(out)
-        .output()
-        .map_err(|e| format!("Couldn't start Blender: {e}"))?;
+    let res =
+        std::process::Command::new(blender).args(["-b", "--factory-startup", "--python-expr", BLENDER_SCRIPT, "--"]).arg(glb).arg(out).output().map_err(|e| format!("Couldn't start Blender: {e}"))?;
     let text = String::from_utf8_lossy(&res.stdout);
     if text.contains("ANVIL_BLEND_OK") && out.is_file() {
         Ok(())

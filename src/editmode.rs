@@ -2,17 +2,17 @@
 //! mesh (Alt+click selects a whole loop), extrude / delete / flip faces and
 //! merge vertices.
 
-use std::sync::Arc;
 use crate::app::{fmt_num, paint_cmds, snap, snap2, vec3_edit, AnvilApp, Drag};
 use crate::gizmo::{self, GDrag};
-use crate::plugins::ViewInfo;
 use crate::map::{Kind, Shape};
 use crate::mesh::{brush_mesh, WorldMesh};
+use crate::plugins::ViewInfo;
 use crate::polymesh::{self, box_poly, triangulate, weld};
 use crate::view2d::{in_triangle, View2D};
 use crate::view3d::{pick_ray_where, ray_plane};
 use eframe::egui::{self, Color32, Painter, PointerButton, Pos2, Rect, RichText, Stroke};
 use glam::{Mat3, Vec3};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(crate) struct EditState {
@@ -86,11 +86,7 @@ impl AnvilApp {
             self.status = "Only brushes can be converted to editable meshes".into();
             return false;
         };
-        let (verts, faces) = if *shape == Shape::Box && holes.is_empty() {
-            box_poly(*size)
-        } else {
-            weld(&brush_mesh(*shape, *size, *steps, holes))
-        };
+        let (verts, faces) = if *shape == Shape::Box && holes.is_empty() { box_poly(*size) } else { weld(&brush_mesh(*shape, *size, *steps, holes)) };
         self.push_undo();
         if let Some(obj) = self.map.get_mut(id) {
             obj.kind = Kind::Mesh { verts, faces };
@@ -128,7 +124,13 @@ impl AnvilApp {
     pub(crate) fn set_edit_mode(&mut self, mode: u8) {
         let Some((_, _, _, faces)) = self.edit_geometry() else { return };
         let Some(e) = &mut self.edit else { return };
-        let cur = if e.face_mode { 2 } else if e.edge_mode { 1 } else { 0 };
+        let cur = if e.face_mode {
+            2
+        } else if e.edge_mode {
+            1
+        } else {
+            0
+        };
         if cur == mode {
             return;
         }

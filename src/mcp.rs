@@ -199,7 +199,15 @@ impl Server {
                 Ok(json!({ "ids": ids, "errors": errors }))
             }
             "build_house" => {
-                let pts: Vec<Vec3> = a.get("outline").and_then(|x| x.as_array()).ok_or("outline: [[x, z], ...] needed")?.iter().filter_map(|p| p.as_array()).filter(|p| p.len() == 2).map(|p| Vec3::new(p[0].as_f64().unwrap_or(0.0) as f32, 0.0, p[1].as_f64().unwrap_or(0.0) as f32)).collect();
+                let pts: Vec<Vec3> = a
+                    .get("outline")
+                    .and_then(|x| x.as_array())
+                    .ok_or("outline: [[x, z], ...] needed")?
+                    .iter()
+                    .filter_map(|p| p.as_array())
+                    .filter(|p| p.len() == 2)
+                    .map(|p| Vec3::new(p[0].as_f64().unwrap_or(0.0) as f32, 0.0, p[1].as_f64().unwrap_or(0.0) as f32))
+                    .collect();
                 if pts.len() < 3 {
                     return Err("outline needs 3+ corners".into());
                 }
@@ -251,7 +259,13 @@ impl Server {
                 }
                 // trim strips of the same building get the hole too
                 let corners = crate::building::opening_reach(&o, &hole, 2.0);
-                let trims: Vec<u64> = self.map.objects.iter().filter(|t| t.id != id && t.folder == o.folder && (t.name.starts_with("Baseboard") || t.name.starts_with("Crown") || t.name.starts_with("Trim"))).map(|t| t.id).collect();
+                let trims: Vec<u64> = self
+                    .map
+                    .objects
+                    .iter()
+                    .filter(|t| t.id != id && t.folder == o.folder && (t.name.starts_with("Baseboard") || t.name.starts_with("Crown") || t.name.starts_with("Trim")))
+                    .map(|t| t.id)
+                    .collect();
                 for tid in trims {
                     if let Some(t) = self.map.get_mut(tid) {
                         if let Some(hh) = crate::building::trim_hole(t, &corners) {
@@ -411,11 +425,8 @@ impl Server {
                 if !ext_ok || !p.is_file() || crate::texture::is_network_path(&p.to_string_lossy()) {
                     return Err("path must be a .bsp file on this PC".into());
                 }
-                let opts = crate::bsp::Options {
-                    scale: f(a, "scale", self.settings.source_scale),
-                    spawn_size: self.settings.spawn_size,
-                    props: a.get("props").and_then(|x| x.as_bool()).unwrap_or(true),
-                };
+                let opts =
+                    crate::bsp::Options { scale: f(a, "scale", self.settings.source_scale), spawn_size: self.settings.spawn_size, props: a.get("props").and_then(|x| x.as_bool()).unwrap_or(true) };
                 let _ = self.mounts();
                 let imp = crate::bsp::import(&p, self.mounts.as_ref(), &opts, &|_| {})?;
                 let report = imp.report.clone();
@@ -458,7 +469,17 @@ impl Server {
         let st = &self.settings;
         let sun = crate::lighting::sun_dir(st.sun_azimuth, st.sun_elevation);
         let q = a.get("lighting").and_then(|x| x.as_u64()).unwrap_or(2).min(4) as u8;
-        let opts = RenderOpts { fov: f(a, "fov", 70.0), grid: 1.0, plane_y: 0.0, show_grid: false, outlines: false, bg: [140, 170, 210], scale: 1.0, filter: true, lighting: crate::lighting::preset(q, sun, st.fog_enabled, st.fog_distance.max(400.0), true) };
+        let opts = RenderOpts {
+            fov: f(a, "fov", 70.0),
+            grid: 1.0,
+            plane_y: 0.0,
+            show_grid: false,
+            outlines: false,
+            bg: [140, 170, 210],
+            scale: 1.0,
+            filter: true,
+            lighting: crate::lighting::preset(q, sun, st.fog_enabled, st.fog_distance.max(400.0), true),
+        };
         let mut r = Renderer::default();
         r.render(&ctx, rect, &cam, &opts, &scene, &[], &std::collections::HashMap::new(), &mut self.textures);
         let (pw, ph, px) = r.pixels();
@@ -468,7 +489,10 @@ impl Server {
         let out = crate::autosave::dir().join("mcp_render.png");
         let _ = std::fs::create_dir_all(crate::autosave::dir());
         let _ = std::fs::write(&out, png.get_ref());
-        Ok(vec![json!({ "type": "image", "data": crate::team::b64_encode(png.get_ref()), "mimeType": "image/png" }), json!({ "type": "text", "text": format!("Rendered {pw}x{ph} (also saved to {})", out.display()) })])
+        Ok(vec![
+            json!({ "type": "image", "data": crate::team::b64_encode(png.get_ref()), "mimeType": "image/png" }),
+            json!({ "type": "text", "text": format!("Rendered {pw}x{ph} (also saved to {})", out.display()) }),
+        ])
     }
 }
 
@@ -494,14 +518,22 @@ fn roof_mesh(kind: &str, x0: f32, z0: f32, x1: f32, z1: f32, y0: f32, h: f32, t:
             faces = vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7], vec![0, 1, 5, 4], vec![1, 2, 6, 5], vec![2, 3, 7, 6], vec![3, 0, 4, 7]];
         }
         "gable" | "hip" => {
-            let inset = if kind == "hip" { if hip >= 0.0 { hip } else { (w1 - w0) * 0.5 } } else { 0.0 };
+            let inset = if kind == "hip" {
+                if hip >= 0.0 {
+                    hip
+                } else {
+                    (w1 - w0) * 0.5
+                }
+            } else {
+                0.0
+            };
             let (ra, rb) = ((u0 + inset).min((u0 + u1) * 0.5), (u1 - inset).max((u0 + u1) * 0.5));
             // top surface: eaves rectangle + ridge
             let e = [to(u0, y0, w0), to(u1, y0, w0), to(u1, y0, w1), to(u0, y0, w1)];
             let r = [to(ra, y0 + h, wm), to(rb, y0 + h, wm)];
             v.extend(e);
             v.extend(r); // 4, 5
-            // a thin underside a little lower, so it has thickness when seen from below
+                         // a thin underside a little lower, so it has thickness when seen from below
             v.extend(e.map(|p| p - Vec3::Y * t)); // 6..9
             faces.push(vec![0, 1, 5, 4]); // slope on the w0 side
             faces.push(vec![2, 3, 4, 5]); // slope on the w1 side
@@ -610,7 +642,10 @@ pub fn serve() {
 
 #[cfg(test)]
 pub(crate) fn test_call(name: &str, args: Value, state: &mut Option<Box<dyn std::any::Any>>) -> Result<Vec<Value>, String> {
-    let sv = state.get_or_insert_with(|| Box::new(Server { map: Map::default(), path: None, models: ModelCache::default(), textures: crate::texture::TexCache::default(), mounts: None, settings: Settings::default() }) as Box<dyn std::any::Any>);
+    let sv = state.get_or_insert_with(|| {
+        Box::new(Server { map: Map::default(), path: None, models: ModelCache::default(), textures: crate::texture::TexCache::default(), mounts: None, settings: Settings::default() })
+            as Box<dyn std::any::Any>
+    });
     sv.downcast_mut::<Server>().unwrap().call(name, &args)
 }
 

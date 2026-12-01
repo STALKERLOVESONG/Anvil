@@ -84,8 +84,15 @@ impl PluginKind {
 pub enum ViewInfo {
     #[default]
     None,
-    Ortho { view: View2D, rect: Rect },
-    Persp { cam: Camera, rect: Rect, fov: f32 },
+    Ortho {
+        view: View2D,
+        rect: Rect,
+    },
+    Persp {
+        cam: Camera,
+        rect: Rect,
+        fov: f32,
+    },
 }
 
 impl ViewInfo {
@@ -347,13 +354,7 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
     e.register_fn("objects", move || -> Array { c.borrow().map.objects.iter().filter(|o| !o.hidden).map(|o| Dynamic::from(o.id as INT)).collect() });
     let c = ctx.clone();
     e.register_fn("parts", move || -> Array {
-        c.borrow()
-            .map
-            .objects
-            .iter()
-            .filter(|o| !o.hidden && o.collide && !matches!(o.kind, Kind::Light { .. } | Kind::Decal { .. }))
-            .map(|o| Dynamic::from(o.id as INT))
-            .collect()
+        c.borrow().map.objects.iter().filter(|o| !o.hidden && o.collide && !matches!(o.kind, Kind::Light { .. } | Kind::Decal { .. })).map(|o| Dynamic::from(o.id as INT)).collect()
     });
     let c = ctx.clone();
     e.register_fn("selection", move || -> Array { c.borrow().selection.iter().map(|id| Dynamic::from(*id as INT)).collect() });
@@ -398,13 +399,9 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
         bounds_map(mn, mx)
     });
     let c = ctx.clone();
-    e.register_fn("to_local", move |id: INT, p: Array| -> Array {
-        arr(c.borrow().map.get(id as u64).map(|o| o.to_local(v3(&p))).unwrap_or_default())
-    });
+    e.register_fn("to_local", move |id: INT, p: Array| -> Array { arr(c.borrow().map.get(id as u64).map(|o| o.to_local(v3(&p))).unwrap_or_default()) });
     let c = ctx.clone();
-    e.register_fn("to_world", move |id: INT, p: Array| -> Array {
-        arr(c.borrow().map.get(id as u64).map(|o| o.to_world(v3(&p))).unwrap_or_default())
-    });
+    e.register_fn("to_world", move |id: INT, p: Array| -> Array { arr(c.borrow().map.get(id as u64).map(|o| o.to_world(v3(&p))).unwrap_or_default()) });
     let c = ctx.clone();
     e.register_fn("axis", move |id: INT, k: INT| -> Array {
         let r = c.borrow().map.get(id as u64).map(|o| Mat3::from_quat(o.rotation())).unwrap_or(Mat3::IDENTITY);
@@ -428,11 +425,7 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
             Kind::Mesh { verts, .. } => {
                 // scale the vertices about the object's origin, per local axis
                 let cur = mesh_extent(verts);
-                let f = Vec3::new(
-                    if cur.x > 1e-5 { s.x / cur.x } else { 1.0 },
-                    if cur.y > 1e-5 { s.y / cur.y } else { 1.0 },
-                    if cur.z > 1e-5 { s.z / cur.z } else { 1.0 },
-                );
+                let f = Vec3::new(if cur.x > 1e-5 { s.x / cur.x } else { 1.0 }, if cur.y > 1e-5 { s.y / cur.y } else { 1.0 }, if cur.z > 1e-5 { s.z / cur.z } else { 1.0 });
                 for v in verts.iter_mut() {
                     *v *= f;
                 }
@@ -481,7 +474,10 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
         use crate::plugin_web as w;
         let c = ctx.clone();
         e.register_fn("http_get", move |url: &str| -> String {
-            let (hosts, _) = { let x = c.borrow(); (x.hosts.clone(), ()) };
+            let (hosts, _) = {
+                let x = c.borrow();
+                (x.hosts.clone(), ())
+            };
             match w::http_get(url, &[], &hosts) {
                 Ok(s) => s,
                 Err(err) => {
@@ -705,25 +701,15 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
     let c = ctx.clone();
     e.register_fn("units_per_pixel", move |p: Array| -> FLOAT { c.borrow().view.units_per_pixel(v3(&p)) as FLOAT });
     let c = ctx.clone();
-    e.register_fn("draw_line", move |a: Array, b: Array, col: Array, w: FLOAT| {
-        c.borrow_mut().draw.push(DrawCmd::Line { a: v3(&a), b: v3(&b), color: col3(&col), width: w as f32 })
-    });
+    e.register_fn("draw_line", move |a: Array, b: Array, col: Array, w: FLOAT| c.borrow_mut().draw.push(DrawCmd::Line { a: v3(&a), b: v3(&b), color: col3(&col), width: w as f32 }));
     let c = ctx.clone();
-    e.register_fn("draw_line", move |a: Array, b: Array, col: Array| {
-        c.borrow_mut().draw.push(DrawCmd::Line { a: v3(&a), b: v3(&b), color: col3(&col), width: 2.0 })
-    });
+    e.register_fn("draw_line", move |a: Array, b: Array, col: Array| c.borrow_mut().draw.push(DrawCmd::Line { a: v3(&a), b: v3(&b), color: col3(&col), width: 2.0 }));
     let c = ctx.clone();
-    e.register_fn("draw_point", move |p: Array, col: Array, size: FLOAT| {
-        c.borrow_mut().draw.push(DrawCmd::Point { p: v3(&p), color: col3(&col), size: size as f32, square: false })
-    });
+    e.register_fn("draw_point", move |p: Array, col: Array, size: FLOAT| c.borrow_mut().draw.push(DrawCmd::Point { p: v3(&p), color: col3(&col), size: size as f32, square: false }));
     let c = ctx.clone();
-    e.register_fn("draw_box", move |p: Array, col: Array, size: FLOAT| {
-        c.borrow_mut().draw.push(DrawCmd::Point { p: v3(&p), color: col3(&col), size: size as f32, square: true })
-    });
+    e.register_fn("draw_box", move |p: Array, col: Array, size: FLOAT| c.borrow_mut().draw.push(DrawCmd::Point { p: v3(&p), color: col3(&col), size: size as f32, square: true }));
     e.register_fn("dist2d", |a: Array, b: Array| -> FLOAT { (p2(&a) - p2(&b)).length() as FLOAT });
-    e.register_fn("seg_dist", |p: Array, a: Array, b: Array| -> FLOAT {
-        crate::view2d::dist_to_segment(p2(&p), p2(&a), p2(&b)) as FLOAT
-    });
+    e.register_fn("seg_dist", |p: Array, a: Array, b: Array| -> FLOAT { crate::view2d::dist_to_segment(p2(&p), p2(&a), p2(&b)) as FLOAT });
     e.register_fn("atan2", |y: FLOAT, x: FLOAT| -> FLOAT { y.atan2(x) });
     e.register_fn("rad2deg", |r: FLOAT| -> FLOAT { r.to_degrees() });
     e.register_fn("deg2rad", |d: FLOAT| -> FLOAT { d.to_radians() });
@@ -743,11 +729,7 @@ impl PluginHost {
     pub fn new() -> Self {
         let ctx = Rc::new(RefCell::new(Ctx::default()));
         let engine = build_engine(&ctx);
-        let dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("plugins");
+        let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from(".")).join("plugins");
         let mut host = PluginHost { engine, ctx, plugins: Vec::new(), log: Vec::new(), dir, newly_installed: Vec::new(), trusted: Default::default(), pending: Vec::new() };
         host.install_builtins();
         host.reload();
@@ -801,9 +783,8 @@ impl PluginHost {
 
     pub fn reload(&mut self) {
         self.plugins.clear();
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&self.dir)
-            .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "rhai")).collect())
-            .unwrap_or_default();
+        let mut files: Vec<PathBuf> =
+            std::fs::read_dir(&self.dir).map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "rhai")).collect()).unwrap_or_default();
         files.sort();
         self.pending.clear();
         for f in files {
@@ -826,10 +807,7 @@ impl PluginHost {
         let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("plugin").to_string();
         let ast = self.engine.compile_file(path.to_path_buf()).map_err(|e| e.to_string())?;
         let mut scope = Scope::new();
-        let info: RMap = self
-            .engine
-            .call_fn::<RMap>(&mut scope, &ast, "info", ())
-            .map_err(|e| format!("info() failed: {e}"))?;
+        let info: RMap = self.engine.call_fn::<RMap>(&mut scope, &ast, "info", ()).map_err(|e| format!("info() failed: {e}"))?;
         let get = |k: &str| info.get(k).and_then(|v| v.clone().into_string().ok()).unwrap_or_default();
         let kind = match get("kind").to_ascii_lowercase().as_str() {
             "tool" => PluginKind::Tool,
@@ -886,13 +864,7 @@ impl PluginHost {
         c.touched.clear();
         c.removed.clear();
         c.map = if selection_only {
-            Map {
-                objects: map.objects.iter().filter(|o| selection.contains(&o.id)).cloned().collect(),
-                next_id: map.next_id,
-                id_base: map.id_base,
-                local_next: map.local_next,
-                ..Map::default()
-            }
+            Map { objects: map.objects.iter().filter(|o| selection.contains(&o.id)).cloned().collect(), next_id: map.next_id, id_base: map.id_base, local_next: map.local_next, ..Map::default() }
         } else {
             map.clone()
         };
@@ -1005,18 +977,7 @@ impl PluginHost {
 
     /// Lets a move plugin adjust a drag delta. Map edits made here are ignored.
     #[allow(clippy::too_many_arguments)]
-    pub fn adjust_move(
-        &mut self,
-        idx: usize,
-        map: &Map,
-        models: &ModelCache,
-        ids: &[u64],
-        grid: f32,
-        bounds: HashMap<u64, (Vec3, Vec3)>,
-        bmin: Vec3,
-        bmax: Vec3,
-        delta: Vec3,
-    ) -> Vec3 {
+    pub fn adjust_move(&mut self, idx: usize, map: &Map, models: &ModelCache, ids: &[u64], grid: f32, bounds: HashMap<u64, (Vec3, Vec3)>, bmin: Vec3, bmax: Vec3, delta: Vec3) -> Vec3 {
         self.prepare(idx, map, models, ids, grid, bounds);
         let id_arr: Array = ids.iter().map(|i| Dynamic::from(*i as INT)).collect();
         let r = self.call(idx, "adjust_move", (id_arr, bounds_map(bmin, bmax), arr(delta)));
@@ -1066,18 +1027,7 @@ impl PluginHost {
     /// Sends a pointer event (`pointer_down` / `pointer_drag` / `pointer_up`).
     /// Returns what changed and whether the plugin took the event.
     #[allow(clippy::too_many_arguments)]
-    pub fn gizmo_event(
-        &mut self,
-        idx: usize,
-        func: &str,
-        map: &Map,
-        models: &ModelCache,
-        sel: &[u64],
-        grid: f32,
-        bounds: HashMap<u64, (Vec3, Vec3)>,
-        view: ViewInfo,
-        ev: RMap,
-    ) -> (Outcome, bool) {
+    pub fn gizmo_event(&mut self, idx: usize, func: &str, map: &Map, models: &ModelCache, sel: &[u64], grid: f32, bounds: HashMap<u64, (Vec3, Vec3)>, view: ViewInfo, ev: RMap) -> (Outcome, bool) {
         if !self.has_fn(idx, func) {
             return (Outcome::default(), false);
         }
@@ -1095,7 +1045,6 @@ impl PluginHost {
         };
         (out, taken)
     }
-
 
     pub fn clear_state_for(&mut self, file: &str) {
         let prefix = format!("{file}::");

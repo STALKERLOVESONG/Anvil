@@ -112,19 +112,35 @@ impl Gltf {
                     5125 => u32::from_le_bytes(b.try_into().ok()?) as f32,
                     5123 => {
                         let v = u16::from_le_bytes(b.try_into().ok()?) as f32;
-                        if norm { v / 65535.0 } else { v }
+                        if norm {
+                            v / 65535.0
+                        } else {
+                            v
+                        }
                     }
                     5122 => {
                         let v = i16::from_le_bytes(b.try_into().ok()?) as f32;
-                        if norm { (v / 32767.0).max(-1.0) } else { v }
+                        if norm {
+                            (v / 32767.0).max(-1.0)
+                        } else {
+                            v
+                        }
                     }
                     5121 => {
                         let v = b[0] as f32;
-                        if norm { v / 255.0 } else { v }
+                        if norm {
+                            v / 255.0
+                        } else {
+                            v
+                        }
                     }
                     _ => {
                         let v = b[0] as i8 as f32;
-                        if norm { (v / 127.0).max(-1.0) } else { v }
+                        if norm {
+                            (v / 127.0).max(-1.0)
+                        } else {
+                            v
+                        }
                     }
                 });
             }
@@ -222,7 +238,11 @@ fn color_image(c: [f32; 4], cache: &Path) -> String {
         let _ = std::fs::create_dir_all(cache);
         let _ = image::RgbaImage::from_pixel(4, 4, image::Rgba(px)).save(&p);
     }
-    if p.is_file() { p.to_string_lossy().to_string() } else { String::new() }
+    if p.is_file() {
+        p.to_string_lossy().to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// A texture multiplied by its material color (made once, kept in the cache).
@@ -241,7 +261,11 @@ fn tinted_image(file: &str, c: [f32; 4], cache: &Path) -> String {
         }
     }
     let _ = std::fs::create_dir_all(cache);
-    if img.save(&p).is_ok() { p.to_string_lossy().to_string() } else { file.to_string() }
+    if img.save(&p).is_ok() {
+        p.to_string_lossy().to_string()
+    } else {
+        file.to_string()
+    }
 }
 
 pub fn cache_dir() -> PathBuf {
@@ -253,8 +277,17 @@ fn node_matrix(n: &Value) -> Mat4 {
         let f: Vec<f32> = m.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
         return Mat4::from_cols_slice(&f);
     }
-    let v3 = |k: &str, d: f32| -> Vec3 { n[k].as_array().filter(|a| a.len() == 3).map(|a| Vec3::new(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32)).unwrap_or(Vec3::splat(d)) };
-    let r = n["rotation"].as_array().filter(|a| a.len() == 4).map(|a| Quat::from_xyzw(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32, a[3].as_f64().unwrap_or(1.0) as f32).normalize()).unwrap_or(Quat::IDENTITY);
+    let v3 = |k: &str, d: f32| -> Vec3 {
+        n[k].as_array()
+            .filter(|a| a.len() == 3)
+            .map(|a| Vec3::new(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32))
+            .unwrap_or(Vec3::splat(d))
+    };
+    let r = n["rotation"]
+        .as_array()
+        .filter(|a| a.len() == 4)
+        .map(|a| Quat::from_xyzw(a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32, a[2].as_f64().unwrap_or(0.0) as f32, a[3].as_f64().unwrap_or(1.0) as f32).normalize())
+        .unwrap_or(Quat::IDENTITY);
     Mat4::from_scale_rotation_translation(v3("scale", 1.0), r, v3("translation", 0.0))
 }
 
@@ -289,7 +322,8 @@ pub fn load(path: &str) -> Result<TriMesh, String> {
     m.material_alpha.push(0);
     // walk the scene
     let scene = g.json["scene"].as_u64().unwrap_or(0) as usize;
-    let mut stack: Vec<(usize, Mat4, u32)> = g.json["scenes"][scene]["nodes"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|i| (i as usize, Mat4::IDENTITY, 0)).collect()).unwrap_or_default();
+    let mut stack: Vec<(usize, Mat4, u32)> =
+        g.json["scenes"][scene]["nodes"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|i| (i as usize, Mat4::IDENTITY, 0)).collect()).unwrap_or_default();
     if stack.is_empty() {
         let n = g.json["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
         stack = (0..n).map(|i| (i, Mat4::IDENTITY, 0)).collect();
@@ -462,10 +496,5 @@ pub fn bundle(path: &str, allow: &dyn Fn(&Path) -> bool, max_tex: Option<u32>) -
 
 /// Every file a .gltf points at (buffer and image `uri`s that aren't data:).
 pub fn referenced_files(json: &Value) -> Vec<String> {
-    ["buffers", "images"]
-        .iter()
-        .flat_map(|k| json[*k].as_array().cloned().unwrap_or_default())
-        .filter_map(|v| v["uri"].as_str().map(|s| s.to_string()))
-        .filter(|u| !u.starts_with("data:"))
-        .collect()
+    ["buffers", "images"].iter().flat_map(|k| json[*k].as_array().cloned().unwrap_or_default()).filter_map(|v| v["uri"].as_str().map(|s| s.to_string())).filter(|u| !u.starts_with("data:")).collect()
 }

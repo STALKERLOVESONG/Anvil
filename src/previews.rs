@@ -31,7 +31,11 @@ pub(crate) struct Ghost {
 }
 
 fn snap(v: f32, g: f32) -> f32 {
-    if g > 0.0 { (v / g).round() * g } else { v }
+    if g > 0.0 {
+        (v / g).round() * g
+    } else {
+        v
+    }
 }
 
 /// Shift+drag outline: an exact rectangle (or square) on the ground.
@@ -149,7 +153,7 @@ impl AnvilApp {
         self.ghost.touched = false;
     }
 
-        /// Ghost / opening hover handling for the 3D view (call with the hover position).
+    /// Ghost / opening hover handling for the 3D view (call with the hover position).
     /// `under`: what's under the mouse (already picked this frame).
     pub(crate) fn hover_3d(&mut self, rect: Rect, under: Option<Vec3>, hover: Option<Pos2>, free: bool) {
         let Some(h) = hover else { return };
