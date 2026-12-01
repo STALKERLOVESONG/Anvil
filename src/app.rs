@@ -1647,6 +1647,11 @@ impl AnvilApp {
                 }
             }
         }
+        // Ctrl+Space: the view under the mouse full size, and back
+        if cmd && pressed(Key::Space) {
+            self.toggle_max(self.hovered_slot.unwrap_or(0).min(3));
+            return;
+        }
         if pressed(Key::F5) {
             if shift {
                 self.start_playtest(ctx);
@@ -2111,46 +2116,92 @@ impl AnvilApp {
                 if ui.button("Help").clicked() {
                     self.show_help = !self.show_help;
                 }
-                ui.separator();
+            });
+        });
+    }
+
+    /// The toolbar under the menus: playtest, how the selection moves, the
+    /// grid and the work plane, and the view layout.
+    fn toolbar(&mut self, ctx: &egui::Context) {
+        let fill = ctx.style().visuals.panel_fill;
+        egui::TopBottomPanel::top("toolbar").frame(egui::Frame::NONE.fill(fill).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 4 })).show(ctx, |ui| {
+            ui.horizontal(|ui| {
                 let plugin_play = self.plugins.playtest_plugin().map(|i| self.plugins.plugins[i].name.clone());
                 let tip = match &plugin_play {
-                    Some(n) => format!("Playtest with the {n} plugin (Shift+F5: Anvil's own)"),
-                    None => "Walk around the map".to_string(),
+                    Some(n) => format!("Playtest with the {n} plugin (F5). Shift+F5: Anvil's own"),
+                    None => "Walk around the map (F5)".to_string(),
                 };
-                if ui.add(egui::Button::new(RichText::new("▶ Playtest").strong()).shortcut_text("F5")).on_hover_text(tip).clicked() {
+                let accent = ui.visuals().selection.bg_fill;
+                if ui.add(egui::Button::new(RichText::new("▶  Playtest").strong()).fill(accent)).on_hover_text(tip).clicked() {
                     self.playtest_pressed(ctx);
                 }
-                if plugin_play.is_some() && ui.small_button("Anvil's own").on_hover_text("Anvil's built-in playtest (Shift+F5)").clicked() {
+                if plugin_play.is_some() && ui.button("Anvil's own").on_hover_text("Anvil's built-in playtest (Shift+F5)").clicked() {
                     self.start_playtest(ctx);
                 }
                 ui.separator();
                 self.gizmo_toolbar(ui);
+                ui.separator();
+                ui.label(RichText::new("Grid").weak());
+                if ui.small_button("−").on_hover_text("Halve the grid ([)").clicked() {
+                    self.settings.grid = (self.settings.grid * 0.5).max(0.125);
+                    let _ = self.settings.save();
+                }
+                ui.label(RichText::new(fmt_num(self.settings.grid)).monospace());
+                if ui.small_button("+").on_hover_text("Double the grid (])").clicked() {
+                    self.settings.grid = (self.settings.grid * 2.0).min(256.0);
+                    let _ = self.settings.save();
+                }
+                if ui.selectable_label(self.settings.snap, "Snap").on_hover_text("Snap moves and new objects to the grid (hold Ctrl to place freely)").clicked() {
+                    self.settings.snap = !self.settings.snap;
+                    let _ = self.settings.save();
+                }
+                ui.separator();
+                ui.label(RichText::new("Work plane").weak()).on_hover_text("Height used for walls, buildings, top-view placement and the 3D ground grid");
+                ui.add(egui::DragValue::new(&mut self.work_y).speed(0.25).max_decimals(2));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let quad = self.layout == Layout::Quad;
+                    if ui.selectable_label(!quad, "1 view").on_hover_text("Just one view, full size (Ctrl+Space over a view, or double-click its title)").clicked() && quad {
+                        self.layout = Layout::Single(self.hovered_slot.unwrap_or(0).min(3));
+                    }
+                    if ui.selectable_label(quad, "4 views").on_hover_text("3D, Top, Front and Side (Ctrl+Space)").clicked() {
+                        self.layout = Layout::Quad;
+                    }
+                });
             });
         });
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        let fill = ctx.style().visuals.panel_fill;
+        egui::TopBottomPanel::bottom("status").frame(egui::Frame::NONE.fill(fill).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 3 })).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let tool = match self.tool {
                     Tool::Plugin(i) => self.plugins.plugins.get(i).map(|p| p.name.clone()).unwrap_or_default(),
                     t => t.label().to_string(),
                 };
-                let mode = if self.edit.is_some() { " (mesh edit)" } else { "" };
+                let mode = if self.edit.is_some() { " · mesh edit" } else { "" };
                 ui.label(RichText::new(format!("{tool}{mode}")).strong());
                 ui.separator();
-                ui.label(format!("Grid {}  [ ]", fmt_num(self.settings.grid)));
-                ui.separator();
-                ui.label(format!("Work plane Y {}", fmt_num(self.work_y)));
-                ui.separator();
-                ui.label(&self.cursor_text);
-                if self.team_status(ui) {
+                // the facts sit on the right; the message gets the rest
+                let mut open_team = false;
+                let r = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{} objects · {} selected", self.map.objects.len(), self.selection.len())).weak());
+                    ui.separator();
+                    ui.label(RichText::new(format!("grid {} · plane {}", fmt_num(self.settings.grid), fmt_num(self.work_y))).weak());
+                    if !self.cursor_text.is_empty() {
+                        ui.separator();
+                        ui.label(RichText::new(&self.cursor_text).monospace().weak());
+                    }
+                    if self.team_status(ui) {
+                        open_team = true;
+                    }
+                    ui.separator();
+                    ui.add(egui::Label::new(&self.status).truncate()).on_hover_text(&self.status);
+                });
+                let _ = r;
+                if open_team {
                     self.team_ui.open = true;
                 }
-                ui.separator();
-                ui.label(format!("{} objects, {} selected", self.map.objects.len(), self.selection.len()));
-                ui.separator();
-                ui.label(RichText::new(&self.status).weak());
             });
         });
     }
@@ -2158,141 +2209,162 @@ impl AnvilApp {
     fn library_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("library").resizable(true).default_width(250.0).show(ctx, |ui| {
             egui::ScrollArea::vertical().id_salt("lib_scroll").show(ui, |ui| {
-                ui.heading("Tools");
-                ui.horizontal_wrapped(|ui| {
-                    for t in Tool::BASIC {
-                        let label = match t.key() {
-                            Some((_, k)) => format!("{k} {}", t.label()),
-                            None => t.label().to_string(),
-                        };
-                        if ui.selectable_label(self.tool == t, label).clicked() {
-                            self.tool = t;
-                            self.layout_pts.clear();
-                        }
+                crate::themes::section_header(ui, "Tools", |_| {});
+                let groups: [(&str, &[Tool]); 4] = [
+                    ("Edit", &[Tool::Select, Tool::Face, Tool::Knife]),
+                    ("Build", &[Tool::Block, Tool::Wall, Tool::Layout, Tool::Polygon, Tool::Stairs, Tool::Door, Tool::Window, Tool::Trim, Tool::Text]),
+                    ("Place", &[Tool::Prop, Tool::Decal, Tool::Light, Tool::Spawn]),
+                    ("Gameplay", &[Tool::Prompt, Tool::Teleport]),
+                ];
+                let gap = ui.spacing().item_spacing.x;
+                let w = ((ui.available_width() - gap) / 2.0).floor().max(60.0);
+                let mut pick = None;
+                for (group, tools) in groups {
+                    ui.label(RichText::new(group).small().weak());
+                    for row in tools.chunks(2) {
+                        ui.horizontal(|ui| {
+                            for t in row {
+                                let key = t.key().map(|(_, k)| k);
+                                if crate::themes::tool_button(ui, self.tool == *t, t.label(), key, w).on_hover_text(t.hint()).clicked() {
+                                    pick = Some(*t);
+                                }
+                            }
+                        });
                     }
-                    for (i, p) in self.plugins.plugins.iter().enumerate() {
-                        if p.kind == PluginKind::Tool && ui.selectable_label(self.tool == Tool::Plugin(i), &p.name).on_hover_text(&p.description).clicked() {
-                            self.tool = Tool::Plugin(i);
-                            self.layout_pts.clear();
-                        }
+                    ui.add_space(2.0);
+                }
+                let plugin_tools: Vec<(usize, String, String)> =
+                    self.plugins.plugins.iter().enumerate().filter(|(_, p)| p.kind == PluginKind::Tool).map(|(i, p)| (i, p.name.clone(), p.description.clone())).collect();
+                if !plugin_tools.is_empty() {
+                    ui.label(RichText::new("Plugins").small().weak());
+                    for row in plugin_tools.chunks(2) {
+                        ui.horizontal(|ui| {
+                            for (i, name, desc) in row {
+                                if crate::themes::tool_button(ui, self.tool == Tool::Plugin(*i), name, None, w).on_hover_text(desc).clicked() {
+                                    pick = Some(Tool::Plugin(*i));
+                                }
+                            }
+                        });
                     }
-                });
+                }
+                if let Some(t) = pick {
+                    self.tool = t;
+                    self.layout_pts.clear();
+                }
                 let hint = match self.tool {
                     Tool::Plugin(i) => self.plugins.plugins.get(i).map(|p| p.description.clone()).unwrap_or_default(),
                     t => t.hint().to_string(),
                 };
                 self.tool_settings_panel(ui, &hint);
-                ui.add_space(4.0);
-                ui.label("Brush shape");
-                ui.horizontal_wrapped(|ui| {
-                    for s in Shape::ALL {
-                        if ui.selectable_label(self.brush_shape == s && self.active_preset.is_none(), s.label()).clicked() {
-                            self.brush_shape = s;
-                            self.active_preset = None;
-                            self.tool = Tool::Block;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Grid");
-                    if ui.small_button("-").clicked() {
-                        self.settings.grid = (self.settings.grid * 0.5).max(0.125);
-                        let _ = self.settings.save();
-                    }
-                    ui.label(fmt_num(self.settings.grid));
-                    if ui.small_button("+").clicked() {
-                        self.settings.grid = (self.settings.grid * 2.0).min(256.0);
-                        let _ = self.settings.save();
-                    }
-                    if ui.checkbox(&mut self.settings.snap, "Snap").changed() {
-                        let _ = self.settings.save();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Work plane Y");
-                    ui.add(egui::DragValue::new(&mut self.work_y).speed(0.25));
-                })
-                .response
-                .on_hover_text("Height used for walls, buildings, top-view placement and the 3D ground grid");
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.heading("Models");
-                    if ui.small_button("Add…").clicked() {
-                        self.add_models();
-                    }
-                    if ui.small_button("Half-Life…").on_hover_text("Browse mounted Half-Life / GMod props").clicked() {
-                        self.open_content();
-                    }
-                });
-                if self.settings.model_library.is_empty() {
-                    ui.label(RichText::new("Add .obj or .stl files to place them as props.").small().weak());
-                }
-                let mut remove: Option<usize> = None;
-                let lib_paths: Vec<String> = self.settings.model_library.iter().map(|m| m.path.clone()).collect();
-                let uictx = ui.ctx().clone();
-                for (i, path) in lib_paths.iter().enumerate() {
-                    let thumb = self.model_thumb(&uictx, path);
-                    let err = matches!(self.models.peek(path), Some(Err(_)));
-                    ui.horizontal(|ui| {
-                        let mut name = self.settings.model_library.iter().find(|e| e.path == *path).map(|e| e.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| file_name(path));
-                        if err {
-                            name = format!("(!) {name}");
-                        }
-                        let sel = self.active_model.as_deref() == Some(path.as_str());
-                        let pick = match thumb {
-                            Some(t) => ui.add(egui::ImageButton::new((t, vec2(40.0, 40.0))).selected(sel)).on_hover_text(path).clicked(),
-                            None => {
-                                ui.add_sized([40.0, 40.0], egui::Spinner::new());
-                                false
+                if matches!(self.tool, Tool::Select | Tool::Block) {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Brush shape").small().weak());
+                    ui.horizontal_wrapped(|ui| {
+                        for s in Shape::ALL {
+                            if ui.selectable_label(self.brush_shape == s && self.active_preset.is_none(), s.label()).clicked() {
+                                self.brush_shape = s;
+                                self.active_preset = None;
+                                self.tool = Tool::Block;
                             }
-                        };
-                        if ui.selectable_label(sel, name).on_hover_text(path).clicked() || pick {
-                            self.active_model = Some(path.clone());
-                            self.tool = Tool::Prop;
-                        }
-                        if ui.small_button("x").on_hover_text("Remove from library").clicked() {
-                            remove = Some(i);
                         }
                     });
-                }
-                if let Some(i) = remove {
-                    let m = self.settings.model_library.remove(i);
-                    if self.active_model.as_deref() == Some(m.path.as_str()) {
-                        self.active_model = None;
-                    }
-                    let _ = self.settings.save();
                 }
 
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.heading("Textures");
-                    if ui.small_button("Open…").clicked() {
-                        self.show_textures = true;
+                let (mut add_models, mut open_content) = (false, false);
+                let mut models_open = false;
+                crate::themes::section(
+                    ui,
+                    "models",
+                    "Models",
+                    |ui| {
+                        open_content = ui.small_button("Half-Life…").on_hover_text("Browse mounted Half-Life / GMod props").clicked();
+                        add_models = ui.small_button("Add…").on_hover_text("Add .obj, .stl, .glb or .gltf files").clicked();
+                    },
+                    |_| models_open = true,
+                );
+                if add_models {
+                    self.add_models();
+                }
+                if open_content {
+                    self.open_content();
+                }
+                if models_open {
+                    if self.settings.model_library.is_empty() {
+                        ui.label(RichText::new("Add .obj or .stl files to place them as props.").small().weak());
                     }
-                });
-                let mut pick = None;
-                let uictx = ui.ctx().clone();
-                for t in &self.map.textures {
-                    let sel = self.active_texture == Some(t.id);
-                    ui.horizontal(|ui| {
-                        if let Some(id) = crate::windows::preview(&uictx, &mut self.textures, &mut self.tex_previews, &t.image) {
-                            ui.dnd_drag_source(egui::Id::new(("texdrag", t.id)), crate::faces_ui::TexDrop(t.id), |ui| {
-                                ui.add(egui::Image::new((id, vec2(22.0, 22.0))));
-                            })
-                            .response
-                            .on_hover_text("Drag onto an object in a view (hold Alt for just one face)");
+                    let mut remove: Option<usize> = None;
+                    let lib_paths: Vec<String> = self.settings.model_library.iter().map(|m| m.path.clone()).collect();
+                    let uictx = ui.ctx().clone();
+                    for (i, path) in lib_paths.iter().enumerate() {
+                        let thumb = self.model_thumb(&uictx, path);
+                        let err = matches!(self.models.peek(path), Some(Err(_)));
+                        ui.horizontal(|ui| {
+                            let mut name = self.settings.model_library.iter().find(|e| e.path == *path).map(|e| e.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| file_name(path));
+                            if err {
+                                name = format!("(!) {name}");
+                            }
+                            let sel = self.active_model.as_deref() == Some(path.as_str());
+                            let pick = match thumb {
+                                Some(t) => ui.add(egui::ImageButton::new((t, vec2(40.0, 40.0))).selected(sel)).on_hover_text(path).clicked(),
+                                None => {
+                                    ui.add_sized([40.0, 40.0], egui::Spinner::new());
+                                    false
+                                }
+                            };
+                            if ui.selectable_label(sel, name).on_hover_text(path).clicked() || pick {
+                                self.active_model = Some(path.clone());
+                                self.tool = Tool::Prop;
+                            }
+                            if ui.small_button("x").on_hover_text("Remove from library").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove {
+                        let m = self.settings.model_library.remove(i);
+                        if self.active_model.as_deref() == Some(m.path.as_str()) {
+                            self.active_model = None;
                         }
-                        if ui.selectable_label(sel, &t.name).on_hover_text("Active texture for decals and 'Apply'").clicked() {
-                            pick = Some(t.id);
-                        }
-                    });
+                        let _ = self.settings.save();
+                    }
                 }
-                if let Some(id) = pick {
-                    self.active_texture = Some(id);
+
+                let mut textures_open = false;
+                let mut open_textures = false;
+                crate::themes::section(
+                    ui,
+                    "textures",
+                    "Textures",
+                    |ui| open_textures = ui.small_button("Open…").on_hover_text("The Textures window: add, tile, set transparency").clicked(),
+                    |_| textures_open = true,
+                );
+                if open_textures {
+                    self.show_textures = true;
                 }
-                if self.map.textures.is_empty() {
-                    ui.label(RichText::new("No textures yet: Textures > Add texture…").small().weak());
+                if textures_open {
+                    let mut pick = None;
+                    let uictx = ui.ctx().clone();
+                    for t in &self.map.textures {
+                        let sel = self.active_texture == Some(t.id);
+                        ui.horizontal(|ui| {
+                            if let Some(id) = crate::windows::preview(&uictx, &mut self.textures, &mut self.tex_previews, &t.image) {
+                                ui.dnd_drag_source(egui::Id::new(("texdrag", t.id)), crate::faces_ui::TexDrop(t.id), |ui| {
+                                    ui.add(egui::Image::new((id, vec2(22.0, 22.0))));
+                                })
+                                .response
+                                .on_hover_text("Drag onto an object in a view (hold Alt for just one face)");
+                            }
+                            if ui.selectable_label(sel, &t.name).on_hover_text("Active texture for decals and 'Apply'").clicked() {
+                                pick = Some(t.id);
+                            }
+                        });
+                    }
+                    if let Some(id) = pick {
+                        self.active_texture = Some(id);
+                    }
+                    if self.map.textures.is_empty() {
+                        ui.label(RichText::new("No textures yet: Textures > Add texture…").small().weak());
+                    }
                 }
             });
         });
@@ -2724,6 +2796,7 @@ impl AnvilApp {
                     ("3D: hold right mouse", "Look around, WASD to fly, Q/E down/up, Shift faster"),
                     ("3D: middle drag / scroll", "Pan / dolly"),
                     ("[  ]", "Halve / double grid size"),
+                    ("Ctrl+Space", "Maximize the view under the mouse / back to four views"),
                     ("Arrow keys", "Nudge selection by one grid step in the hovered view"),
                     ("Ctrl+D", "Duplicate in place (the copies stay where the originals are, selected)"),
                     ("Ctrl+C / Ctrl+X / Ctrl+V", "Copy / cut / paste objects (pastes where the mouse is; works between Anvil windows)"),
@@ -4121,6 +4194,7 @@ impl AnvilApp {
         self.update_title(ctx);
         if self.play.is_none() {
             self.menu_bar(ctx);
+            self.toolbar(ctx);
             self.update_banner(ctx);
             self.restore_banner(ctx);
             self.bsp_report_window(ctx);

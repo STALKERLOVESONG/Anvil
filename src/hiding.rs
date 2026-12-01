@@ -4,18 +4,19 @@
 use crate::app::AnvilApp;
 use crate::mesh::WorldMesh;
 use crate::view2d;
-use eframe::egui::{self, pos2, vec2, Color32, Rect, Response, Sense, Shape, Stroke};
+use eframe::egui::{self, pos2, vec2, Rect, Response, Sense, Shape, Stroke};
 use std::sync::Arc;
 
 /// A small drawn eye (crossed out when hidden). Click toggles.
 pub(crate) fn eye_button(ui: &mut egui::Ui, visible: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 14.0), Sense::click());
+    let v = ui.visuals();
     let col = if resp.hovered() {
-        Color32::WHITE
+        v.strong_text_color()
     } else if visible {
-        Color32::from_gray(200)
+        v.text_color()
     } else {
-        Color32::from_gray(95)
+        v.weak_text_color().gamma_multiply(0.6)
     };
     let p = ui.painter();
     let c = rect.center();

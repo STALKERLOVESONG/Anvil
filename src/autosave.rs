@@ -109,19 +109,18 @@ impl AnvilApp {
     pub(crate) fn restore_banner(&mut self, ctx: &egui::Context) {
         let Some((path, when)) = self.restore_offer.clone() else { return };
         let mut act = 0;
-        egui::TopBottomPanel::top("restore_banner").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("You have unsaved work from {} (autosave).", ago(when))).color(Color32::from_rgb(255, 200, 90)));
-                if ui.button("Open it").on_hover_text(path.display().to_string()).clicked() {
-                    act = 1;
-                }
-                if ui.button("Open autosave folder").clicked() {
-                    act = 2;
-                }
-                if ui.small_button("Dismiss").clicked() {
-                    act = 3;
-                }
-            });
+        crate::themes::info_bar(ctx, "restore_banner", Color32::from_rgb(230, 170, 60), |ui| {
+            ui.label(RichText::new("Unsaved work found").strong());
+            ui.label(format!("An autosave from {} wasn't saved to a map.", ago(when)));
+            if ui.button("Recover it").on_hover_text(path.display().to_string()).clicked() {
+                act = 1;
+            }
+            if ui.button("Open autosave folder").clicked() {
+                act = 2;
+            }
+            if ui.button("Dismiss").clicked() {
+                act = 3;
+            }
         });
         match act {
             1 => {

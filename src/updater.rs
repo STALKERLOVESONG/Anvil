@@ -219,34 +219,33 @@ impl AnvilApp {
             return;
         }
         let mut act = 0;
-        egui::TopBottomPanel::top("update_banner").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                match &self.update {
-                    UpdState::Available(r) => {
-                        ui.label(RichText::new(format!("You're on an outdated version ({CURRENT} → {})", r.version)).color(Color32::from_rgb(255, 200, 90)));
-                        if ui.button("Update").on_hover_text("Downloads the release from GitHub, checks its SHA-256, and keeps the old version as anvil.old.exe").clicked() {
-                            act = 1;
-                        }
-                        if !r.page.is_empty() {
-                            ui.hyperlink_to("Release notes", &r.page);
-                        }
+        crate::themes::info_bar(ctx, "update_banner", Color32::from_rgb(90, 160, 240), |ui| {
+            match &self.update {
+                UpdState::Available(r) => {
+                    ui.label(RichText::new(format!("Anvil {} is out", r.version)).strong());
+                    ui.label(format!("You have {CURRENT}."));
+                    if ui.button("Update").on_hover_text("Downloads the release from GitHub, checks its SHA-256, and keeps the old version as anvil.old.exe").clicked() {
+                        act = 1;
                     }
-                    UpdState::Installing(_) => {
-                        ui.spinner();
-                        ui.label("Downloading and checking the update…");
+                    if !r.page.is_empty() {
+                        ui.hyperlink_to("Release notes", &r.page);
                     }
-                    UpdState::Ready(_) => {
-                        ui.label(RichText::new("Update installed.").color(Color32::from_rgb(140, 220, 140)));
-                        if ui.button("Restart now").clicked() {
-                            act = 2;
-                        }
-                    }
-                    _ => {}
                 }
-                if ui.small_button("Later").clicked() {
-                    act = 3;
+                UpdState::Installing(_) => {
+                    ui.spinner();
+                    ui.label("Downloading and checking the update…");
                 }
-            });
+                UpdState::Ready(_) => {
+                    ui.label(RichText::new("Update installed.").strong());
+                    if ui.button("Restart now").clicked() {
+                        act = 2;
+                    }
+                }
+                _ => {}
+            }
+            if ui.button("Later").clicked() {
+                act = 3;
+            }
         });
         match act {
             1 => {

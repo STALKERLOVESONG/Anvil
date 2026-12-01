@@ -6,14 +6,16 @@ use eframe::egui::{self, RichText};
 
 impl AnvilApp {
     pub(crate) fn tool_settings_panel(&mut self, ui: &mut egui::Ui, hint: &str) {
-        egui::Frame::group(ui.style()).inner_margin(6.0).show(ui, |ui| {
+        let title = match self.tool {
+            Tool::Plugin(i) => self.plugins.plugins.get(i).map(|p| p.name.clone()).unwrap_or_default(),
+            t => t.label().to_string(),
+        };
+        crate::themes::section_header(ui, &format!("{title} tool"), |_| {});
+        egui::Frame::NONE.show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let title = match self.tool {
-                Tool::Plugin(i) => self.plugins.plugins.get(i).map(|p| p.name.clone()).unwrap_or_default(),
-                t => t.label().to_string(),
-            };
-            ui.label(RichText::new(format!("{title} settings")).strong());
-            ui.label(RichText::new(hint).small().weak());
+            if !hint.is_empty() {
+                ui.label(RichText::new(hint).small().weak());
+            }
             let mut ch = false;
             match self.tool {
                 Tool::Wall | Tool::Layout => ch |= self.building_options(ui),
@@ -76,12 +78,7 @@ impl AnvilApp {
                 Tool::Teleport => ch |= self.teleport_panel(ui),
                 Tool::Stairs => self.stairs_panel(ui),
                 Tool::Select => {
-                    ui.horizontal(|ui| {
-                        ui.label("Grid");
-                        ch |= ui.add(egui::DragValue::new(&mut self.settings.grid).speed(0.05).range(0.01..=1024.0)).changed();
-                        ch |= ui.checkbox(&mut self.settings.snap, "Snap").changed();
-                    });
-                    ch |= ui.checkbox(&mut self.settings.collisions, "Collisions").on_hover_text("Moving and rotating stop flush against other parts").changed();
+                    // grid, snap and collisions are on the toolbar
                     ui.label(RichText::new("W / E / R: move, rotate, scale handles. X: local / global. The small squares move in one plane.").small().weak());
                 }
                 _ => {}
