@@ -343,6 +343,6 @@ impl Settings {
 
     pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(Self::path(), text).map_err(|e| format!("Could not save settings: {e}"))
+        crate::fsx::write_atomic(&Self::path(), text.as_bytes()).map_err(|e| format!("Could not save settings: {e}"))
     }
 }

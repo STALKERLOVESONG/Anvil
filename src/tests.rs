@@ -5577,3 +5577,55 @@ fn scene_cache_follows_texture_changes() {
     let c = cache.build(&map, &mut models);
     assert!(std::sync::Arc::ptr_eq(&b[0], &c[0]), "a name change doesn't");
 }
+
+/// Saving is all or nothing: a save that fails halfway leaves the last good
+/// file untouched (and no temporary file), and manual saves keep a .bak.
+#[test]
+fn saves_are_all_or_nothing() {
+    use std::io::Write;
+    let d = out_dir("atomic_save");
+    let p = d.join("map.anvil");
+    let mut map = Map::default();
+    map.add(Object::brush(Shape::Box, Vec3::ONE, Vec3::ZERO, [1, 2, 3], Material::Plastic));
+    map.save(&p).unwrap();
+    let good = std::fs::read(&p).unwrap();
+    // a save that dies halfway (disk full, crash): the good map is still there
+    let r = crate::fsx::write_atomic_with(&p, |f| {
+        f.write_all(b"{\"version\":2,\"name\":\"half")?;
+        Err(std::io::Error::other("disk full"))
+    });
+    assert!(r.is_err());
+    assert_eq!(std::fs::read(&p).unwrap(), good, "old file intact");
+    assert!(Map::load(&p).is_ok());
+    let leftovers: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).filter(|n| n.contains("saving")).collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    // a good save replaces it, and the backup holds the previous one
+    crate::fsx::keep_backup(&p).unwrap();
+    map.add(Object::brush(Shape::Box, Vec3::ONE, Vec3::X * 5.0, [1, 2, 3], Material::Plastic));
+    map.save(&p).unwrap();
+    assert_eq!(Map::load(&p).unwrap().objects.len(), 2);
+    assert_eq!(Map::load(&d.join("map.anvil.bak")).unwrap().objects.len(), 1);
+}
+
+/// A plugin that tries to build a gigantic string or list gets an error
+/// (logged), and the editor carries on.
+#[test]
+fn runaway_plugins_hit_memory_limits() {
+    let mut host = crate::plugins::PluginHost::new();
+    let file = "zz_runaway_test.rhai";
+    let path = host.dir.join(file);
+    let src = "fn info() { #{ name: \"Runaway test\", kind: \"command\", description: \"x\" } }\nfn run() { let s = \"0123456789abcdef\"; loop { s += s; } }\nfn grow() { let a = []; loop { a.push(1); a += a; } }\n";
+    std::fs::write(&path, src).unwrap();
+    host.reload();
+    let key = host.pending.iter().find(|p| p.file == file).map(|p| p.key.clone()).expect("asks first");
+    host.approve(&key);
+    host.reload();
+    let idx = host.plugins.iter().position(|p| p.file == file).expect("loads");
+    let before = host.log.len();
+    let t = std::time::Instant::now();
+    let _ = host.run_command(idx, &Map::default(), &ModelCache::default(), &[], 1.0, HashMap::new());
+    assert!(t.elapsed().as_secs() < 10, "stopped quickly");
+    let log = host.log[before..].join("\n");
+    assert!(log.to_lowercase().contains("length") || log.to_lowercase().contains("size") || log.contains("too"), "the plugin's error is logged: {log}");
+    let _ = std::fs::remove_file(&path);
+}

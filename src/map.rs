@@ -614,6 +614,7 @@ impl Map {
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))
+        // all or nothing: a crash mid-save leaves the last good file
+        crate::fsx::write_atomic(path, text.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))
     }
 }

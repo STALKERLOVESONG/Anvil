@@ -1431,6 +1431,8 @@ impl AnvilApp {
     }
 
     fn save_to(&mut self, p: PathBuf) {
+        // the version being replaced stays as <name>.bak
+        let _ = crate::fsx::keep_backup(&p);
         match self.map.save(&p) {
             Ok(()) => {
                 self.status = format!("Saved {}", p.display());

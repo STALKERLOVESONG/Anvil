@@ -194,22 +194,28 @@ pub fn save_package(map: &Map, settings: &Settings, path: &Path) -> Result<Strin
     }
     let library: Vec<ModelEntry> = settings.model_library.iter().filter_map(|e| model_map.get(&e.path).map(|d| ModelEntry { path: d.clone(), ..e.clone() })).collect();
 
-    let file = std::fs::File::create(path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
-    let mut zw = zip::ZipWriter::new(file);
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut put = |name: &str, bytes: &[u8]| -> Result<(), String> {
-        zw.start_file(name, opts).map_err(|e| e.to_string())?;
-        zw.write_all(bytes).map_err(|e| e.to_string())
-    };
-    put("map.anvil", serde_json::to_string_pretty(&out_map).map_err(|e| e.to_string())?.as_bytes())?;
-    put("library.json", serde_json::to_string_pretty(&library).map_err(|e| e.to_string())?.as_bytes())?;
+    let map_json = serde_json::to_string_pretty(&out_map).map_err(|e| e.to_string())?;
+    let library_json = serde_json::to_string_pretty(&library).map_err(|e| e.to_string())?;
     let mut seen = std::collections::HashSet::new();
-    for (name, bytes) in &files {
-        if seen.insert(name.clone()) {
-            put(name, bytes)?;
+    // all or nothing: a failed package never replaces a good one
+    crate::fsx::write_atomic_with(path, |file| {
+        let mut zw = zip::ZipWriter::new(std::io::BufWriter::new(&mut *file));
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let mut put = |name: &str, bytes: &[u8]| -> std::io::Result<()> {
+            zw.start_file(name, opts).map_err(std::io::Error::other)?;
+            zw.write_all(bytes)
+        };
+        put("map.anvil", map_json.as_bytes())?;
+        put("library.json", library_json.as_bytes())?;
+        for (name, bytes) in &files {
+            if seen.insert(name.clone()) {
+                put(name, bytes)?;
+            }
         }
-    }
-    zw.finish().map_err(|e| e.to_string())?;
+        zw.finish().map_err(std::io::Error::other)?.into_inner().map_err(|e| e.into_error())?;
+        Ok(())
+    })
+    .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     let mut msg = format!("Packaged {} with {} file(s) into {}", map.name, seen.len(), path.display());
     if !missing.is_empty() {
         msg.push_str(&format!(" ({} missing file(s) skipped, e.g. {})", missing.len(), missing[0]));

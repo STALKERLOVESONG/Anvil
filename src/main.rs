@@ -18,6 +18,7 @@ mod entities;
 mod export_roblox;
 mod export_unity;
 mod faces_ui;
+mod fsx;
 mod gizmo;
 mod glb;
 mod gltf;

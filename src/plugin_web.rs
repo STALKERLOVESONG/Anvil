@@ -382,7 +382,7 @@ pub fn secret_set(plugin: &str, name: &str, value: &str) -> bool {
         let Some(enc) = crate::secure::protect(value) else { return false };
         v[key] = serde_json::Value::String(enc);
     }
-    std::fs::write(secrets_file(), v.to_string()).is_ok()
+    crate::fsx::write_atomic(&secrets_file(), v.to_string().as_bytes()).is_ok()
 }
 
 pub fn json_to_dynamic(v: &serde_json::Value) -> Dynamic {

@@ -343,6 +343,11 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
     let mut e = Engine::new();
     e.set_max_operations(5_000_000);
     e.set_max_call_levels(64);
+    // a runaway or hostile script gets an error, not all of the PC's memory
+    e.set_max_string_size(16 * 1024 * 1024);
+    e.set_max_array_size(1_000_000);
+    e.set_max_map_size(1_000_000);
+    e.set_max_expr_depths(128, 64);
 
     let c = ctx.clone();
     e.on_print(move |s| c.borrow_mut().log.push(s.to_string()));
