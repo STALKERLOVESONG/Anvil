@@ -55,18 +55,52 @@ Blender.
 - **Together:**
   - Team Create over your LAN or a VPN, with live edits, floating cameras and colored
     selections.
-  - Invite codes, host approval, and no IP sharing between guests.
+  - One room code to join (no IP addresses to type), host approval, and one-click Rejoin
+    if a connection drops.
 - **Safe by default:**
   - Plugins have to be approved, and their web and file access is fenced in.
   - Your Roblox key is encrypted for your Windows account.
   - Packages have size caps against zip bombs.
   - Updates are checked against their published SHA-256.
+  - Saves are all-or-nothing (a crash mid-save keeps your last good map), and saving over
+    a map keeps the previous version as `.bak`.
 
 ## Getting it
 
 Grab `Anvil-x.y.z.zip` from the [latest release](https://github.com/STALKERLOVESONG/Anvil/releases/latest),
 unzip it anywhere and run `anvil.exe` (Windows 10/11). Anvil tells you when a new version is
 out and can update itself.
+
+## The window at a glance
+
+- **Menu bar:** File, Edit, Team, View, plus Content, Textures, Plugins, Export, Settings
+  and Help windows.
+- **Toolbar:**
+  - **▶ Playtest** (F5).
+  - Collisions, and Move / Rotate / Scale (W / E / R) with Local / Global (X).
+  - The grid (− / +, or `[` `]`) with Snap, and the work plane height.
+  - **4 views / 1 view.** Ctrl+Space maximizes the view under the mouse.
+- **Left panel:**
+  - Tools, grouped into Edit, Build, Place and Gameplay, with their keys. Hover one for a
+    hint.
+  - The current tool's settings.
+  - Your model library and the map's textures, as collapsible sections.
+- **Views:**
+  - 3D, Top, Front and Side.
+  - Double-click a view's title strip to maximize it.
+  - In the 3D view, hold the right mouse button to fly.
+- **Right panel:**
+  - The **Inspector** on top, and the **Objects** list below. Drag the line between them to
+    resize.
+  - The Objects list has search (by name or type), folders you can collapse, and
+    right-click menus: focus, hide, delete; rename, ungroup.
+  - Double-click an object to focus it. Whatever you select in a view is revealed in the
+    list.
+- **Status bar:** messages on the left, then the cursor position, grid, work plane and
+  selection count.
+
+Five themes (Dark, Light, Hammer grey, Midnight blue, High contrast) and an accent color
+are under View → Theme.
 
 ## Building from source
 
@@ -82,6 +116,9 @@ and its SHA-256, ready to share. Tagged pushes (`v1.2.3`) build the same thing o
 Actions and publish it as a release.
 
 You can also pass a map: `anvil.exe mymap.anvil`.
+
+Before sending a change: `cargo fmt --all -- --check` (the style is in `rustfmt.toml`) and
+`cargo test --release`. CI runs both, plus a `--locked` build, on every push.
 
 The exe, window and taskbar use the anvil badge (`assets/anvil_logo.png` /
 `assets/anvil.ico`). The "ANVIL" title in the menu bar is OCR A Extended italic, which is
@@ -416,8 +453,16 @@ Select a mesh and press Tab. A brush is converted to an editable mesh first.
 ## Folders
 
 Shift+click several objects, then press **Ctrl+G** (or click Group) to put them in a folder.
-Folders nest, and can be renamed, hidden, selected or ungrouped from the Objects list. They
-export as Models in Roblox and as name prefixes in Unity.
+Folders nest. In the Objects list you can:
+- collapse a folder (the arrow),
+- hide or show everything in it (the eye),
+- click its name to select everything in it,
+- right-click it to rename, hide or ungroup it.
+
+Folders export as Models in Roblox and as name prefixes in Unity.
+
+The list only draws the rows on screen, so it stays fast with thousands of objects. Search
+filters by name or type.
 
 ## Playtest (F5)
 
@@ -527,10 +572,12 @@ It edits a map file; open that file in Anvil to see and keep working on it.
 ## Saving & sharing
 
 - **Save** (Ctrl+S) writes an `.anvil` map. It's JSON, and it points at your texture and model files where they are on your PC.
+  - Saving is all or nothing: the map is written to a temporary file and swapped in, so a crash, a full disk or a power cut mid-save leaves the last good map. Saving over a map keeps the version it replaces as `<name>.anvil.bak`.
 - **File → Save package for sharing (.anvilpak)** writes one file holding the map plus every texture, normal map and prop it uses, including each prop's `.mtl` and its textures. Uploaded Roblox ids come along too.
   - Send that file to anyone. **File → Open** on an `.anvilpak` unpacks it into `packages/<name>/` next to `anvil.exe` and loads the map with all paths fixed.
 - **File → Open recent** lists your last 10 maps.
 - **Autosave**: every 3 minutes while there are unsaved changes, the map is saved to `autosave/` next to the exe. Change the interval in `anvil_settings.json` with `autosave_minutes`; 0 turns it off.
+- **Recovery**: if Anvil closed with unsaved work, a notice at the top offers to recover it from the autosave.
 
 ## Half-Life / Source content
 
@@ -608,19 +655,28 @@ compressed data (CS:GO, recent TF2) aren't supported.
 ## Tests
 
 ```
+cargo fmt --all -- --check
 cargo test --release
 ```
 
-The tests cover:
+Over 160 tests run on every push. They cover:
+- **Geometry:** primitive winding, doors, windows, carving, booleans, the knife, extrude and
+  weld, wall trim and stairs.
+- **Maps:** saving and loading (including old files and saves that fail halfway), packages,
+  and copy and paste.
+- **Imports:** OBJ, STL, glTF/GLB (including Sketchfab's material kinds), VPK, GMA, VTF, VMT,
+  MDL and Source maps, with exact texture alignment, overlapping brushes and missing
+  content.
+- **Broken input:** thousands of randomly damaged files and map messages give errors, never
+  crashes.
+- **Exports:** Roblox (`.rbxmx`, Luau, MaterialVariants, entities), Unity (`.obj`/`.mtl`,
+  scripts), Blender (`.glb`/`.blend`) and the TRP playtest export, checked by content.
+- **Team Create:** joining by room code, approval, live edits, asset transfer, guest map
+  imports, quiet and dropped connections, rejoining, and hostile peers.
+- **Plugins:** approval, permissions, web access, program limits and memory limits.
+- **The whole editor:** real editor frames run headless on big maps.
 
-- primitive winding and map save/load
-- door, window and carve geometry
-- the wedge-triangle decomposition
-- concave triangulation, extrude and weld
-- both bundled plugins
-- player physics
-- GLB output and the Open Cloud request body
-- both exporters
-- a textured render snapshot
-
-Set `ANVIL_TEST_OUT=<dir>` to keep the outputs.
+Benchmarks are ignored tests:
+```
+cargo test --release bench_editor_frames -- --ignored --nocapture
+```

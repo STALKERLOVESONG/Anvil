@@ -1,5 +1,116 @@
 # Changelog
 
+## 1.0.0
+
+### Interface and usability
+- **A consistent look in every theme.** All five themes (Dark, Light, Hammer grey,
+  Midnight blue, High contrast) share one style:
+  - spacing and text sizes
+  - 22 px click targets
+  - smaller headings
+  - subtle corners and window shadows
+
+  The default dark theme is a neutral, low-glare charcoal with clearer panel separation.
+  Accent colors and theme settings carry over.
+- **Toolbar row** under the menus, gathering controls that were spread over the menu bar,
+  the left panel and the Select tool's settings:
+  - Playtest
+  - Collisions, and Move / Rotate / Scale with Local / Global
+  - The grid with Snap, and the work plane
+  - 4 views / 1 view
+- **Tools** are grouped (Edit, Build, Place, Gameplay, Plugins) in an even grid that shows
+  each tool's key, with its hint on hover.
+- **Object list:**
+  - Search by name or type.
+  - Folders collapse, and have their own eye button.
+  - Right-click an object to focus, hide or delete it.
+  - Right-click a folder to rename, hide or ungroup it.
+  - Double-click an object to focus it.
+  - Selecting something in a view reveals it in the list.
+- **Inspector and Objects** sit in one panel with a draggable split between them.
+- **Models and Textures** in the left panel are collapsible sections.
+- **Status bar:** the message can't be pushed off screen any more.
+- **Notices** (recover unsaved work, update ready) use the theme's colors.
+- **Eye icons** follow the theme. They were invisible on the light theme.
+- **Ctrl+Space** maximizes the view under the mouse, and goes back.
+
+### Performance
+Measured with a new headless benchmark that runs real editor frames at 1920×1080
+(`bench_editor_frames`). Median frame times on a 3,000-object textured map:
+
+| | Before | After |
+|---|---|---|
+| Idle | 43.8 ms | 9.8 ms |
+| Orbiting the 3D view | 51.7 ms | 13.6 ms |
+| Everything selected | 69.9 ms (worst 158) | 17.1 ms (worst 74) |
+| One object selected | 49.3 ms | 9.3 ms |
+
+On the real Source test map, idle frames went from 4.9 to 1.4 ms. The changes:
+- **Object list:** draws only the rows on screen. It used to lay out every row every frame.
+  Folder counts are worked out once per frame, and selection checks use a set (they
+  scanned the whole selection for every row).
+- **2D views:**
+  - Each view reuses its wireframe until the view, the scene or the selection changes.
+  - Edges that fall on the same line in a flat view are drawn once.
+  - Selection checks use a set.
+- **Inspector:** copies the selection for its undo step only when an edit can start. It used
+  to copy every selected object every frame.
+- **3D scene cache:** checks textures without formatting them into a string every frame.
+
+### Editing
+- **Saves are all or nothing.**
+  - Maps, settings, saved secrets and `.anvilpak` packages are written to a temporary file
+    and swapped in, so a crash, a full disk or a power cut mid-save leaves the last good
+    file. Before, an interrupted save cut the map short.
+  - Saving over a map keeps the previous version as `.bak`.
+- **Recovering an autosave** is labelled clearly ("Unsaved work found · Recover it").
+
+### Team Create
+- **Rejoin.** If a guest's connection drops, the Team window offers *Rejoin* with the same
+  room code (or address). You get the room's current map.
+- Every Team Create test still passes: joining by code, approval, live edits, asset
+  transfer, guest map imports, quiet and dropped connections, and hostile peers.
+
+### Plugins and MCP
+- **Plugin memory limits.** Scripts now have caps on string, array and map size and on
+  expression depth, alongside the existing operation and call-depth limits. A runaway or
+  hostile script gets a logged error instead of using up all memory.
+- The plugin API, plugin approval and the MCP server work as before.
+
+### Security
+- The release checks above (all-or-nothing saves, plugin memory limits) also cover
+  security.
+- Reviewed and unchanged:
+  - the live-sync server only listens on this PC
+  - updates come only from GitHub and are checked against their SHA-256
+  - package extraction refuses `../` paths and counts real bytes against zip bombs
+  - Team Create downloads land in a sandbox folder under cleaned-up names
+
+### Bug fixes
+- A damaged VTF texture whose header claimed too many mip levels or frames overflowed an
+  integer. Release builds read garbage offsets; debug builds crashed. Found by the new
+  damaged-file test, and now an error.
+- Eye icons in the object list were hard-coded light grey (invisible on the light theme).
+- Selecting thousands of objects slowed every frame to a crawl (selection checks were
+  O(n²) in the object list, the 2D views and box selection).
+- A test race where two tests wrote to the same folder.
+
+### Other improvements
+- **Formatting:** the code is formatted with rustfmt in the project's own style
+  (`rustfmt.toml`), and CI checks formatting.
+- **`build.bat`:**
+  - The package now includes LICENSE and CHANGELOG, like the GitHub release.
+  - It writes the SHA-256 in lowercase, as the release workflow does.
+- **New tests:**
+  - the object list
+  - the selection copy
+  - the scene cache's texture checks
+  - the whole editor running headless on a big map
+  - all-or-nothing saves
+  - plugin memory limits
+  - rejoining a room
+  - thousands of damaged files
+
 ## 0.4.0
 
 ### Team Create

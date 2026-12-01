@@ -441,19 +441,24 @@ pub fn decode_vtf(b: &[u8], max_dim: u32) -> Result<Rgba, String> {
             })
             .ok_or("VTF has no image data")?
     } else {
-        header_size + if lo_fmt < 0 { 0 } else { fmt_size(lo_fmt, lo_w, lo_h).unwrap_or(0) }
+        header_size.checked_add(if lo_fmt < 0 { 0 } else { fmt_size(lo_fmt, lo_w, lo_h).unwrap_or(0) }).ok_or_else(bad)?
     };
+    // a 65535-pixel texture has 17 levels; more is a damaged header
+    if mips > 17 || frames > 4096 || depth > 4096 {
+        return Err(bad());
+    }
     fmt_size(fmt, 1, 1).ok_or_else(|| format!("unsupported VTF format {fmt}"))?;
     let mut mip = 0;
     while mip + 1 < mips && (w >> mip).max(h >> mip) > max_dim {
         mip += 1;
     }
     for m in (mip + 1..mips).rev() {
-        data_off += fmt_size(fmt, w >> m, h >> m).unwrap_or(0) * frames * faces * depth;
+        let level = fmt_size(fmt, w >> m, h >> m).unwrap_or(0).checked_mul(frames * faces).and_then(|x| x.checked_mul(depth)).ok_or_else(bad)?;
+        data_off = data_off.checked_add(level).ok_or_else(bad)?;
     }
     let (mw, mh) = ((w >> mip).max(1), (h >> mip).max(1));
     let size = fmt_size(fmt, mw, mh).unwrap_or(0);
-    let src = b.get(data_off..data_off + size).ok_or_else(bad)?;
+    let src = b.get(data_off..data_off.checked_add(size).ok_or_else(bad)?).ok_or_else(bad)?;
     let data = match fmt {
         13 | 14 | 15 | 20 => decode_blocks(src, mw, mh, fmt),
         _ => decode_plain(src, mw, mh, fmt).ok_or_else(|| format!("unsupported VTF format {fmt}"))?,

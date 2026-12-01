@@ -25,11 +25,13 @@ mkdir "%OUT%\Anvil\plugins"
 copy /y "%TARGET%\dist\anvil.exe" "%OUT%\Anvil\" >nul
 copy /y "plugins\*.rhai" "%OUT%\Anvil\plugins\" >nul
 copy /y "README.md" "%OUT%\Anvil\" >nul
+copy /y "LICENSE" "%OUT%\Anvil\" >nul
+copy /y "CHANGELOG.md" "%OUT%\Anvil\" >nul
 
 set "ZIP=%OUT%\Anvil-%VERSION%.zip"
 if exist "%ZIP%" del /q "%ZIP%"
 powershell -NoProfile -Command "Compress-Archive -Path '%OUT%\Anvil' -DestinationPath '%ZIP%'"
-powershell -NoProfile -Command "(Get-FileHash '%ZIP%' -Algorithm SHA256).Hash" > "%ZIP%.sha256"
+powershell -NoProfile -Command "Set-Content -Path '%ZIP%.sha256' -Value (Get-FileHash '%ZIP%' -Algorithm SHA256).Hash.ToLower() -NoNewline"
 
 echo.
 echo Done:
