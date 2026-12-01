@@ -60,8 +60,11 @@ impl Brand {
     }
 
     /// The "ANVIL" wordmark: OCR A Extended, italic, antialiased.
-    pub fn title(&self, size: f32) -> RichText {
-        let t = RichText::new("ANVIL").size(size).italics().color(Color32::from_rgb(214, 226, 255));
+    /// The "ANVIL" title, in a color that reads on the theme (pale blue on
+    /// dark themes, deep blue on the light one).
+    pub fn title(&self, size: f32, dark: bool) -> RichText {
+        let color = if dark { Color32::from_rgb(214, 226, 255) } else { Color32::from_rgb(28, 48, 96) };
+        let t = RichText::new("ANVIL").size(size).italics().color(color);
         if self.title_font {
             t.family(FontFamily::Name(TITLE_FONT.into()))
         } else {
@@ -77,7 +80,7 @@ impl AnvilApp {
         if let Some(t) = &self.brand.logo {
             clicked |= ui.add(egui::Image::new((t.id(), egui::vec2(20.0, 20.0))).sense(egui::Sense::click())).on_hover_text("About Anvil").clicked();
         }
-        clicked |= ui.add(egui::Label::new(self.brand.title(17.0)).sense(egui::Sense::click())).clicked();
+        clicked |= ui.add(egui::Label::new(self.brand.title(17.0, ui.visuals().dark_mode)).sense(egui::Sense::click())).clicked();
         if clicked {
             self.brand.show_about = !self.brand.show_about;
         }
@@ -91,7 +94,7 @@ impl AnvilApp {
                 if let Some(t) = &self.brand.logo {
                     ui.add(egui::Image::new((t.id(), egui::vec2(128.0, 128.0))));
                 }
-                ui.label(self.brand.title(34.0));
+                ui.label(self.brand.title(34.0, ui.visuals().dark_mode));
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(4.0);
                 ui.label(RichText::new("A Hammer-style level editor written in Rust.\nExports to Unity, Roblox Studio and Blender-friendly files.").weak());

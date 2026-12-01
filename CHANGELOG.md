@@ -91,6 +91,8 @@ On the real Source test map, idle frames went from 4.9 to 1.4 ms. The changes:
   integer. Release builds read garbage offsets; debug builds crashed. Found by the new
   damaged-file test, and now an error.
 - Eye icons in the object list were hard-coded light grey (invisible on the light theme).
+- The "ANVIL" title in the menu bar was a fixed pale blue, nearly invisible on the light
+  theme; it's deep blue there now.
 - Selecting thousands of objects slowed every frame to a crawl (selection checks were
   O(n²) in the object list, the 2D views and box selection).
 - A test race where two tests wrote to the same folder.

@@ -3382,7 +3382,7 @@ fn title_font_and_logo_load() {
     let mut width = 0.0;
     let _ = ctx.run(Default::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            width = ui.label(brand.title(17.0)).rect.width();
+            width = ui.label(brand.title(17.0, true)).rect.width();
         });
     });
     assert!(width > 20.0, "title laid out ({width})");
