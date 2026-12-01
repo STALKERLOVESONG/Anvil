@@ -782,10 +782,17 @@ pub struct SceneCache {
     items: HashMap<u64, (Object, u64, Arc<WorldMesh>)>,
 }
 
+/// What of the textures changes how objects look (hashed without building
+/// a string every frame).
 fn textures_hash(t: &[TextureDef]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    format!("{t:?}").hash(&mut h);
+    for x in t {
+        (x.id, &x.image, &x.normal_map, x.metallic, x.alpha).hash(&mut h);
+        for f in [x.scale.x, x.scale.y, x.offset.x, x.offset.y] {
+            f.to_bits().hash(&mut h);
+        }
+    }
     h.finish()
 }
 

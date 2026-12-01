@@ -32,6 +32,7 @@ mod mesh_csg;
 mod mesh_openings;
 mod model_alpha;
 mod mount;
+mod outliner;
 mod package;
 mod play_export;
 mod playtest;

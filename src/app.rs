@@ -254,6 +254,8 @@ pub struct AnvilApp {
     pub(crate) active_texture: Option<u64>,
     pub(crate) work_y: f32,
     pub(crate) views: [View2D; 3],
+    /// Each 2D view's wireframe lines, kept while nothing they show changed.
+    pub(crate) wire_cache: std::cell::RefCell<HashMap<usize, (u64, std::sync::Arc<Vec<egui::Shape>>)>>,
     pub(crate) cam: Camera,
     pub(crate) renderer: Renderer,
     pub(crate) layout: Layout,
@@ -302,6 +304,15 @@ pub struct AnvilApp {
     pub(crate) layout_pts: Vec<Vec3>,
     /// Last object clicked in the object list (where a Ctrl+click range starts).
     pub(crate) outliner_anchor: Option<u64>,
+    pub(crate) outliner_search: String,
+    /// Folders collapsed in the object list.
+    pub(crate) outliner_closed: std::collections::HashSet<u64>,
+    /// The selection the list last saw (to reveal new picks from the views).
+    pub(crate) outliner_seen_sel: u64,
+    /// The last selection change came from the list itself (don't scroll it).
+    pub(crate) outliner_clicked: bool,
+    /// The list's scroll offset and visible height (to reveal rows).
+    pub(crate) outliner_view: (f32, f32),
     /// Turn (degrees about up) for props, spawns and prompts being placed:
     /// R / Shift+R or Alt+scroll while placing.
     pub(crate) place_yaw: f32,
@@ -542,6 +553,11 @@ fn dist_point_segment(p: Vec3, a: Vec3, b: Vec3) -> (f32, Vec3) {
 
 impl AnvilApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::with_context(&cc.egui_ctx)
+    }
+
+    /// The editor on an egui context (the window's, or a test's headless one).
+    pub fn with_context(egui_ctx: &egui::Context) -> Self {
         let warm = std::sync::mpsc::channel();
         let settings = Settings::load();
         let restore_offer = crate::autosave::unsaved_work(&crate::autosave::dir(), &settings.recent_files);
@@ -565,6 +581,7 @@ impl AnvilApp {
             active_texture: None,
             work_y: 0.0,
             views: [View2D::new(ViewKind::Top), View2D::new(ViewKind::Front), View2D::new(ViewKind::Side)],
+            wire_cache: Default::default(),
             cam: Camera::looking_at(Vec3::new(-34.0, 26.0, 34.0), Vec3::new(0.0, 2.0, 0.0)),
             renderer: Renderer::default(),
             layout: Layout::Quad,
@@ -573,7 +590,7 @@ impl AnvilApp {
             undo: Vec::new(),
             redo: Vec::new(),
             team: None,
-            brand: crate::branding::Brand::new(&cc.egui_ctx),
+            brand: crate::branding::Brand::new(egui_ctx),
             stair_start: None,
             uv: Default::default(),
             thumbs: Default::default(),
@@ -607,6 +624,11 @@ impl AnvilApp {
             title: String::new(),
             layout_pts: Vec::new(),
             outliner_anchor: None,
+            outliner_search: String::new(),
+            outliner_closed: Default::default(),
+            outliner_seen_sel: 0,
+            outliner_clicked: false,
+            outliner_view: (0.0, 0.0),
             place_yaw: 0.0,
             cursor_world: None,
             clip_text: None,
@@ -768,8 +790,15 @@ impl AnvilApp {
         self.selection.iter().filter_map(|id| self.map.get(*id).map(|o| (o.id, o.pos))).collect()
     }
 
+    /// Copies of the selected objects, in selection order (one pass over the map).
     pub(crate) fn selected_objects(&self) -> Vec<Object> {
-        self.selection.iter().filter_map(|id| self.map.get(*id).cloned()).collect()
+        if self.selection.len() == 1 {
+            return self.map.get(self.selection[0]).cloned().into_iter().collect();
+        }
+        let at: HashMap<u64, usize> = self.selection.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let mut v: Vec<(usize, Object)> = self.map.objects.iter().filter_map(|o| at.get(&o.id).map(|i| (*i, o.clone()))).collect();
+        v.sort_by_key(|x| x.0);
+        v.into_iter().map(|x| x.1).collect()
     }
 
     /// Ctrl+D: copies of the selection exactly where it is (selected, ready to move).
@@ -930,7 +959,7 @@ impl AnvilApp {
 
     // ----- folders --------------------------------------------------------
 
-    fn group_selection(&mut self) {
+    pub(crate) fn group_selection(&mut self) {
         if self.selection.is_empty() {
             self.status = "Select objects to group (Shift+click to pick several)".into();
             return;
@@ -2292,7 +2321,12 @@ impl AnvilApp {
         if self.inspector_hide_row(ui) || self.selection.is_empty() {
             return;
         }
-        let before_objs = self.selected_objects();
+        // the selection before an edit, for its undo step: only needed when
+        // an edit can start this frame (a click, a drag, typing), not every frame
+        let may_edit = ui.input(|i| {
+            i.pointer.any_pressed() || i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)))
+        }) || ui.memory(|m| m.focused().is_some());
+        let before_objs = if may_edit && !self.inspector_editing { self.selected_objects() } else { Vec::new() };
         let mut changed = false;
         let mut save_preset = false;
         let mut rotate = false;
@@ -2556,7 +2590,11 @@ impl AnvilApp {
         }
         if changed {
             if !self.inspector_editing {
-                self.push_undo_restoring(before_objs);
+                if before_objs.is_empty() {
+                    self.push_undo();
+                } else {
+                    self.push_undo_restoring(before_objs);
+                }
                 self.inspector_editing = true;
             }
             self.dirty = true;
@@ -2635,142 +2673,27 @@ impl AnvilApp {
         }
     }
 
-    fn outliner(&mut self, ui: &mut egui::Ui) {
-        let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
-        if let Some((fid, mut name)) = self.rename_folder.take() {
-            let mut keep = true;
-            ui.horizontal(|ui| {
-                ui.label("Folder name");
-                let r = ui.text_edit_singleline(&mut name);
-                if ui.button("OK").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                    if let Some(f) = self.map.folders.iter_mut().find(|f| f.id == fid) {
-                        f.name = name.clone();
-                        self.dirty = true;
-                    }
-                    keep = false;
-                }
-            });
-            if keep {
-                self.rename_folder = Some((fid, name));
-            }
-        }
-        let mut act = OutAct::default();
-        self.outliner_level(ui, None, 0, &mut act);
-        if let Some(id) = act.toggle {
-            self.push_undo();
-            if let Some(o) = self.map.get_mut(id) {
-                o.hidden = !o.hidden;
-            }
-        }
-        if let Some(fid) = act.select_folder {
-            let ids = self.map.folder_objects(fid);
-            if add {
-                for id in ids {
-                    if !self.selection.contains(&id) {
-                        self.selection.push(id);
-                    }
-                }
-            } else {
-                self.selection = ids;
-            }
-        }
-        if let Some(fid) = act.hide_folder {
-            self.push_undo();
-            let ids = self.map.folder_objects(fid);
-            let hide = ids.iter().any(|id| self.map.get(*id).is_some_and(|o| !o.hidden));
-            for id in ids {
-                if let Some(o) = self.map.get_mut(id) {
-                    o.hidden = hide;
-                }
-            }
-        }
-        if let Some(fid) = act.ungroup {
-            self.push_undo();
-            self.map.remove_folder(fid);
-        }
-        if let Some(fid) = act.rename {
-            let name = self.map.folder(fid).map(|f| f.name.clone()).unwrap_or_default();
-            self.rename_folder = Some((fid, name));
-        }
-        if let Some(id) = act.click {
-            let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
-            let order = self.outliner_order();
-            self.selection = outliner_pick(&self.selection, &order, self.outliner_anchor, id, shift, ctrl);
-            self.outliner_anchor = Some(id);
-        }
-    }
-
-    /// Every object in the order the object list shows them (folders first,
-    /// as nested, then loose objects), whether or not a folder is collapsed.
-    fn outliner_order(&self) -> Vec<u64> {
-        fn walk(map: &Map, parent: Option<u64>, depth: usize, out: &mut Vec<u64>) {
-            if depth > 32 {
-                return;
-            }
-            for f in map.folders.iter().filter(|f| f.parent == parent) {
-                walk(map, Some(f.id), depth + 1, out);
-            }
-            out.extend(map.objects.iter().filter(|o| map.folder_of(o) == parent).map(|o| o.id));
-        }
-        let mut out = Vec::new();
-        walk(&self.map, None, 0, &mut out);
-        out
-    }
-
-    fn outliner_level(&self, ui: &mut egui::Ui, parent: Option<u64>, depth: usize, act: &mut OutAct) {
-        if depth > 32 {
-            return;
-        }
-        for f in self.map.folders.iter().filter(|f| f.parent == parent) {
-            let id = ui.make_persistent_id(("anvil_folder", f.id));
-            let count = self.map.folder_objects(f.id).len();
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-                .show_header(ui, |ui| {
-                    if ui.selectable_label(false, RichText::new(format!("▣ {}  ({count})", f.name)).strong()).on_hover_text("Select everything in this folder").clicked() {
-                        act.select_folder = Some(f.id);
-                    }
-                    if ui.small_button("hide").on_hover_text("Hide / show the folder").clicked() {
-                        act.hide_folder = Some(f.id);
-                    }
-                    if ui.small_button("rename").clicked() {
-                        act.rename = Some(f.id);
-                    }
-                    if ui.small_button("ungroup").on_hover_text("Remove the folder, keep its contents").clicked() {
-                        act.ungroup = Some(f.id);
-                    }
-                })
-                .body(|ui| self.outliner_level(ui, Some(f.id), depth + 1, act));
-        }
-        for o in self.map.objects.iter().filter(|o| self.map.folder_of(o) == parent) {
-            ui.horizontal(|ui| {
-                if crate::hiding::eye_button(ui, !o.hidden).clicked() {
-                    act.toggle = Some(o.id);
-                }
-                let sel = self.selection.contains(&o.id);
-                let text = RichText::new(format!("{}  ·  {}", o.name, o.type_label()));
-                if ui.selectable_label(sel, if o.hidden { text.weak() } else { text }).clicked() {
-                    act.click = Some(o.id);
-                }
-            });
-        }
-    }
-
+    /// Inspector on top, Objects below, with a draggable split between them.
     fn right_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("inspector").resizable(true).default_width(320.0).show(ctx, |ui| {
-            ui.heading(if self.edit.is_some() { "Mesh edit" } else { "Inspector" });
-            let h = ui.available_height() * 0.58;
-            egui::ScrollArea::vertical().id_salt("insp_scroll").max_height(h).show(ui, |ui| {
-                self.inspector(ui);
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.heading(format!("Objects ({})", self.map.objects.len()));
-                if ui.small_button("Group").on_hover_text("Put the selection in a new folder (Ctrl+G)").clicked() {
-                    self.group_selection();
-                }
-            });
-            egui::ScrollArea::vertical().id_salt("outliner_scroll").show(ui, |ui| {
-                self.outliner(ui);
+        egui::SidePanel::right("inspector").resizable(true).default_width(330.0).width_range(260.0..=640.0).show(ctx, |ui| {
+            let h = ui.available_height();
+            egui::TopBottomPanel::bottom("objects_panel")
+                .resizable(true)
+                .default_height(h * 0.42)
+                .height_range(120.0..=(h - 140.0).max(160.0))
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 2 }))
+                .show_inside(ui, |ui| self.objects_panel(ui));
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(if self.edit.is_some() { "Mesh edit" } else { "Inspector" });
+                    if self.edit.is_none() && !self.selection.is_empty() {
+                        ui.label(RichText::new(format!("{} selected", self.selection.len())).weak());
+                    }
+                });
+                ui.add_space(2.0);
+                egui::ScrollArea::vertical().id_salt("insp_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.inspector(ui);
+                });
             });
         });
     }
@@ -3171,8 +3094,9 @@ impl AnvilApp {
                     if !add {
                         self.selection.clear();
                     }
+                    let mut have: std::collections::HashSet<u64> = self.selection.iter().copied().collect();
                     for wm in scene {
-                        if r.contains_rect(view.screen_rect(rect, wm.min, wm.max)) && !self.selection.contains(&wm.id) {
+                        if r.contains_rect(view.screen_rect(rect, wm.min, wm.max)) && have.insert(wm.id) {
                             self.selection.push(wm.id);
                         }
                     }
@@ -3219,19 +3143,24 @@ impl AnvilApp {
         view2d::handles(r).into_iter().find(|(_, hp)| (*hp - p).length() < 7.0).map(|(h, _)| (h, bmin, bmax))
     }
 
-    fn paint_2d(&self, ui: &egui::Ui, vi: usize, rect: Rect, scene: &[Arc<WorldMesh>]) {
-        let painter = ui.painter_at(rect);
-        let view = self.views[vi];
-        let (ua, _, va, _, _) = view.axes();
-        painter.rect_filled(rect, CornerRadius::ZERO, rgb(self.settings.bg_2d));
-        view.draw_grid(&painter, rect, self.settings.grid);
-
+    /// Every object's outline in a 2D view (selected ones last, in red).
+    fn wireframes(&self, view: &View2D, rect: Rect, scene: &[Arc<WorldMesh>]) -> std::sync::Arc<Vec<egui::Shape>> {
+        let mut out = Vec::new();
         // wireframe lines are costly to draw: past this many, detailed props
         // (not selected ones) show as their outline box
         let mut budget: usize = 40_000;
+        let selected: std::collections::HashSet<u64> = self.selection.iter().copied().collect();
+        let mut pts: Vec<Pos2> = Vec::new();
+        // in a flat view many edges land on the same line (a box's 12 edges
+        // are 4 lines): draw each line once
+        let mut drawn: std::collections::HashSet<[i32; 4]> = std::collections::HashSet::new();
+        let key = |a: Pos2, b: Pos2| {
+            let (a, b) = if (a.x, a.y) <= (b.x, b.y) { (a, b) } else { (b, a) };
+            [(a.x * 4.0).round() as i32, (a.y * 4.0).round() as i32, (b.x * 4.0).round() as i32, (b.y * 4.0).round() as i32]
+        };
         for pass in 0..2 {
             for wm in scene {
-                let sel = self.selection.contains(&wm.id);
+                let sel = selected.contains(&wm.id);
                 if (pass == 1) != sel {
                     continue;
                 }
@@ -3241,28 +3170,65 @@ impl AnvilApp {
                 }
                 let col = if sel { Color32::from_rgb(255, 72, 72) } else { lighten(wm.color) };
                 if r.width() < 3.0 && r.height() < 3.0 {
-                    painter.circle_filled(r.center(), 2.0, col);
+                    out.push(egui::Shape::circle_filled(r.center(), 2.0, col));
                     continue;
                 }
                 let stroke = Stroke::new(if sel { 1.6f32 } else { 1.0 }, col);
                 let dense = wm.mesh.edges.len() > 300;
                 if dense && (r.width().max(r.height()) < 120.0 || (!sel && wm.mesh.edges.len() > budget)) {
                     // dense prop drawn small: its outline box reads just as well
-                    painter.rect_stroke(r, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+                    out.push(egui::Shape::rect_stroke(r, CornerRadius::ZERO, stroke, StrokeKind::Middle));
                     continue;
                 }
                 if dense && !sel {
                     budget -= wm.mesh.edges.len();
                 }
-                let pts: Vec<Pos2> = wm.pos.iter().map(|p| view.world_to_screen(rect, *p)).collect();
+                pts.clear();
+                pts.extend(wm.pos.iter().map(|p| view.world_to_screen(rect, *p)));
+                drawn.clear();
                 for e in &wm.mesh.edges {
                     let (a, b) = (pts[e[0] as usize], pts[e[1] as usize]);
                     // skip lines that are off this view or shorter than a pixel
                     if (a - b).length_sq() < 0.25 || !rect.intersects(Rect::from_two_pos(a, b)) {
                         continue;
                     }
-                    painter.line_segment([a, b], stroke);
+                    if drawn.insert(key(a, b)) {
+                        out.push(egui::Shape::line_segment([a, b], stroke));
+                    }
                 }
+            }
+        }
+
+        std::sync::Arc::new(out)
+    }
+
+    fn paint_2d(&self, ui: &egui::Ui, vi: usize, rect: Rect, scene: &[Arc<WorldMesh>]) {
+        let painter = ui.painter_at(rect);
+        let view = self.views[vi];
+        let (ua, _, va, _, _) = view.axes();
+        painter.rect_filled(rect, CornerRadius::ZERO, rgb(self.settings.bg_2d));
+        view.draw_grid(&painter, rect, self.settings.grid);
+
+        // the wireframes only change with the view, the scene or the
+        // selection: reuse last frame's lines when none of those did
+        let wire_key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (view.kind as u8, view.center.x.to_bits(), view.center.y.to_bits(), view.zoom.to_bits()).hash(&mut h);
+            (rect.min.x.to_bits(), rect.min.y.to_bits(), rect.max.x.to_bits(), rect.max.y.to_bits()).hash(&mut h);
+            for wm in scene {
+                (Arc::as_ptr(wm) as usize).hash(&mut h);
+            }
+            self.selection.hash(&mut h);
+            h.finish()
+        };
+        let cached = self.wire_cache.borrow().get(&vi).filter(|c| c.0 == wire_key).map(|c| c.1.clone());
+        match cached {
+            Some(shapes) => painter.extend(shapes.iter().cloned()),
+            None => {
+                let shapes = self.wireframes(&view, rect, scene);
+                painter.extend(shapes.iter().cloned());
+                self.wire_cache.borrow_mut().insert(vi, (wire_key, shapes));
             }
         }
 
@@ -4105,18 +4071,15 @@ pub(crate) fn outliner_pick(sel: &[u64], order: &[u64], anchor: Option<u64>, id:
     out
 }
 
-#[derive(Default)]
-struct OutAct {
-    click: Option<u64>,
-    toggle: Option<u64>,
-    select_folder: Option<u64>,
-    hide_folder: Option<u64>,
-    ungroup: Option<u64>,
-    rename: Option<u64>,
-}
-
 impl eframe::App for AnvilApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame(ctx);
+    }
+}
+
+impl AnvilApp {
+    /// One frame of the whole editor (what `eframe::App::update` runs).
+    pub(crate) fn frame(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none()) {
             self.inspector_editing = false;
         }

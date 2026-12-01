@@ -5340,3 +5340,240 @@ fn play_export_starts_follow_spawn_pads() {
     let t: Vec<f32> = s["translation"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect();
     assert!((t[1] - 2.0 * k).abs() < 1e-4 && (t[0] - 5.0 * k).abs() < 1e-4, "on the floor's top, over its middle: {t:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Whole-editor frame benchmark (headless): the real UI, outliner, inspector,
+// four views and the software renderer, on big maps.
+// ---------------------------------------------------------------------------
+
+/// Runs `n` editor frames, returns (median ms, worst ms).
+fn editor_frames(app: &mut crate::app::AnvilApp, ctx: &eframe::egui::Context, n: usize, mut each: impl FnMut(&mut crate::app::AnvilApp, usize)) -> (f64, f64) {
+    use eframe::egui;
+    let mut times = Vec::with_capacity(n);
+    for i in 0..n {
+        each(app, i);
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))), ..Default::default() };
+        let t = std::time::Instant::now();
+        let out = ctx.run(raw, |ctx| app.frame(ctx));
+        let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let worst = times.iter().cloned().fold(0.0, f64::max);
+    times.sort_by(|a, b| a.total_cmp(b));
+    (times[times.len() / 2], worst)
+}
+
+fn busy_map(n: usize) -> Map {
+    let dir = out_dir("uibench");
+    let png = dir.join("brick.png");
+    image::RgbaImage::from_fn(256, 256, |x, y| image::Rgba([(x % 64 * 4) as u8, (y % 64 * 4) as u8, 120, 255])).save(&png).unwrap();
+    let mut map = Map::default();
+    let tex = map.add_texture(TextureDef::new("brick".into(), png.to_string_lossy().to_string()));
+    let f = map.add_folder("Blocks", None);
+    let side = (n as f32).sqrt().ceil() as usize;
+    for i in 0..n {
+        let (x, z) = ((i % side) as f32 * 6.0, (i / side) as f32 * 6.0);
+        let mut o = Object::brush(if i % 7 == 0 { Shape::Cylinder } else { Shape::Box }, Vec3::new(4.0, 2.0 + (i % 5) as f32, 4.0), Vec3::new(x, 1.0, z), [200, 180, 160], Material::Brick);
+        o.texture = (i % 3 == 0).then_some(tex);
+        o.folder = (i % 2 == 0).then_some(f);
+        map.add(o);
+    }
+    for i in 0..30 {
+        let mut l = Object::new(Kind::Light { range: 24.0, brightness: 2.0 }, Vec3::new(i as f32 * 20.0, 8.0, 40.0), [255, 230, 200], Material::Neon);
+        l.collide = false;
+        map.add(l);
+    }
+    map
+}
+
+/// Prints frame times for the editor on big maps. ANVIL_UIBENCH_BSP adds a
+/// real Source map.
+#[test]
+#[ignore]
+fn bench_editor_frames() {
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let mut maps: Vec<(String, Map)> = vec![("3000 objects".into(), busy_map(3000))];
+    if let Ok(p) = std::env::var("ANVIL_UIBENCH_BSP") {
+        let bsp = crate::bsp::Bsp::parse(&std::fs::read(&p).unwrap()).unwrap();
+        let content = crate::mount::Layered { files: &bsp.pak, dirs: Vec::new(), base: None };
+        let opts = crate::bsp::Options { scale: 0.07, spawn_size: Vec3::new(6.0, 0.2, 6.0), props: false };
+        let imp = crate::bsp::import_parsed(&bsp, "town", &content, &opts, &|_| {}).unwrap();
+        let mut m = Map::default();
+        crate::bsp::apply(&mut m, imp);
+        maps.push(("BSP town".into(), m));
+    }
+    for (name, map) in maps {
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        app.map = map;
+        app.selection.clear();
+        // warm up (scene build, textures, first render)
+        editor_frames(&mut app, &ctx, 5, |_, _| {});
+        let (idle, idle_w) = editor_frames(&mut app, &ctx, 30, |_, _| {});
+        let (orbit, orbit_w) = editor_frames(&mut app, &ctx, 30, |a, i| a.cam.yaw = i as f32 * 0.03);
+        let all: Vec<u64> = app.map.objects.iter().map(|o| o.id).collect();
+        let (sel, sel_w) = editor_frames(&mut app, &ctx, 30, |a, i| {
+            a.selection = all.clone();
+            a.cam.yaw = 1.0 + i as f32 * 0.0;
+        });
+        app.selection = vec![all[all.len() / 2]];
+        let (one, one_w) = editor_frames(&mut app, &ctx, 30, |_, _| {});
+        eprintln!("{name}: idle {idle:.1} ms (worst {idle_w:.1}) | orbiting {orbit:.1} ({orbit_w:.1}) | all selected {sel:.1} ({sel_w:.1}) | one selected {one:.1} ({one_w:.1})");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Object list (outliner) and per-frame caching
+// ---------------------------------------------------------------------------
+
+mod outliner_rows {
+    use crate::map::{Kind, Map, Material, Object};
+    use crate::outliner::{ancestors, order, rows, Row, RowKind};
+    use glam::Vec3;
+    use std::collections::HashSet;
+
+    fn obj(map: &mut Map, name: &str, folder: Option<u64>) -> u64 {
+        let mut o = Object::new(Kind::Target {}, Vec3::ZERO, [0; 3], Material::Plastic);
+        o.name = name.into();
+        o.folder = folder;
+        map.add(o)
+    }
+
+    /// Building (Walls (w1, w2), door), a, b — and a folder whose parent was deleted.
+    fn sample() -> (Map, [u64; 8]) {
+        let mut m = Map::default();
+        let a = obj(&mut m, "Rock A", None);
+        let building = m.add_folder("Building", None);
+        let walls = m.add_folder("Walls", Some(building));
+        let w1 = obj(&mut m, "Wall 1", Some(walls));
+        let door = obj(&mut m, "Door", Some(building));
+        let w2 = obj(&mut m, "Wall 2", Some(walls));
+        let b = obj(&mut m, "Lamp", None);
+        let orphan = m.add_folder("Orphan", Some(999_999));
+        (m, [a, building, walls, w1, door, w2, b, orphan])
+    }
+
+    #[test]
+    fn rows_nest_folders_then_objects() {
+        let (m, [a, building, walls, w1, door, w2, b, orphan]) = sample();
+        let r = rows(&m, &HashSet::new(), "");
+        let f = |id, count, depth| Row { kind: RowKind::Folder { id, count }, depth };
+        let o = |id, depth| Row { kind: RowKind::Object(id), depth };
+        assert_eq!(r, vec![f(building, 3, 0), f(walls, 2, 1), o(w1, 2), o(w2, 2), o(door, 1), f(orphan, 0, 0), o(a, 0), o(b, 0)], "a folder whose parent is gone shows at the top");
+        // the order selection ranges use: same, collapsed or not
+        assert_eq!(order(&m), vec![w1, w2, door, a, b]);
+        // collapsing hides contents but keeps counts
+        let closed: HashSet<u64> = [walls].into();
+        assert_eq!(rows(&m, &closed, ""), vec![f(building, 3, 0), f(walls, 2, 1), o(door, 1), f(orphan, 0, 0), o(a, 0), o(b, 0)]);
+        let closed: HashSet<u64> = [building].into();
+        assert_eq!(rows(&m, &closed, "").len(), 4);
+        assert_eq!(ancestors(&m, w1), vec![walls, building]);
+        assert!(ancestors(&m, a).is_empty());
+    }
+
+    #[test]
+    fn search_finds_by_name_or_type_any_case() {
+        let (m, [_, _, _, w1, _, w2, _, _]) = sample();
+        let ids = |r: Vec<Row>| r.into_iter().map(|r| r.kind).collect::<Vec<_>>();
+        assert_eq!(ids(rows(&m, &HashSet::new(), "  wALL ")), vec![RowKind::Object(w1), RowKind::Object(w2)]);
+        assert_eq!(rows(&m, &HashSet::new(), "target").len(), 5, "by type");
+        assert!(rows(&m, &HashSet::new(), "nothing like this").is_empty());
+    }
+
+    #[test]
+    fn folder_loops_dont_hang() {
+        let mut m = Map::default();
+        let x = m.add_folder("X", None);
+        let y = m.add_folder("Y", Some(x));
+        m.folders.iter_mut().find(|f| f.id == x).unwrap().parent = Some(y); // X in Y in X
+        let o = obj(&mut m, "inside", Some(y));
+        let r = rows(&m, &HashSet::new(), "");
+        assert!(r.len() <= 3, "{r:?}");
+        let _ = order(&m);
+        assert!(ancestors(&m, o).len() <= 2);
+    }
+
+    #[test]
+    fn rows_for_big_maps_are_fast() {
+        let mut m = Map::default();
+        let f = m.add_folder("F", None);
+        for i in 0..20_000 {
+            obj(&mut m, &format!("o{i}"), (i % 2 == 0).then_some(f));
+        }
+        let t = std::time::Instant::now();
+        let r = rows(&m, &HashSet::new(), "");
+        assert_eq!(r.len(), 20_001);
+        assert!(t.elapsed().as_millis() < 200, "{:?}", t.elapsed());
+    }
+}
+
+/// The editor's own frame runs headless on a big map, every panel drawn,
+/// and selecting everything doesn't explode (the old list was O(n²)).
+#[test]
+fn editor_frame_with_big_selection() {
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let mut app = crate::app::AnvilApp::with_context(&ctx);
+    app.map = busy_map(1500);
+    app.selection = app.map.objects.iter().map(|o| o.id).collect();
+    let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() };
+    for _ in 0..3 {
+        let _ = ctx.run(raw(), |ctx| app.frame(ctx));
+    }
+    let t = std::time::Instant::now();
+    for _ in 0..5 {
+        let _ = ctx.run(raw(), |ctx| app.frame(ctx));
+    }
+    let per = t.elapsed().as_secs_f64() * 1000.0 / 5.0;
+    assert!(per < 400.0, "{per:.0} ms per frame");
+    assert_eq!(app.selection.len(), app.map.objects.len(), "drawing never changes the selection");
+}
+
+/// Picking copies of the selection keeps its order and skips missing ids.
+#[test]
+fn selected_objects_in_selection_order() {
+    let ctx = eframe::egui::Context::default();
+    let mut app = crate::app::AnvilApp::with_context(&ctx);
+    let ids: Vec<u64> = (0..5).map(|i| app.map.add(Object::brush(Shape::Box, Vec3::ONE, Vec3::X * i as f32, [0; 3], Material::Plastic))).collect();
+    app.selection = vec![ids[3], 999, ids[0], ids[4]];
+    let got: Vec<u64> = app.selected_objects().iter().map(|o| o.id).collect();
+    assert_eq!(got, vec![ids[3], ids[0], ids[4]]);
+}
+
+/// The 3D scene cache notices every texture change that shows, and only those.
+#[test]
+fn scene_cache_follows_texture_changes() {
+    let dir = out_dir("scene_cache_tex");
+    for (n, c) in [("a.png", 10u8), ("b.png", 200)] {
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([c, c, c, 255])).save(dir.join(n)).unwrap();
+    }
+    let mut map = Map::default();
+    let t = map.add_texture(TextureDef::new("t".into(), dir.join("a.png").to_string_lossy().to_string()));
+    let mut o = Object::brush(Shape::Box, Vec3::ONE, Vec3::ZERO, [0; 3], Material::Plastic);
+    o.texture = Some(t);
+    map.add(o);
+    let mut cache = crate::mesh::SceneCache::default();
+    let mut models = ModelCache::default();
+    let first = cache.build(&map, &mut models);
+    let same = cache.build(&map, &mut models);
+    assert!(std::sync::Arc::ptr_eq(&first[0], &same[0]), "nothing changed: reused");
+    for change in 0..5 {
+        let tex = &mut map.textures[0];
+        match change {
+            0 => tex.image = dir.join("b.png").to_string_lossy().to_string(),
+            1 => tex.scale.x *= 2.0,
+            2 => tex.offset.y += 1.0,
+            3 => tex.alpha = 1,
+            _ => tex.metallic = true,
+        }
+        let before = cache.build(&map, &mut models);
+        let _ = before;
+    }
+    let a = cache.build(&map, &mut models);
+    map.textures[0].scale.y = 9.0;
+    let b = cache.build(&map, &mut models);
+    assert!(!std::sync::Arc::ptr_eq(&a[0], &b[0]), "a tiling change rebuilds it");
+    map.textures[0].name = "renamed".into();
+    let c = cache.build(&map, &mut models);
+    assert!(std::sync::Arc::ptr_eq(&b[0], &c[0]), "a name change doesn't");
+}
