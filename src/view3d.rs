@@ -6,7 +6,7 @@
 use crate::mesh::{WorldMesh, NO_TEX};
 use crate::texture::{TexCache, TexImage};
 use eframe::egui::{self, pos2, Pos2, Rect};
-use glam::{Mat3, Vec2, Vec3};
+use glam::{Mat3, Vec2, Vec3, Vec4};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -135,8 +135,9 @@ fn clip_segment(a: Vec3, b: Vec3) -> Option<(Vec3, Vec3)> {
     }
 }
 
-/// Clips a triangle (with UVs) against the near plane. Returns up to 4 verts.
-fn clip_near(t: [(Vec3, Vec2); 3], out: &mut [(Vec3, Vec2); 4]) -> usize {
+/// Clips a triangle (with UVs and bake coordinates) against the near plane.
+/// Returns up to 4 verts.
+fn clip_near(t: [(Vec3, Vec4); 3], out: &mut [(Vec3, Vec4); 4]) -> usize {
     let mut n = 0;
     for i in 0..3 {
         let a = t[i];
@@ -210,6 +211,8 @@ struct LitCtx<'a> {
     ortho: bool,
     /// Fog color, when fog is added per pixel while drawing.
     fog: Option<[f32; 3]>,
+    /// Exposure, highlight roll-off and color grading (enhanced preview / playtest).
+    grade: Option<crate::postfx::Grade>,
 }
 
 impl LitCtx<'_> {
@@ -241,10 +244,23 @@ impl LitCtx<'_> {
         let t = t * t * (3.0 - 2.0 * t) * 0.92;
         [(c[0] as f32 + (fc[0] - c[0] as f32) * t) as u8, (c[1] as f32 + (fc[1] - c[1] as f32) * t) as u8, (c[2] as f32 + (fc[2] - c[2] as f32) * t) as u8]
     }
+    /// A surface color lit, then finished (exposure, selection tint).
+    #[allow(clippy::too_many_arguments)]
     #[inline]
-    fn shade(&self, base: [f32; 3], px: f32, py: f32, z: f32, n: Vec3, metallic: bool, lmask: u64) -> [f32; 3] {
-        let m = crate::lighting::light_at(self.l, self.shadow, self.world(px, py, z), n, metallic, lmask);
-        [base[0] * m[0], base[1] * m[1], base[2] * m[2]]
+    fn shade(&self, base: [f32; 3], px: f32, py: f32, z: f32, n: Vec3, metallic: bool, lmask: u64, baked: Option<crate::bake::Sample>, selected: bool) -> [u8; 3] {
+        let m = match baked {
+            Some(s) => crate::lighting::light_baked(self.l, n, metallic, &s),
+            None => crate::lighting::light_at(self.l, self.shadow, self.world(px, py, z), n, metallic, lmask),
+        };
+        let c = [base[0] * m[0], base[1] * m[1], base[2] * m[2]];
+        finish3(self.toned(c), selected)
+    }
+    #[inline]
+    fn toned(&self, c: [f32; 3]) -> [f32; 3] {
+        match &self.grade {
+            Some(g) => g.apply(c),
+            None => c,
+        }
     }
 }
 
@@ -290,7 +306,7 @@ enum Shade {
 }
 
 /// A screen-space triangle: p = (x, y, depth), w = perspective weight.
-struct RTri {
+struct RTri<'a> {
     p: [Vec3; 3],
     w: [f32; 3],
     uvw: [Vec2; 3],
@@ -305,6 +321,10 @@ struct RTri {
     n: Vec3,
     metallic: bool,
     lmask: u64,
+    /// Baked light of the original triangle, and each corner's position in
+    /// it (barycentric b1, b2, times w).
+    bake: Option<(&'a crate::bake::MeshBake, u32)>,
+    bw: [Vec2; 3],
 }
 
 struct RLine {
@@ -318,11 +338,11 @@ struct RLine {
 }
 
 #[derive(Default)]
-struct Frame {
+struct Frame<'a> {
     grid: Vec<RLine>,
-    opaque: Vec<RTri>,
+    opaque: Vec<RTri<'a>>,
     outlines: Vec<RLine>,
-    deferred: Vec<(f32, RTri)>,
+    deferred: Vec<(f32, RTri<'a>)>,
     sel: Vec<RLine>,
 }
 
@@ -341,7 +361,7 @@ struct Band<'a> {
 }
 
 impl Band<'_> {
-    fn fill(&mut self, t: &RTri, write_depth: bool) {
+    fn fill(&mut self, t: &RTri<'_>, write_depth: bool) {
         let (a, b, c) = (t.p[0], t.p[1], t.p[2]);
         // Coverage math in f64: a triangle reaching behind the camera can have
         // a corner thousands of pixels off screen, and in f32 that made far
@@ -404,10 +424,23 @@ impl Band<'_> {
                     continue;
                 }
                 self.shaded += 1;
+                // the baked light here (perspective-correct position in the triangle)
+                let baked = match (self.lit, t.bake) {
+                    (Some(_), Some((mb, ti))) => {
+                        let ww = w0 * t.w[0] + w1 * t.w[1] + w2 * t.w[2];
+                        if ww > 0.0 {
+                            let b = (t.bw[0] * w0 + t.bw[1] * w1 + t.bw[2] * w2) / ww;
+                            mb.at(ti as usize, b.x, b.y)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
                 let (out, alpha) = match &t.shade {
                     Shade::Flat { fast, base, alpha, sel } => match self.lit {
                         None => (*fast, *alpha),
-                        Some(lc) => (finish3(lc.shade(*base, px, py, z, t.n, t.metallic, t.lmask), *sel), *alpha),
+                        Some(lc) => (lc.shade(*base, px, py, z, t.n, t.metallic, t.lmask, baked, *sel), *alpha),
                     },
                     Shade::Tex { paint, k, selected, tbn } => {
                         let ww = w0 * t.w[0] + w1 * t.w[1] + w2 * t.w[2];
@@ -447,7 +480,7 @@ impl Band<'_> {
                                 let kk = bumped.map(|n| light(n, paint.metallic)).unwrap_or(*k);
                                 (finish(col, kk, *selected), alpha)
                             }
-                            Some(lc) => (finish3(lc.shade(col, px, py, z, bumped.unwrap_or(t.n), paint.metallic, t.lmask), *selected), alpha),
+                            Some(lc) => (lc.shade(col, px, py, z, bumped.unwrap_or(t.n), paint.metallic, t.lmask, baked, *selected), alpha),
                         }
                     }
                 };
@@ -547,6 +580,11 @@ pub struct Renderer {
     last_key: Option<u64>,
     /// How long the last full-resolution frame took (ms).
     pub full_ms: f32,
+    /// Post-processing buffers.
+    post: crate::postfx::Scratch,
+    /// The last frame's bloom glow, drawn over it.
+    glow_tex: Option<egui::TextureHandle>,
+    glow_on: bool,
 }
 
 impl Renderer {
@@ -639,6 +677,7 @@ impl Renderer {
             k: cam.px_scale(h as f32, o.fov),
             ortho,
             fog: fog_in_fill.then_some(fog_col),
+            grade: lg.post.as_ref().map(crate::postfx::Grade::new),
         });
         let lc = lc.as_ref();
 
@@ -667,7 +706,7 @@ impl Renderer {
                     for (ry, row) in cb.chunks_exact_mut(w * 4).enumerate() {
                         let lc = lc.expect("sky needs lighting");
                         let d = (lc.f + lc.u * (-((y0 + ry) as f32 + 0.5 - lc.cy) / lc.k)).normalize_or_zero();
-                        let s = crate::lighting::sky_color(lg, d.y);
+                        let s = lc.toned(crate::lighting::sky_color(lg, d.y));
                         let px = [s[0] as u8, s[1] as u8, s[2] as u8, 255];
                         for p in row.chunks_exact_mut(4) {
                             p.copy_from_slice(&px);
@@ -698,7 +737,7 @@ impl Renderer {
             }
         }
 
-        // pass 3: outlines, see-through objects, selection
+        // pass 3: outlines, see-through objects
         self.color.par_chunks_mut(w * 4 * rows).zip(self.depth.par_chunks_mut(w * rows)).enumerate().for_each(|(bi, (cb, db))| {
             let mut band = Band { w, y0: bi * rows, rows: db.len() / w, color: cb, depth: db, ortho, bilinear: o.filter, lit: lc, shaded: 0 };
             for &i in &b_outlines[bi] {
@@ -707,10 +746,32 @@ impl Renderer {
             for &i in &b_deferred[bi] {
                 band.fill(&frame.deferred[i as usize].1, false);
             }
-            for &i in &b_sel[bi] {
-                band.line(&frame.sel[i as usize]);
-            }
         });
+        // post-processing (enhanced preview / playtest), under the selection lines
+        let t_post = std::time::Instant::now();
+        let mut glow = None;
+        if let (Some(fx), true) = (&lg.post, lg.on) {
+            crate::postfx::process(&mut self.color, Some(&self.depth), w, h, fx, &mut self.post);
+            glow = self.post.glow_image();
+        }
+        // the glow is added over the view on the graphics card (`postfx::paint_overlays`)
+        self.glow_on = glow.is_some();
+        if let Some(img) = glow {
+            match &mut self.glow_tex {
+                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                None => self.glow_tex = Some(ctx.load_texture("anvil-3d-glow", img, egui::TextureOptions::LINEAR)),
+            }
+        }
+        let t_post = t_post.elapsed();
+        // pass 4: selection
+        if !frame.sel.is_empty() {
+            self.color.par_chunks_mut(w * 4 * rows).zip(self.depth.par_chunks_mut(w * rows)).enumerate().for_each(|(bi, (cb, db))| {
+                let mut band = Band { w, y0: bi * rows, rows: db.len() / w, color: cb, depth: db, ortho, bilinear: o.filter, lit: lc, shaded: 0 };
+                for &i in &b_sel[bi] {
+                    band.line(&frame.sel[i as usize]);
+                }
+            });
+        }
 
         let t_p3 = t0.elapsed();
         let pixels: Vec<egui::Color32> = self.color.par_chunks_exact(4).map(|p| egui::Color32::from_rgb(p[0], p[1], p[2])).collect();
@@ -724,7 +785,7 @@ impl Renderer {
         }
         if prof {
             eprintln!("SHADED {shaded} px for {} screen px", w * h);
-            eprintln!("PROFILE {w}x{h} tris {} | build {:?} pass1 {:?} pass2+3 {:?} upload {:?}", frame.opaque.len(), t_build, t_p1 - t_build, t_p3 - t_p1, t0.elapsed() - t_p3);
+            eprintln!("PROFILE {w}x{h} tris {} | build {:?} pass1 {:?} pass2+3 {:?} (post {:?}) upload {:?}", frame.opaque.len(), t_build, t_p1 - t_build, t_p3 - t_p1, t_post, t0.elapsed() - t_p3);
         }
         self.tex.as_ref().map(|t| t.id()).unwrap_or_default()
     }
@@ -735,9 +796,30 @@ impl Renderer {
         self.last_key = None;
     }
 
-    /// The last rendered frame (RGBA).
+    /// The last rendered frame (RGBA), without the glow and vignette that
+    /// are drawn over it on screen ([`Renderer::finished_pixels`] has them).
     pub fn pixels(&self) -> (usize, usize, &[u8]) {
         (self.w, self.h, &self.color)
+    }
+
+    /// The last frame's depth buffer (larger = nearer, 0 = nothing drawn).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn depth(&self) -> &[f32] {
+        &self.depth
+    }
+
+    /// The last frame's bloom glow, to draw over it (`postfx::paint_overlays`).
+    pub fn glow(&self) -> Option<egui::TextureId> {
+        self.glow_tex.as_ref().filter(|_| self.glow_on).map(|t| t.id())
+    }
+
+    /// The last frame as it looks on screen: with the glow and vignette of `fx`.
+    pub fn finished_pixels(&self, fx: Option<&crate::postfx::PostFx>) -> Vec<u8> {
+        let mut out = self.color.clone();
+        if let Some(fx) = fx {
+            crate::postfx::composite(&mut out, self.w, self.h, fx, &self.post);
+        }
+        out
     }
 }
 
@@ -761,7 +843,7 @@ fn bin<T>(items: &[T], nb: usize, rows: usize, yr: impl Fn(&T) -> (f32, f32)) ->
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_frame(w: usize, h: usize, cam: &Camera, o: &RenderOpts, scene: &[Arc<WorldMesh>], selected: &[u64], remote_sel: &HashMap<u64, [u8; 3]>, textures: &mut TexCache) -> Frame {
+fn build_frame<'a>(w: usize, h: usize, cam: &Camera, o: &'a RenderOpts, scene: &[Arc<WorldMesh>], selected: &[u64], remote_sel: &HashMap<u64, [u8; 3]>, textures: &mut TexCache) -> Frame<'a> {
     let k = cam.px_scale(h as f32, o.fov);
     let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.5);
     let ortho = cam.is_ortho();
@@ -909,6 +991,8 @@ fn build_frame(w: usize, h: usize, cam: &Camera, o: &RenderOpts, scene: &[Arc<Wo
                 0
             };
             let deferred_obj = wm.alpha < 0.999 || wm.decal;
+            // baked light, when the bake has this object
+            let mbake = if o.lighting.on { o.lighting.baked.as_deref().and_then(|b| b.get(wm)) } else { None };
             let base = [wm.color[0] as f32, wm.color[1] as f32, wm.color[2] as f32];
             // far away, a detailed model is drawn from a simpler version whose
             // merged vertices are at most ~1.5 pixels apart on screen
@@ -949,19 +1033,22 @@ fn build_frame(w: usize, h: usize, cam: &Camera, o: &RenderOpts, scene: &[Arc<Wo
                 let paint = if has_uv && slot != NO_TEX { paints.get(slot as usize).cloned().flatten() } else { None };
                 let metallic = paint.as_ref().is_some_and(|p| p.metallic);
                 let uv = if paint.is_some() { wm.tri_uv[ti] } else { [Vec2::ZERO; 3] };
-                let mut poly = [(Vec3::ZERO, Vec2::ZERO); 4];
-                let cnt = clip_near([(tri[0], uv[0]), (tri[1], uv[1]), (tri[2], uv[2])], &mut poly);
+                let mut poly = [(Vec3::ZERO, Vec4::ZERO); 4];
+                let attr = |uv: Vec2, b1: f32, b2: f32| Vec4::new(uv.x, uv.y, b1, b2);
+                let cnt = clip_near([(tri[0], attr(uv[0], 0.0, 0.0)), (tri[1], attr(uv[1], 1.0, 0.0)), (tri[2], attr(uv[2], 0.0, 1.0))], &mut poly);
                 if cnt < 3 {
                     continue;
                 }
                 let mut pp = [Vec3::ZERO; 4];
                 let mut ww = [0.0f32; 4];
                 let mut uvw = [Vec2::ZERO; 4];
+                let mut bw = [Vec2::ZERO; 4];
                 for q in 0..cnt {
                     let (p, wq) = proj(poly[q].0);
                     pp[q] = p;
                     ww[q] = wq;
-                    uvw[q] = poly[q].1 * wq;
+                    uvw[q] = Vec2::new(poly[q].1.x, poly[q].1.y) * wq;
+                    bw[q] = Vec2::new(poly[q].1.z, poly[q].1.w) * wq;
                 }
                 // off screen, or so small it covers no pixel center: nothing to draw
                 let (mut mnx, mut mxx, mut mny, mut mxy) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
@@ -1017,7 +1104,19 @@ fn build_frame(w: usize, h: usize, cam: &Camera, o: &RenderOpts, scene: &[Arc<Wo
                         }
                         m
                     };
-                    let rt = RTri { p: [pp[0], pp[q], pp[q + 1]], w: [ww[0], ww[q], ww[q + 1]], uvw: [uvw[0], uvw[q], uvw[q + 1]], shade, grad, tsize, n, metallic, lmask };
+                    let rt = RTri {
+                        p: [pp[0], pp[q], pp[q + 1]],
+                        w: [ww[0], ww[q], ww[q + 1]],
+                        uvw: [uvw[0], uvw[q], uvw[q + 1]],
+                        shade,
+                        grad,
+                        tsize,
+                        n,
+                        metallic,
+                        lmask,
+                        bake: mbake.map(|b| (b, ti as u32)),
+                        bw: [bw[0], bw[q], bw[q + 1]],
+                    };
                     let see_through = matches!(&rt.shade, Shade::Tex { paint, .. } if paint.mode == 2);
                     if deferred_obj || see_through {
                         part.deferred.push((depth, rt));

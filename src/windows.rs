@@ -783,6 +783,52 @@ pub(crate) fn settings_ui(ui: &mut egui::Ui, s: &mut Settings) -> bool {
                 ui.checkbox(&mut s.outlines_3d, "Outlines");
             });
             ui.end_row();
+            ui.label("Enhanced preview");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut s.enhanced_preview, "In the 3D view").on_hover_text("Baked lighting and post-processing in the 3D view (the Enhanced toggle in its header)");
+                ui.checkbox(&mut s.enhanced_playtest, "Always in Anvil's playtest").on_hover_text("Anvil's own playtest uses baked lighting and post-processing even when the 3D view's preview is off");
+            });
+            ui.end_row();
+            ui.label("Light bake quality");
+            egui::ComboBox::from_id_salt("bake_q")
+                .selected_text(crate::bake::QUALITY_NAMES[s.bake_quality.min(2) as usize])
+                .show_ui(ui, |ui| {
+                    for (i, name) in crate::bake::QUALITY_NAMES.iter().enumerate() {
+                        ui.selectable_value(&mut s.bake_quality, i as u8, *name);
+                    }
+                })
+                .response
+                .on_hover_text("How finely light is baked: Fast about every 2 studs with hard sun shadows, Normal every stud with soft ones, High every half stud with smoother shading. Big maps use coarser detail so the bake stays quick.");
+            ui.end_row();
+            ui.label("Effects");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut s.post.aa, "Smooth edges").on_hover_text("Anti-aliasing: softens the stair steps along edges");
+                ui.checkbox(&mut s.post.tonemap, "Soft highlights").on_hover_text("Very bright light fades to white smoothly instead of cutting off");
+            });
+            ui.end_row();
+            ui.label("Exposure");
+            ui.add(egui::Slider::new(&mut s.post.exposure, 0.5..=2.0));
+            ui.end_row();
+            ui.label("Bloom");
+            ui.add(egui::Slider::new(&mut s.post.bloom, 0.0..=1.5)).on_hover_text("Glow around bright light and sky");
+            ui.end_row();
+            ui.label("Contrast");
+            ui.add(egui::Slider::new(&mut s.post.contrast, 0.8..=1.3));
+            ui.end_row();
+            ui.label("Saturation");
+            ui.add(egui::Slider::new(&mut s.post.saturation, 0.0..=1.6));
+            ui.end_row();
+            ui.label("Warmth");
+            ui.add(egui::Slider::new(&mut s.post.warmth, -1.0..=1.0)).on_hover_text("Cooler (blue) to warmer (orange)");
+            ui.end_row();
+            ui.label("Vignette");
+            ui.add(egui::Slider::new(&mut s.post.vignette, 0.0..=1.0)).on_hover_text("Darker corners");
+            ui.end_row();
+            ui.label("");
+            if ui.button("Reset effects").clicked() {
+                s.post = crate::postfx::PostFx::default();
+            }
+            ui.end_row();
             ui.label("Playtest mouse sensitivity");
             ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=4.0));
             ui.end_row();

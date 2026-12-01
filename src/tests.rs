@@ -5777,3 +5777,517 @@ fn damaged_files_are_errors_not_crashes() {
         let _ = Map::load(&p);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Enhanced preview: baked lighting and post-processing
+// ---------------------------------------------------------------------------
+
+mod enhanced {
+    use crate::bake::{bake, Bake, BakeInput, BakeQuality, BakeState, Baker, Sample};
+    use crate::lighting::{sun_dir, PointLight};
+    use crate::map::{Map, Material, Object, Shape};
+    use crate::mesh::{build_scene, ModelCache, WorldMesh};
+    use crate::postfx::{self, PostFx};
+    use glam::Vec3;
+    use std::sync::atomic::{AtomicBool, AtomicU32};
+    use std::sync::Arc;
+
+    /// A 60 x 60 floor (top at y = 0) with a 12-high wall along z at x = 0.
+    fn walled() -> Map {
+        let mut m = Map::default();
+        m.add(Object::brush(Shape::Box, Vec3::new(60.0, 1.0, 60.0), Vec3::new(0.0, -0.5, 0.0), [200, 200, 200], Material::Concrete));
+        m.add(Object::brush(Shape::Box, Vec3::new(1.0, 12.0, 40.0), Vec3::new(0.0, 6.0, 0.0), [200, 200, 200], Material::Concrete));
+        m
+    }
+
+    fn lamp() -> PointLight {
+        PointLight { pos: Vec3::new(6.0, 3.0, 0.0), range: 20.0, brightness: 1.0, color: [1.0, 1.0, 1.0] }
+    }
+
+    /// Sun from -X, 40 degrees up: the wall's shadow falls on the +X side.
+    fn input(scene: Vec<Arc<WorldMesh>>, lights: Vec<PointLight>, bounce: f32) -> BakeInput {
+        BakeInput { scene, sun: sun_dir(-90.0, 40.0), sun_strength: 0.62, lights, quality: BakeQuality { texel: 1.0, max_samples: 400_000, rays: 16, sun_rays: 1, bounce } }
+    }
+
+    fn run(inp: &BakeInput) -> Bake {
+        bake(inp, &AtomicU32::new(0), &AtomicBool::new(false)).expect("bake")
+    }
+
+    /// The baked light on the floor's top face at (x, z).
+    fn floor_at(b: &Bake, floor: &Arc<WorldMesh>, x: f32, z: f32) -> Sample {
+        let mb = b.get(floor).expect("floor is baked");
+        for (ti, t) in floor.mesh.tris.iter().enumerate() {
+            let (a, p1, p2) = (floor.pos[t[0] as usize], floor.pos[t[1] as usize], floor.pos[t[2] as usize]);
+            let n = (p1 - a).cross(p2 - a).normalize();
+            if n.y < 0.9 || a.y.abs() > 0.01 {
+                continue;
+            }
+            // solve (x, z) = a + (p1 - a) * b1 + (p2 - a) * b2 in the floor plane
+            let (e1, e2, d) = (p1 - a, p2 - a, Vec3::new(x, 0.0, z) - a);
+            let det = e1.x * e2.z - e1.z * e2.x;
+            let b1 = (d.x * e2.z - d.z * e2.x) / det;
+            let b2 = (e1.x * d.z - e1.z * d.x) / det;
+            if b1 >= -1e-4 && b2 >= -1e-4 && b1 + b2 <= 1.0 + 1e-4 {
+                return mb.at(ti, b1, b2).expect("sample");
+            }
+        }
+        panic!("no floor at {x}, {z}");
+    }
+
+    #[test]
+    fn sun_shadows_cover_the_whole_map() {
+        let scene = build_scene(&walled(), &mut ModelCache::default());
+        let b = run(&input(scene.clone(), vec![], 0.0));
+        let f = &scene[0];
+        assert!(floor_at(&b, f, -10.0, 5.0).sun > 0.95, "open floor on the sun side is lit");
+        assert!(floor_at(&b, f, 5.0, 5.0).sun < 0.05, "behind the wall is in its shadow");
+        assert!(floor_at(&b, f, 25.0, 5.0).sun > 0.95, "past the shadow's end is lit again");
+        assert!(floor_at(&b, f, 5.0, 26.0).sun > 0.95, "beside the wall's end is lit");
+    }
+
+    #[test]
+    fn walls_block_point_lights() {
+        let scene = build_scene(&walled(), &mut ModelCache::default());
+        let b = run(&input(scene.clone(), vec![lamp()], 0.0));
+        let f = &scene[0];
+        let front = floor_at(&b, f, 3.0, 3.0).extra[0];
+        let behind = floor_at(&b, f, -3.0, 3.0).extra[0];
+        assert!(front > 0.2, "the lamp lights the floor in front of it ({front})");
+        assert!(behind < 0.02, "the wall shades the floor behind it ({behind})");
+        // the live view has no point-light shadows: the same spot gets light there
+        let live = crate::lighting::light_at(
+            &crate::lighting::Lighting { on: true, lights: vec![lamp()], sun_strength: 0.0, ambient: 0.0, ..Default::default() },
+            None,
+            Vec3::new(-3.0, 0.0, 3.0),
+            Vec3::Y,
+            false,
+            1,
+        );
+        assert!(live[0] > 0.08, "the live view leaks light through ({})", live[0]);
+    }
+
+    #[test]
+    fn corners_get_ambient_occlusion_and_bounce_light() {
+        let scene = build_scene(&walled(), &mut ModelCache::default());
+        let f = &scene[0];
+        let b = run(&input(scene.clone(), vec![], 0.8));
+        let corner = floor_at(&b, f, -0.9, 5.0);
+        let open = floor_at(&b, f, -22.0, 5.0);
+        assert!(open.sky > 0.9, "open floor sees the sky ({})", open.sky);
+        assert!(corner.sky < open.sky - 0.1, "the floor by the wall is darker ({} vs {})", corner.sky, open.sky);
+        // the sunlit side of the wall bounces light onto the floor in front of it
+        let near_wall = floor_at(&b, f, -2.0, 5.0).extra[0];
+        assert!(near_wall > 0.01, "bounce light from the sunlit wall ({near_wall})");
+        let none = run(&input(scene.clone(), vec![], 0.0));
+        assert_eq!(floor_at(&none, f, -2.0, 5.0).extra, [0.0; 3], "no bounce asked for, none added");
+    }
+
+    #[test]
+    fn bakes_repeat_exactly_and_stop_when_cancelled() {
+        let scene = build_scene(&walled(), &mut ModelCache::default());
+        let inp = input(scene.clone(), vec![lamp()], 0.8);
+        let (a, b) = (run(&inp), run(&inp));
+        for (x, z) in [(-10.0, 5.0), (3.0, 3.0), (-0.9, 5.0), (12.0, -18.0)] {
+            assert_eq!(floor_at(&a, &scene[0], x, z), floor_at(&b, &scene[0], x, z));
+        }
+        assert!(bake(&inp, &AtomicU32::new(0), &AtomicBool::new(true)).is_none(), "a cancelled bake returns nothing");
+        let p = AtomicU32::new(0);
+        bake(&inp, &p, &AtomicBool::new(false)).unwrap();
+        assert_eq!(p.into_inner(), 1000, "progress reaches the end");
+    }
+
+    #[test]
+    fn big_maps_stay_within_the_sample_budget() {
+        let scene = build_scene(&super::busy_map(400), &mut ModelCache::default());
+        // every triangle has at least its 3 corners: the budget can't go below that
+        let corners: usize = scene.iter().map(|w| w.mesh.tris.len() * 3).sum();
+        let mut inp = input(scene, vec![], 0.8);
+        inp.quality.max_samples = corners + 10_000;
+        let b = run(&inp);
+        assert!(b.samples <= corners + 10_000, "{} samples (at least {corners})", b.samples);
+        assert!(b.texel > 1.0, "the spacing grew ({})", b.texel);
+        assert_eq!(b.len(), 400 + 30);
+    }
+
+    #[test]
+    fn the_cache_key_follows_the_scene_and_lights_not_the_camera() {
+        let mut map = walled();
+        let mut cache = crate::mesh::SceneCache::default();
+        let mut models = ModelCache::default();
+        let s1 = cache.build(&map, &mut models);
+        let s2 = cache.build(&map, &mut models);
+        assert_eq!(input(s1.clone(), vec![lamp()], 0.8).key(), input(s2, vec![lamp()], 0.8).key(), "nothing changed, same bake");
+        let mut moved = lamp();
+        moved.pos.x += 1.0;
+        assert_ne!(input(s1.clone(), vec![lamp()], 0.8).key(), input(s1.clone(), vec![moved], 0.8).key(), "a moved light rebakes");
+        map.objects[1].pos.x += 2.0;
+        let s3 = cache.build(&map, &mut models);
+        assert_ne!(input(s1, vec![], 0.8).key(), input(s3, vec![], 0.8).key(), "a moved wall rebakes");
+    }
+
+    #[test]
+    fn the_baker_bakes_in_the_background_and_waits_for_edits_to_settle() {
+        let mut map = walled();
+        let mut cache = crate::mesh::SceneCache::default();
+        let mut models = ModelCache::default();
+        let mut baker = Baker::default();
+        let wait_ready = |baker: &mut Baker, inp: &BakeInput, t0: f64| {
+            let start = std::time::Instant::now();
+            loop {
+                let t = t0 + start.elapsed().as_secs_f64();
+                if baker.update(inp.clone(), t) == BakeState::Ready {
+                    return;
+                }
+                assert!(start.elapsed().as_secs() < 60, "bake never finished");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        let inp = input(cache.build(&map, &mut models), vec![lamp()], 0.8);
+        assert!(matches!(baker.update(inp.clone(), 0.0), BakeState::Baking(_)), "the first bake starts at once");
+        wait_ready(&mut baker, &inp, 0.0);
+        assert_eq!(baker.current().unwrap().key, inp.key());
+        // an edit: the old bake stays while the scene settles, then a new one runs
+        map.objects[1].pos.z += 3.0;
+        let inp2 = input(cache.build(&map, &mut models), vec![lamp()], 0.8);
+        assert_eq!(baker.update(inp2.clone(), 100.0), BakeState::Waiting);
+        assert_eq!(baker.update(inp2.clone(), 100.3), BakeState::Waiting);
+        assert_eq!(baker.current().unwrap().key, inp.key(), "the last bake is still shown");
+        assert!(matches!(baker.update(inp2.clone(), 100.7), BakeState::Baking(_)));
+        wait_ready(&mut baker, &inp2, 101.0);
+        let b = baker.current().unwrap();
+        assert_eq!(b.key, inp2.key());
+        // the unchanged floor is in the new bake; so is the moved wall
+        assert!(b.get(&inp2.scene[0]).is_some() && b.get(&inp2.scene[1]).is_some());
+    }
+
+    fn gray(w: usize, h: usize, f: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+        let mut v = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let g = f(x, y);
+                v.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn neutral_effects_change_nothing() {
+        let (w, h) = (64, 48);
+        let img = gray(w, h, |x, y| ((x * 7 + y * 13) % 256) as u8);
+        let mut out = img.clone();
+        let mut s = Default::default();
+        postfx::process(&mut out, None, w, h, &PostFx::neutral(), &mut s);
+        postfx::composite(&mut out, w, h, &PostFx::neutral(), &s);
+        assert_eq!(out, img);
+    }
+
+    #[test]
+    fn highlights_roll_off_and_midtones_stay() {
+        assert_eq!(postfx::tone([100.0, 50.0, 10.0], 1.0, true), [100.0, 50.0, 10.0], "below the knee nothing changes");
+        let a = postfx::tone([300.0; 3], 1.0, true)[0];
+        let b = postfx::tone([600.0; 3], 1.0, true)[0];
+        let c = postfx::tone([5000.0; 3], 1.0, true)[0];
+        assert!(a < b && b < c && c <= 255.0, "brighter stays brighter, never past white: {a} {b} {c}");
+        assert!(a < 255.0 && a > 200.0, "{a}");
+        assert_eq!(postfx::tone([100.0; 3], 2.0, false), [200.0; 3], "exposure scales");
+    }
+
+    #[test]
+    fn edge_smoothing_softens_stairs_and_leaves_flat_areas() {
+        let (w, h) = (96, 64);
+        // a shallow dark/light edge: long stair steps
+        let img = gray(w, h, |x, y| if (y as f32) < 20.0 + x as f32 * 0.25 { 230 } else { 30 });
+        let mut out = img.clone();
+        postfx::process(&mut out, None, w, h, &PostFx { aa: true, ..PostFx::neutral() }, &mut Default::default());
+        let between = out.chunks_exact(4).filter(|p| p[0] > 45 && p[0] < 215).count();
+        assert!(between > 40, "edge pixels were blended ({between})");
+        // far from the edge nothing moves
+        for (x, y) in [(5usize, 2usize), (90, 60), (10, 60)] {
+            let i = (y * w + x) * 4;
+            assert_eq!(out[i], img[i], "flat area at {x},{y}");
+        }
+    }
+
+    #[test]
+    fn bloom_glows_and_the_vignette_darkens_corners() {
+        let (w, h) = (80, 80);
+        let img = gray(w, h, |x, y| if (36..44).contains(&x) && (36..44).contains(&y) { 255 } else { 20 });
+        let mut out = img.clone();
+        let fx = PostFx { bloom: 1.0, ..PostFx::neutral() };
+        let mut s = Default::default();
+        postfx::process(&mut out, None, w, h, &fx, &mut s);
+        postfx::composite(&mut out, w, h, &fx, &s);
+        let at = |v: &[u8], x: usize, y: usize| v[(y * w + x) * 4];
+        assert!(at(&out, 40, 50) > at(&img, 40, 50) + 5, "glow spreads past the bright square");
+        assert_eq!(at(&out, 2, 2), at(&img, 2, 2), "far away stays dark");
+        let flat = gray(w, h, |_, _| 180);
+        let mut v = flat.clone();
+        postfx::composite(&mut v, w, h, &PostFx { vignette: 1.0, ..PostFx::neutral() }, &Default::default());
+        assert!(at(&v, 0, 0) < 150 && at(&v, 40, 40) >= 178, "corner {} center {}", at(&v, 0, 0), at(&v, 40, 40));
+    }
+
+    /// The renderer reads the bake per pixel: a lamp behind a wall lights the
+    /// floor in the live view but not with the bake.
+    #[test]
+    fn the_renderer_uses_baked_light() {
+        use crate::view3d::{Camera, RenderOpts, Renderer};
+        use eframe::egui;
+        let scene = build_scene(&walled(), &mut ModelCache::default());
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 240.0));
+        let cam = Camera::looking_at(Vec3::new(-14.0, 18.0, 12.0), Vec3::new(-3.0, 0.0, 3.0));
+        let spot = cam.project(rect, 70.0, Vec3::new(-3.0, 0.0, 3.0)).unwrap();
+        let luma = |r: &Renderer| {
+            let (w, _, px) = r.pixels();
+            let i = (spot.y as usize * w + spot.x as usize) * 4;
+            px[i] as i32 + px[i + 1] as i32 + px[i + 2] as i32
+        };
+        let draw = |lights: Vec<PointLight>, baked: Option<Arc<Bake>>, post: Option<PostFx>| {
+            let mut l = crate::lighting::preset(1, sun_dir(-90.0, 40.0), false, 900.0, false);
+            l.lights = lights;
+            l.baked = baked;
+            l.post = post;
+            let opts = RenderOpts { fov: 70.0, grid: 1.0, plane_y: 0.0, show_grid: false, outlines: false, bg: [40, 40, 40], scale: 1.0, filter: true, lighting: l };
+            let mut r = Renderer::default();
+            r.render(&ctx, rect, &cam, &opts, &scene, &[], &Default::default(), &mut crate::texture::TexCache::default());
+            r
+        };
+        let live_dark = luma(&draw(vec![], None, None));
+        let live_lamp = luma(&draw(vec![lamp()], None, None));
+        assert!(live_lamp > live_dark + 30, "the live view lights the floor behind the wall ({live_dark} -> {live_lamp})");
+        let with = Arc::new(run(&input(scene.clone(), vec![lamp()], 0.0)));
+        let without = Arc::new(run(&input(scene.clone(), vec![], 0.0)));
+        let baked_dark = luma(&draw(vec![], Some(without), None));
+        let baked_lamp = luma(&draw(vec![lamp()], Some(with.clone()), None));
+        assert!((baked_lamp - baked_dark).abs() <= 3, "baked: the wall keeps the lamp's light off ({baked_dark} vs {baked_lamp})");
+        // post-processing changes the picture, and leaves a normal-looking image
+        let plain = draw(vec![lamp()], Some(with.clone()), None);
+        let post = draw(vec![lamp()], Some(with), Some(PostFx::default()));
+        let (a, b) = (plain.finished_pixels(None), post.finished_pixels(Some(&PostFx::default())));
+        assert_ne!(a, b);
+        let avg = |v: &[u8]| v.chunks_exact(4).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>() / (v.len() / 4) as u64;
+        assert!((avg(&a) as i64 - avg(&b) as i64).abs() < 60, "about as bright ({} vs {})", avg(&a), avg(&b));
+    }
+
+    /// The editor's 3D view and playtest with the enhanced look: the bake runs
+    /// in the background between frames and is then used.
+    #[test]
+    fn the_editor_bakes_for_the_preview_and_playtest() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        app.map = walled();
+        let mut l = Object::new(crate::map::Kind::Light { range: 20.0, brightness: 2.0 }, Vec3::new(6.0, 3.0, 0.0), [255, 220, 180], Material::Neon);
+        l.collide = false;
+        app.map.add(l);
+        app.selection.clear();
+        app.settings.enhanced_preview = true;
+        let start = std::time::Instant::now();
+        while app.bake_state != Some(BakeState::Ready) {
+            super::editor_frames(&mut app, &ctx, 1, |_, _| {});
+            assert!(start.elapsed().as_secs() < 60, "bake never finished: {:?}", app.bake_state);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let b = app.baker.current().unwrap();
+        assert_eq!(b.len(), 3);
+        // more frames reuse it (no new bake)
+        super::editor_frames(&mut app, &ctx, 3, |_, _| {});
+        assert!(Arc::ptr_eq(&b, &app.baker.current().unwrap()));
+        assert_eq!(app.bake_state, Some(BakeState::Ready));
+        // off: the normal view, nothing baking
+        app.settings.enhanced_preview = false;
+        super::editor_frames(&mut app, &ctx, 2, |_, _| {});
+        assert_eq!(app.bake_state, None);
+        // the playtest uses the bake even with the preview off
+        app.settings.enhanced_playtest = true;
+        app.start_playtest(&ctx);
+        super::editor_frames(&mut app, &ctx, 3, |_, _| {});
+        assert_eq!(app.bake_state, Some(BakeState::Ready), "the playtest reuses the same bake");
+        app.stop_playtest(&ctx);
+        app.settings.enhanced_playtest = false;
+        app.start_playtest(&ctx);
+        super::editor_frames(&mut app, &ctx, 2, |_, _| {});
+        assert_eq!(app.bake_state, None, "playtest without the enhanced look");
+        app.stop_playtest(&ctx);
+    }
+
+    /// Bake times and frame times with the enhanced look (run with --ignored
+    /// --nocapture; ANVIL_UIBENCH_BSP adds a real Source map).
+    #[test]
+    #[ignore]
+    fn bench_enhanced() {
+        use eframe::egui;
+        let mut maps: Vec<(String, Map)> = vec![("3000 objects".into(), super::busy_map(3000))];
+        if let Ok(p) = std::env::var("ANVIL_UIBENCH_BSP") {
+            let bsp = crate::bsp::Bsp::parse(&std::fs::read(&p).unwrap()).unwrap();
+            let content = crate::mount::Layered { files: &bsp.pak, dirs: Vec::new(), base: None };
+            let opts = crate::bsp::Options { scale: 0.07, spawn_size: Vec3::new(6.0, 0.2, 6.0), props: false };
+            let imp = crate::bsp::import_parsed(&bsp, "town", &content, &opts, &|_| {}).unwrap();
+            let mut m = Map::default();
+            crate::bsp::apply(&mut m, imp);
+            maps.push(("BSP town".into(), m));
+        }
+        for (name, map) in maps {
+            let scene = build_scene(&map, &mut ModelCache::default());
+            let tris: usize = scene.iter().map(|w| w.mesh.tris.len()).sum();
+            for q in 0..3u8 {
+                let inp = BakeInput { scene: scene.clone(), sun: sun_dir(-55.0, 45.0), sun_strength: 0.62, lights: crate::app::map_lights(&map), quality: BakeQuality::preset(q) };
+                let b = run(&inp);
+                eprintln!(
+                    "{name} ({tris} triangles, {} lights): bake {} = {} ms, {} samples, {:.2} studs apart",
+                    inp.lights.len(),
+                    crate::bake::QUALITY_NAMES[q as usize],
+                    b.millis,
+                    b.samples,
+                    b.texel
+                );
+            }
+            let ctx = egui::Context::default();
+            let mut app = crate::app::AnvilApp::with_context(&ctx);
+            app.map = map;
+            app.selection.clear();
+            app.settings.light_quality = 3;
+            app.settings.enhanced_preview = false;
+            super::editor_frames(&mut app, &ctx, 5, |_, _| {});
+            let (live, live_w) = super::editor_frames(&mut app, &ctx, 30, |a, i| a.cam.yaw = i as f32 * 0.03);
+            app.settings.enhanced_preview = true;
+            while app.bake_state != Some(BakeState::Ready) {
+                super::editor_frames(&mut app, &ctx, 1, |_, _| {});
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            super::editor_frames(&mut app, &ctx, 5, |_, _| {});
+            let (enh, enh_w) = super::editor_frames(&mut app, &ctx, 30, |a, i| a.cam.yaw = i as f32 * 0.03);
+            eprintln!("{name}: orbiting, live High {live:.1} ms (worst {live_w:.1}) | enhanced {enh:.1} ms (worst {enh_w:.1})");
+            // one big 3D view (as in the playtest)
+            app.layout = crate::app::Layout::Single(0);
+            let mut row = format!("{name}, one big view, orbiting:");
+            for (label, on, aa) in [("live High", false, false), ("enhanced", true, true), ("enhanced without edge smoothing", true, false)] {
+                app.settings.enhanced_preview = on;
+                app.settings.post.aa = aa;
+                super::editor_frames(&mut app, &ctx, 5, |_, _| {});
+                let (t, worst) = super::editor_frames(&mut app, &ctx, 30, |a, i| a.cam.yaw = 2.0 + i as f32 * 0.03);
+                row += &format!(" {label} {t:.1} ms (worst {worst:.1}) |");
+            }
+            eprintln!("{row}");
+        }
+    }
+}
+
+/// Post-processing time on a real 1920x1080 frame (CPU part; the glow and
+/// vignette are drawn by the graphics card).
+#[test]
+#[ignore]
+fn bench_postfx_real_frame() {
+    use crate::postfx::{process, PostFx};
+    use crate::view3d::{Camera, RenderOpts, Renderer};
+    use eframe::egui;
+    let map = busy_map(3000);
+    let scene = crate::mesh::build_scene(&map, &mut ModelCache::default());
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    let cam = Camera::looking_at(Vec3::new(-20.0, 30.0, -20.0), Vec3::new(80.0, 0.0, 80.0));
+    let opts = RenderOpts {
+        fov: 70.0,
+        grid: 1.0,
+        plane_y: 0.0,
+        show_grid: false,
+        outlines: true,
+        bg: [58, 66, 80],
+        scale: 1.0,
+        filter: true,
+        lighting: crate::lighting::preset(2, crate::lighting::sun_dir(-55.0, 45.0), true, 900.0, true),
+    };
+    let mut r = Renderer::default();
+    r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut crate::texture::TexCache::default());
+    let (w, h, px) = r.pixels();
+    let img = px.to_vec();
+    let depth = r.depth().to_vec();
+    let mut s = Default::default();
+    for (name, fx) in [("aa", PostFx { aa: true, ..PostFx::neutral() }), ("bloom", PostFx { bloom: 0.3, ..PostFx::neutral() }), ("all", PostFx::default())] {
+        let mut v = img.clone();
+        process(&mut v, Some(&depth), w, h, &fx, &mut s);
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            v.copy_from_slice(&img);
+            process(&mut v, Some(&depth), w, h, &fx, &mut s);
+        }
+        eprintln!("{w}x{h} {name}: {:?} per frame", t.elapsed() / 20);
+    }
+}
+
+/// Writes live vs enhanced pictures of a few scenes to ANVIL_SHOTS (a folder).
+#[test]
+#[ignore]
+fn render_enhanced_samples() {
+    use crate::view3d::{Camera, RenderOpts, Renderer};
+    use eframe::egui;
+    let Ok(dir) = std::env::var("ANVIL_SHOTS") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // a small yard: floor, house walls with a door gap, a lamp inside, crates
+    let mut yard = Map::default();
+    yard.add(Object::brush(Shape::Box, Vec3::new(80.0, 1.0, 80.0), Vec3::new(0.0, -0.5, 0.0), [120, 140, 100], Material::Grass));
+    for (p, s) in [
+        (Vec3::new(0.0, 6.0, -10.0), Vec3::new(24.0, 12.0, 1.0)),
+        (Vec3::new(-12.0, 6.0, 0.0), Vec3::new(1.0, 12.0, 20.0)),
+        (Vec3::new(12.0, 6.0, 0.0), Vec3::new(1.0, 12.0, 20.0)),
+        (Vec3::new(-7.0, 6.0, 10.0), Vec3::new(10.0, 12.0, 1.0)),
+        (Vec3::new(7.0, 6.0, 10.0), Vec3::new(10.0, 12.0, 1.0)),
+        (Vec3::new(0.0, 12.5, 0.0), Vec3::new(25.0, 1.0, 21.0)),
+    ] {
+        yard.add(Object::brush(Shape::Box, s, p, [210, 200, 185], Material::Concrete));
+    }
+    for (i, x) in [-25.0f32, -20.0, 22.0].iter().enumerate() {
+        yard.add(Object::brush(Shape::Box, Vec3::splat(4.0 + i as f32), Vec3::new(*x, 2.0 + i as f32 * 0.5, 20.0), [150, 110, 70], Material::Wood));
+    }
+    let mut lamp = Object::new(Kind::Light { range: 18.0, brightness: 2.5 }, Vec3::new(0.0, 8.0, 0.0), [255, 200, 140], Material::Neon);
+    lamp.collide = false;
+    yard.add(lamp);
+    let mut scenes: Vec<(&str, Map, Vec3, Vec3)> =
+        vec![("yard", yard.clone(), Vec3::new(-30.0, 22.0, 45.0), Vec3::new(0.0, 3.0, 0.0)), ("yard_door", yard, Vec3::new(0.0, 6.0, 26.0), Vec3::new(0.0, 5.0, 0.0))];
+    scenes.push(("blocks", busy_map(900), Vec3::new(-15.0, 25.0, -15.0), Vec3::new(60.0, 0.0, 60.0)));
+    if let Ok(p) = std::env::var("ANVIL_UIBENCH_BSP") {
+        let bsp = crate::bsp::Bsp::parse(&std::fs::read(&p).unwrap()).unwrap();
+        let content = crate::mount::Layered { files: &bsp.pak, dirs: Vec::new(), base: None };
+        let opts = crate::bsp::Options { scale: 0.07, spawn_size: Vec3::new(6.0, 0.2, 6.0), props: false };
+        let imp = crate::bsp::import_parsed(&bsp, "town", &content, &opts, &|_| {}).unwrap();
+        let mut m = Map::default();
+        crate::bsp::apply(&mut m, imp);
+        let spawn = m.objects.iter().find(|o| matches!(o.kind, Kind::Spawn { .. })).map(|o| o.pos).unwrap_or(Vec3::ZERO);
+        scenes.push(("town", m, spawn + Vec3::new(0.0, 6.0, 0.0), spawn + Vec3::new(40.0, 2.0, 40.0)));
+    }
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 540.0));
+    let mut textures = crate::texture::TexCache::default();
+    for (name, map, eye, target) in scenes {
+        let scene = crate::mesh::build_scene(&map, &mut ModelCache::default());
+        let cam = Camera::looking_at(eye, target);
+        let sun = crate::lighting::sun_dir(-55.0, 45.0);
+        let all = crate::app::map_lights(&map);
+        let mut near = all.clone();
+        near.sort_by(|a, b| (a.pos - eye).length_squared().total_cmp(&(b.pos - eye).length_squared()));
+        near.truncate(64);
+        let shoot = |label: &str, l: crate::lighting::Lighting, textures: &mut crate::texture::TexCache| {
+            let post = l.post;
+            let opts = RenderOpts { fov: 70.0, grid: 1.0, plane_y: 0.0, show_grid: false, outlines: false, bg: [58, 66, 80], scale: 1.0, filter: true, lighting: l };
+            let mut r = Renderer::default();
+            r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), textures);
+            let (w, h, _) = r.pixels();
+            let px = r.finished_pixels(post.as_ref());
+            image::RgbaImage::from_raw(w as u32, h as u32, px).unwrap().save(dir.join(format!("{name}_{label}.png"))).unwrap();
+        };
+        let mut live = crate::lighting::preset(3, sun, true, 900.0, true);
+        live.lights = near.clone();
+        shoot("live", live, &mut textures);
+        let inp = crate::bake::BakeInput { scene: scene.clone(), sun, sun_strength: 0.62, lights: all, quality: crate::bake::BakeQuality::preset(1) };
+        let b = crate::bake::bake(&inp, &std::sync::atomic::AtomicU32::new(0), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        let mut enh = crate::lighting::preset(3, sun, true, 900.0, true);
+        enh.lights = near;
+        enh.baked = Some(std::sync::Arc::new(b));
+        enh.shadows = false;
+        enh.ao = false;
+        enh.post = Some(crate::postfx::PostFx::default());
+        shoot("enhanced", enh, &mut textures);
+    }
+}

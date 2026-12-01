@@ -147,6 +147,14 @@ pub struct Settings {
     pub fog_enabled: bool,
     pub fog_distance: f32,
     pub sky_enabled: bool,
+    /// The 3D view shows baked light and post-processing (the toggle in its header).
+    pub enhanced_preview: bool,
+    /// Anvil's own playtest uses baked light and post-processing even when
+    /// the 3D view's preview is off.
+    pub enhanced_playtest: bool,
+    /// 0 fast, 1 normal, 2 high (`bake::QUALITY_NAMES`).
+    pub bake_quality: u8,
+    pub post: crate::postfx::PostFx,
     // Randomize (scatter)
     pub rand_pos_axes: [bool; 3],
     pub rand_pos_min: f32,
@@ -273,6 +281,10 @@ impl Default for Settings {
             fog_enabled: true,
             fog_distance: 900.0,
             sky_enabled: true,
+            enhanced_preview: false,
+            enhanced_playtest: true,
+            bake_quality: 1,
+            post: crate::postfx::PostFx::default(),
             rand_pos_axes: [true, false, true],
             rand_pos_min: -0.5,
             rand_pos_max: 0.5,

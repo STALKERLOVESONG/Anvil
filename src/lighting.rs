@@ -41,6 +41,11 @@ pub struct Lighting {
     pub sky_horizon: [f32; 3],
     pub ground: [f32; 3],
     pub lights: Vec<PointLight>,
+    /// Baked light (enhanced preview / playtest): replaces the shadow map and
+    /// screen-space AO for the objects it covers.
+    pub baked: Option<Arc<crate::bake::Bake>>,
+    /// Post-processing for the finished frame (enhanced preview / playtest).
+    pub post: Option<crate::postfx::PostFx>,
 }
 
 impl Default for Lighting {
@@ -65,6 +70,8 @@ impl Default for Lighting {
             sky_horizon: [168.0, 190.0, 214.0],
             ground: [92.0, 98.0, 108.0],
             lights: Vec::new(),
+            baked: None,
+            post: None,
         }
     }
 }
@@ -160,6 +167,21 @@ pub fn light_at(l: &Lighting, shadow: Option<&ShadowMap>, p: Vec3, n: Vec3, meta
         }
     }
     rgb
+}
+
+/// Light arriving at a point from a baked sample: the same terms as
+/// [`light_at`], with the sun's shadow, the sky's occlusion and the point
+/// lights (and bounce light) read from the bake. `n` can be a normal-mapped
+/// normal, so bumps still catch the sun.
+#[inline]
+pub fn light_baked(l: &Lighting, n: Vec3, metallic: bool, s: &crate::bake::Sample) -> [f32; 3] {
+    let ndl = n.dot(l.sun).max(0.0);
+    let back = Vec3::new(-l.sun.x, 0.25, -l.sun.z).normalize_or_zero();
+    let mut k = (l.ambient * (0.78 + 0.22 * n.y) + 0.1 * n.dot(back).max(0.0)) * s.sky + l.sun_strength * ndl * s.sun;
+    if metallic {
+        k = k * 0.75 + 0.8 * ndl.powi(12) * s.sun;
+    }
+    [k + s.extra[0], k + s.extra[1], k + s.extra[2]]
 }
 
 /// Depth from the sun over a square area around the camera.

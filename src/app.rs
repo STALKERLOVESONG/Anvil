@@ -329,6 +329,10 @@ pub struct AnvilApp {
     pub(crate) cam_moved_at: f64,
     pub(crate) edit: Option<EditState>,
     pub(crate) play: Option<(Play, Layout)>,
+    /// Baked light for the enhanced preview and playtest (rebaked in the background).
+    pub(crate) baker: crate::bake::Baker,
+    /// Where the bake stood last frame (None = not in use).
+    pub(crate) bake_state: Option<crate::bake::BakeState>,
     pub(crate) plugins: PluginHost,
     pub(crate) cloud_rx: Option<Receiver<CloudMsg>>,
     pub(crate) cloud_log: Vec<String>,
@@ -376,6 +380,26 @@ pub struct AnvilApp {
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+
+/// What the enhanced preview is (its toggle's hover text).
+const ENHANCED_HINT: &str = "Preview baked lighting (sun shadows over the whole map, shadows from lights, ambient occlusion, bounce light) and post-processing (edge smoothing, bloom, color grading), as the playtest shows them.\nOff: the normal 3D view. Options: Settings > Viewports.";
+
+/// Every visible Light object in the map, as the renderer lights with it.
+pub(crate) fn map_lights(map: &Map) -> Vec<crate::lighting::PointLight> {
+    map.objects
+        .iter()
+        .filter(|o| !o.hidden)
+        .filter_map(|o| match o.kind {
+            Kind::Light { range, brightness } => Some(crate::lighting::PointLight {
+                pos: o.pos,
+                range: range.max(0.1),
+                brightness: (brightness * 0.45).clamp(0.0, 4.0),
+                color: [o.color[0] as f32 / 255.0, o.color[1] as f32 / 255.0, o.color[2] as f32 / 255.0],
+            }),
+            _ => None,
+        })
+        .collect()
+}
 
 pub(crate) fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -638,6 +662,8 @@ impl AnvilApp {
             cam_moved_at: 0.0,
             edit: None,
             play: None,
+            baker: Default::default(),
+            bake_state: None,
             plugins: PluginHost::new_trusted(&trusted_plugins),
             cloud_rx: None,
             cloud_log: Vec::new(),
@@ -923,27 +949,72 @@ impl AnvilApp {
         let sun = crate::lighting::sun_dir(st.sun_azimuth, st.sun_elevation);
         let mut l = crate::lighting::preset(st.light_quality, sun, st.fog_enabled, st.fog_distance, st.sky_enabled);
         if l.on {
-            let cam = self.cam.pos;
-            let mut lights: Vec<crate::lighting::PointLight> = self
-                .map
-                .objects
-                .iter()
-                .filter(|o| !o.hidden)
-                .filter_map(|o| match o.kind {
-                    Kind::Light { range, brightness } => Some(crate::lighting::PointLight {
-                        pos: o.pos,
-                        range: range.max(0.1),
-                        brightness: (brightness * 0.45).clamp(0.0, 4.0),
-                        color: [o.color[0] as f32 / 255.0, o.color[1] as f32 / 255.0, o.color[2] as f32 / 255.0],
-                    }),
-                    _ => None,
-                })
-                .collect();
-            lights.sort_by(|a, b| (a.pos - cam).length_squared().total_cmp(&(b.pos - cam).length_squared()));
-            lights.truncate(64);
-            l.lights = lights;
+            l.lights = self.nearest_lights(map_lights(&self.map));
         }
         l
+    }
+
+    /// The 64 lights nearest the camera (what the live view lights with).
+    fn nearest_lights(&self, mut lights: Vec<crate::lighting::PointLight>) -> Vec<crate::lighting::PointLight> {
+        let cam = self.cam.pos;
+        lights.sort_by(|a, b| (a.pos - cam).length_squared().total_cmp(&(b.pos - cam).length_squared()));
+        lights.truncate(64);
+        lights
+    }
+
+    /// Is the enhanced look (baked light, post-processing) wanted right now?
+    pub(crate) fn enhanced_wanted(&self) -> bool {
+        self.settings.enhanced_preview || (self.play.is_some() && self.settings.enhanced_playtest)
+    }
+
+    /// Lighting with baked light and post-processing (the enhanced preview and
+    /// playtest). Starts or follows a background bake; until it's done, the
+    /// live lighting stands in.
+    pub(crate) fn enhanced_lighting(&mut self, scene: &[Arc<WorldMesh>], ctx: &egui::Context) -> crate::lighting::Lighting {
+        let st = &self.settings;
+        let sun = crate::lighting::sun_dir(st.sun_azimuth, st.sun_elevation);
+        // the enhanced look is always lit, even with the live view's lighting off
+        let mut l = crate::lighting::preset(st.light_quality.max(1), sun, st.fog_enabled, st.fog_distance, st.sky_enabled);
+        let all = map_lights(&self.map);
+        let quality = crate::bake::BakeQuality::preset(st.bake_quality);
+        let input = crate::bake::BakeInput { scene: scene.to_vec(), sun, sun_strength: l.sun_strength, lights: all.clone(), quality };
+        let now = ctx.input(|i| i.time);
+        let state = self.baker.update(input, now);
+        l.lights = self.nearest_lights(all);
+        if let Some(b) = self.baker.current() {
+            if state == crate::bake::BakeState::Ready {
+                // the bake has the shadows and occlusion: no shadow map or screen-space AO
+                l.shadows = false;
+                l.ao = false;
+            }
+            l.baked = Some(b);
+        }
+        l.post = Some(self.settings.post.sane());
+        if state != crate::bake::BakeState::Ready {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        self.bake_state = Some(state);
+        l
+    }
+
+    /// The 3D view's lighting: enhanced or live.
+    fn view_lighting(&mut self, scene: &[Arc<WorldMesh>], ctx: &egui::Context) -> crate::lighting::Lighting {
+        if self.enhanced_wanted() {
+            self.enhanced_lighting(scene, ctx)
+        } else {
+            self.baker.cancel();
+            self.bake_state = None;
+            self.lighting()
+        }
+    }
+
+    /// A short note on the bake, for the view header and playtest.
+    pub(crate) fn bake_note(&self) -> Option<String> {
+        match self.bake_state? {
+            crate::bake::BakeState::Ready => None,
+            crate::bake::BakeState::Waiting => Some("light out of date".into()),
+            crate::bake::BakeState::Baking(p) => Some(format!("baking light {:.0}%", p * 100.0)),
+        }
     }
 
     pub(crate) fn focus(&mut self) {
@@ -1529,7 +1600,7 @@ impl AnvilApp {
         }
     }
 
-    fn start_playtest(&mut self, ctx: &egui::Context) {
+    pub(crate) fn start_playtest(&mut self, ctx: &egui::Context) {
         if self.play.is_some() {
             return;
         }
@@ -1554,7 +1625,7 @@ impl AnvilApp {
         self.status = "Playtest: WASD move, mouse look, Space jump, Shift run, Esc to stop".into();
     }
 
-    fn stop_playtest(&mut self, ctx: &egui::Context) {
+    pub(crate) fn stop_playtest(&mut self, ctx: &egui::Context) {
         if let Some((_, layout)) = self.play.take() {
             self.layout = layout;
         }
@@ -1582,6 +1653,8 @@ impl AnvilApp {
             PlayInput { forward: k(Key::W) - k(Key::S), right: k(Key::D) - k(Key::A), jump: i.key_down(Key::Space), run: i.modifiers.shift, look: look * sens }
         });
         let dt = ctx.input(|i| i.stable_dt);
+        let lighting = self.view_lighting(scene, ctx);
+        let note = self.bake_note();
         let Some((play, _)) = self.play.as_mut() else { return };
         play.step(&input, dt);
         let cam = play.camera();
@@ -1596,11 +1669,14 @@ impl AnvilApp {
             bg: self.settings.bg_3d,
             scale: self.settings.render_scale.clamp(0.25, 2.0),
             filter: self.settings.texture_filtering,
-            lighting: self.lighting(),
+            lighting,
         };
         let tex = self.renderer.render(ctx, rect, &cam, &opts, scene, &[], &HashMap::new(), &mut self.textures);
         let painter = ui.painter_at(rect);
         painter.image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        if let Some(fx) = &opts.lighting.post {
+            crate::postfx::paint_overlays(&painter, rect, fx, self.renderer.glow());
+        }
         let c = rect.center();
         let w = Color32::from_white_alpha(200);
         painter.line_segment([c - vec2(7.0, 0.0), c + vec2(7.0, 0.0)], Stroke::new(1.5f32, w));
@@ -1608,7 +1684,12 @@ impl AnvilApp {
         painter.text(
             rect.min + vec2(10.0, 8.0),
             Align2::LEFT_TOP,
-            format!("PLAYTEST  ·  WASD move · mouse look · Space jump · Shift run · Esc exit\n{:.1} studs/s{}", speed, if grounded { "" } else { "  (airborne)" }),
+            format!(
+                "PLAYTEST  ·  WASD move · mouse look · Space jump · Shift run · Esc exit\n{:.1} studs/s{}{}",
+                speed,
+                if grounded { "" } else { "  (airborne)" },
+                note.map(|n| format!("  ·  {n}")).unwrap_or_default()
+            ),
             FontId::proportional(14.0),
             Color32::WHITE,
         );
@@ -2083,7 +2164,10 @@ impl AnvilApp {
                             }
                         }
                         ui.separator();
-                        ui.label(RichText::new("Sun, fog and sky: Settings > Viewports").small().weak());
+                        if ui.checkbox(&mut self.settings.enhanced_preview, "Enhanced preview").on_hover_text(ENHANCED_HINT).changed() {
+                            let _ = self.settings.save();
+                        }
+                        ui.label(RichText::new("Sun, fog, sky and effects: Settings > Viewports").small().weak());
                     });
                     if ui.add(egui::Button::new("Focus selection").shortcut_text("F")).clicked() {
                         ui.close_menu();
@@ -3430,6 +3514,7 @@ impl AnvilApp {
         if moving {
             ctx.request_repaint_after(std::time::Duration::from_millis(220));
         }
+        let lighting = self.view_lighting(scene, &ctx);
         let opts = RenderOpts {
             fov: self.settings.fov,
             grid: self.settings.grid,
@@ -3439,12 +3524,15 @@ impl AnvilApp {
             bg: self.settings.bg_3d,
             scale,
             filter: self.settings.texture_filtering,
-            lighting: self.lighting(),
+            lighting,
         };
         let remote = self.team_remote_sel();
         let tex = self.renderer.render(&ctx, rect, &self.cam, &opts, scene, &self.selection, &remote, &mut self.textures);
         let painter = ui.painter_at(rect);
         painter.image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        if let Some(fx) = &opts.lighting.post {
+            crate::postfx::paint_overlays(&painter, rect, fx, self.renderer.glow());
+        }
 
         let fov = self.settings.fov;
         let preview = Color32::from_rgb(120, 220, 255);
@@ -3519,6 +3607,22 @@ impl AnvilApp {
                 ui.add_space(6.0);
                 let hint = if cur == 0 { "right-drag: look  ·  WASD fly" } else { "right/middle-drag: pan  ·  scroll: zoom" };
                 ui.label(RichText::new(hint).small().color(Color32::from_gray(190)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let on = self.settings.enhanced_preview;
+                    let r = ui.selectable_label(on, RichText::new(if on { "Enhanced: On" } else { "Enhanced: Off" }).small().strong()).on_hover_text(match self.baker.current() {
+                        Some(b) if on => format!("{ENHANCED_HINT}\n\nLast bake: {} objects, {} light samples about {:.1} studs apart, {:.1} s.", b.len(), b.samples, b.texel, b.millis as f32 / 1000.0),
+                        _ => ENHANCED_HINT.to_string(),
+                    });
+                    if r.clicked() {
+                        self.settings.enhanced_preview = !on;
+                        let _ = self.settings.save();
+                    }
+                    if on {
+                        if let Some(n) = self.bake_note() {
+                            ui.label(RichText::new(n).small().color(Color32::from_gray(200)));
+                        }
+                    }
+                });
             });
         });
         if let Some(v) = pick {

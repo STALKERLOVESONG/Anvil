@@ -339,6 +339,41 @@ The 3D view is lit like a real scene. Pick a quality to match your PC:
 - **Speed:** shadows are only redrawn when something moves.
 - **What it affects:** only the preview. Exports are unchanged.
 
+### Enhanced preview: baked lighting and post-processing
+
+Click **Enhanced: Off** at the right of the 3D view's title strip to turn it on (also in
+View → 3D lighting). Anvil's own playtest uses it too, even with the preview off (Settings >
+Viewports > "Always in Anvil's playtest"), so what you preview is what you play.
+
+- **Baked lighting.** The light that doesn't move is worked out once by tracing rays through
+  the whole map, then reused every frame:
+  - sun shadows everywhere, not only near the camera,
+  - shadows from Light objects (in the normal view their light goes through walls),
+  - ambient occlusion in corners and under things,
+  - one bounce of light: a sunlit floor or wall brightens what's next to it, in its color.
+- **Post-processing:** edge smoothing, bloom around bright light and sky, soft highlights,
+  and color grading (exposure, contrast, saturation, warmth, vignette). Settings > Viewports
+  has a slider for each, and Reset effects.
+- **When it bakes.** In the background, when you turn it on and after you change the map
+  (once edits stop for a moment). The title strip shows "baking light 40%". Until it's done,
+  the normal lighting stands in, and objects you just changed use it.
+- **Bake quality** (Settings > Viewports): Fast (about every 2 studs, hard sun shadows),
+  Normal (every stud, soft shadows) or High (every half stud). Big maps use coarser detail
+  so a bake stays quick. Measured on an 8-core laptop:
+
+  | Map | Fast | Normal | High |
+  |---|---|---|---|
+  | 3,000 blocks with 30 lights | 1.3 s | 2.7 s | 6.6 s |
+  | A Source map (gm_low_budget_abandoned_town) | 2.0 s | 4.5 s | 10.8 s |
+
+- **Speed while you work.** Drawing with a finished bake is about as fast as the normal
+  view on High, since there's no shadow map or screen-space AO to redo. Bloom and the
+  vignette are drawn by the graphics card. In one big 3D view (as in the playtest) frames took 70 ms against
+  78 ms for the normal view on High on the 3,000-block map, and 45 against 55 ms on the
+  Source map. Edge smoothing is the costliest effect; turn it off for a few more frames.
+- **Not baked:** see-through and cut-out pictures (fences, leaves) cast solid shadows, as in
+  the normal view. Plugin playtests (like an external game) and exports don't get the effects.
+
 ## Hiding, right-click menu, drag-and-drop textures, randomize
 
 - **Hiding:**
@@ -470,6 +505,9 @@ A first-person character at Roblox scale: 2×5 studs, 16 studs/s walk, 50 studs/
 Roblox gravity. It collides with every part that has CanCollide on. Controls: WASD, mouse look,
 Space to jump, Shift to run, Esc to stop. You start on the first Spawn, or under the camera if
 there isn't one.
+
+It uses the [enhanced preview](#enhanced-preview-baked-lighting-and-post-processing)'s
+baked lighting and post-processing unless you turn that off in Settings > Viewports.
 
 ## Transparency
 
@@ -674,9 +712,13 @@ Over 160 tests run on every push. They cover:
 - **Team Create:** joining by room code, approval, live edits, asset transfer, guest map
   imports, quiet and dropped connections, rejoining, and hostile peers.
 - **Plugins:** approval, permissions, web access, program limits and memory limits.
+- **Baked lighting and effects:** sun shadows across the map, walls blocking lights,
+  ambient occlusion, bounce light, repeatable bakes, cancelling, the sample budget,
+  rebaking only after edits settle, the renderer using the bake, and each effect.
 - **The whole editor:** real editor frames run headless on big maps.
 
 Benchmarks are ignored tests:
 ```
 cargo test --release bench_editor_frames -- --ignored --nocapture
+cargo test --release bench_enhanced -- --ignored --nocapture
 ```

@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.0
+
+### Rendering
+- **Enhanced preview** (the new **Enhanced** toggle in the 3D view's title strip, or View →
+  3D lighting). It shows the map with baked lighting and post-processing, and Anvil's own
+  playtest uses the same look.
+- **Baked lighting.** The light that doesn't move is traced once through the whole map, in
+  the background, and reused every frame:
+  - sun shadows everywhere (the normal view's shadows only reach a set distance from the
+    camera),
+  - shadows from Light objects (in the normal view their light goes through walls),
+  - ambient occlusion,
+  - one bounce of colored light.
+
+  It rebakes after the map or the light changes, once edits stop for a moment, and the
+  title strip shows its progress. A Normal bake took 2.7 s on a 3,000-block map
+  and 4.5 s on a Source map (gm_low_budget_abandoned_town).
+- **Post-processing:** edge smoothing, bloom, soft highlights, and color grading (exposure,
+  contrast, saturation, warmth, vignette), all adjustable in Settings > Viewports. Grading
+  happens while pixels are shaded; bloom and the vignette are drawn by the graphics card.
+- **Speed.** With a finished bake, frames draw about as fast as the normal view on High.
+  Measured in one big 3D view: 70 ms against 78 ms on the 3,000-block map, 45 against 55 ms
+  on the Source map, with fewer slow frames (no shadow map to rebuild).
+- **MCP:** the `render` tool takes `"enhanced": true` to render with baked lighting and
+  effects.
+
 ## 1.0.0
 
 ### Interface and usability

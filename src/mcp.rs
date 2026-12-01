@@ -469,21 +469,36 @@ impl Server {
         let st = &self.settings;
         let sun = crate::lighting::sun_dir(st.sun_azimuth, st.sun_elevation);
         let q = a.get("lighting").and_then(|x| x.as_u64()).unwrap_or(2).min(4) as u8;
-        let opts = RenderOpts {
-            fov: f(a, "fov", 70.0),
-            grid: 1.0,
-            plane_y: 0.0,
-            show_grid: false,
-            outlines: false,
-            bg: [140, 170, 210],
-            scale: 1.0,
-            filter: true,
-            lighting: crate::lighting::preset(q, sun, st.fog_enabled, st.fog_distance.max(400.0), true),
-        };
+        let enhanced = a.get("enhanced").and_then(|x| x.as_bool()).unwrap_or(false);
+        let mut lighting = crate::lighting::preset(if enhanced { q.max(1) } else { q }, sun, st.fog_enabled, st.fog_distance.max(400.0), true);
+        let mut note = String::new();
+        if enhanced {
+            // bake right here (the MCP server has no frames to bake across)
+            let all = crate::app::map_lights(&self.map);
+            let input = crate::bake::BakeInput { scene: scene.clone(), sun, sun_strength: lighting.sun_strength, lights: all.clone(), quality: crate::bake::BakeQuality::preset(st.bake_quality) };
+            let (p, c) = (std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicBool::new(false));
+            let b = crate::bake::bake(&input, &p, &c).ok_or("bake failed")?;
+            note = format!("; baked {} light samples about {:.1} studs apart in {:.1} s", b.samples, b.texel, b.millis as f32 / 1000.0);
+            let mut near = all;
+            near.sort_by(|x, y| (x.pos - eye).length_squared().total_cmp(&(y.pos - eye).length_squared()));
+            near.truncate(64);
+            lighting.lights = near;
+            lighting.baked = Some(std::sync::Arc::new(b));
+            lighting.shadows = false;
+            lighting.ao = false;
+            lighting.post = Some(st.post.sane());
+        } else if lighting.on {
+            let mut near = crate::app::map_lights(&self.map);
+            near.sort_by(|x, y| (x.pos - eye).length_squared().total_cmp(&(y.pos - eye).length_squared()));
+            near.truncate(64);
+            lighting.lights = near;
+        }
+        let opts = RenderOpts { fov: f(a, "fov", 70.0), grid: 1.0, plane_y: 0.0, show_grid: false, outlines: false, bg: [140, 170, 210], scale: 1.0, filter: true, lighting };
         let mut r = Renderer::default();
         r.render(&ctx, rect, &cam, &opts, &scene, &[], &std::collections::HashMap::new(), &mut self.textures);
-        let (pw, ph, px) = r.pixels();
-        let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px.to_vec()).ok_or("render failed")?;
+        let (pw, ph, _) = r.pixels();
+        let px = r.finished_pixels(opts.lighting.post.as_ref());
+        let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px).ok_or("render failed")?;
         let mut png = std::io::Cursor::new(Vec::new());
         img.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
         let out = crate::autosave::dir().join("mcp_render.png");
@@ -491,7 +506,7 @@ impl Server {
         let _ = std::fs::write(&out, png.get_ref());
         Ok(vec![
             json!({ "type": "image", "data": crate::team::b64_encode(png.get_ref()), "mimeType": "image/png" }),
-            json!({ "type": "text", "text": format!("Rendered {pw}x{ph} (also saved to {})", out.display()) }),
+            json!({ "type": "text", "text": format!("Rendered {pw}x{ph}{note} (also saved to {})", out.display()) }),
         ])
     }
 }
@@ -588,7 +603,7 @@ fn tools() -> Value {
         { "name": "import_model", "description": "Convert a mounted .mdl (from search_content) into a textured OBJ and return its path (and size) for add_objects kind prop.", "inputSchema": obj(json!({ "model": { "type": "string" }, "scale": { "type": "number" } }), &["model"]) },
         { "name": "import_bsp", "description": "Import a Source engine map (.bsp from Garry's Mod / Half-Life 2) into the open map: brushes become editable meshes with their textures, plus terrain, props, lights and spawns, under one folder named after the map.", "inputSchema": obj(json!({ "path": { "type": "string" }, "scale": { "type": "number" }, "props": { "type": "boolean" } }), &["path"]) },
         { "name": "model_bounds", "description": "A model file's size (at scale 1).", "inputSchema": obj(json!({ "model": { "type": "string" } }), &["model"]) },
-        { "name": "render", "description": "Render the map from eye [x,y,z] looking at target [x,y,z] (Anvil's 3D view, lit) and return the picture.", "inputSchema": obj(json!({ "eye": xyz, "target": xyz, "width": { "type": "number" }, "height": { "type": "number" }, "fov": { "type": "number" }, "lighting": { "type": "integer", "description": "0 flat .. 4 best" } }), &["eye", "target"]) },
+        { "name": "render", "description": "Render the map from eye [x,y,z] looking at target [x,y,z] (Anvil's 3D view, lit) and return the picture.", "inputSchema": obj(json!({ "eye": xyz, "target": xyz, "width": { "type": "number" }, "height": { "type": "number" }, "fov": { "type": "number" }, "lighting": { "type": "integer", "description": "0 flat .. 4 best" }, "enhanced": { "type": "boolean", "description": "Baked lighting and post-processing, as the playtest shows (bakes first)" } }), &["eye", "target"]) },
     ])
 }
 

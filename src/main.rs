@@ -2,6 +2,7 @@
 
 mod app;
 mod autosave;
+mod bake;
 mod blender_export;
 mod branding;
 mod bsp;
@@ -41,6 +42,7 @@ mod plugin_panels;
 mod plugin_web;
 mod plugins;
 mod polymesh;
+mod postfx;
 mod previews;
 mod room;
 mod scatter;
