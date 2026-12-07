@@ -315,11 +315,19 @@ pub fn load(path: &str) -> Result<TriMesh, String> {
             Some("BLEND") => 2,
             _ => 0,
         });
+        // metal / rough: glTF's defaults are 1.0 for both when the material leaves them out
+        let pbr = &mat["pbrMetallicRoughness"];
+        m.material_mr.push(g.image_file(pbr["metallicRoughnessTexture"]["index"].as_u64(), path, &cache));
+        m.material_metal.push(pbr["metallicFactor"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
+        m.material_rough.push(pbr["roughnessFactor"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
     }
     let no_mat = m.materials.len() as u16;
     m.materials.push(String::new());
     m.material_normals.push(String::new());
     m.material_alpha.push(0);
+    m.material_mr.push(String::new());
+    m.material_metal.push(0.0);
+    m.material_rough.push(0.85);
     // walk the scene
     let scene = g.json["scene"].as_u64().unwrap_or(0) as usize;
     let mut stack: Vec<(usize, Mat4, u32)> =

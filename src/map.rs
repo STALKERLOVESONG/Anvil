@@ -487,11 +487,14 @@ pub struct Map {
     pub id_base: u64,
     #[serde(skip)]
     pub local_next: u64,
+    /// Set on Gun Maker maps (File > Gun Maker): parts, points and hand poses of a custom gun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gun: Option<crate::gun_maker::GunSpec>,
 }
 
 impl Default for Map {
     fn default() -> Self {
-        Map { version: 2, name: "untitled".into(), objects: Vec::new(), folders: Vec::new(), textures: Vec::new(), next_id: 0, id_base: 0, local_next: 0 }
+        Map { version: 2, name: "untitled".into(), objects: Vec::new(), folders: Vec::new(), textures: Vec::new(), next_id: 0, id_base: 0, local_next: 0, gun: None }
     }
 }
 

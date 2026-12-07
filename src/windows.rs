@@ -505,6 +505,13 @@ impl AnvilApp {
                 }
                 ui.add_space(8.0);
                 ui.separator();
+                ui.label(RichText::new("Footlong (H3VR2)").strong());
+                ui.label("A .mustard level pack: the textured scene with collision, spawn pads as player spawns, and pads or targets named \"enemy\" as enemy spawns. H3VR2Lib lists it under H3VR2 MENU > Custom Levels.");
+                if ui.button("Footlong level (.mustard)…").clicked() {
+                    action = Some("mustard");
+                }
+                ui.add_space(8.0);
+                ui.separator();
                 ui.label(RichText::new("Blender").strong());
                 ui.label("The whole scene with textures and lights, one object per Anvil object. With Blender installed, Anvil makes a real .blend where folders are collections.");
                 let blender = crate::blender_export::find_blender(&self.settings.blender_path);
@@ -631,6 +638,7 @@ impl AnvilApp {
         }
         match action {
             Some("unity") => self.export_unity(),
+            Some("mustard") => self.export_mustard(),
             Some("glb") => self.export_blender(false),
             Some("blend") => self.export_blender(true),
             Some("rbxmx") => self.export_rbxmx(),

@@ -30,6 +30,11 @@ pub struct TriMesh {
     /// Transparency per material: 0 solid, 1 cut-out (the picture's
     /// see-through pixels are holes: fences, leaves), 2 see-through (glass).
     pub material_alpha: Vec<u8>,
+    /// PBR per material (imported glTF): packed metal/rough picture
+    /// (glTF layout: roughness in G, metal in B; "" = none) and the factors.
+    pub material_mr: Vec<String>,
+    pub material_metal: Vec<f32>,
+    pub material_rough: Vec<f32>,
 }
 
 impl TriMesh {
@@ -572,6 +577,34 @@ pub struct SceneTex {
     pub tint: [u8; 3],
     /// 0 solid, 1 cut-out, 2 see-through (`TriMesh::material_alpha`).
     pub alpha: u8,
+    /// Separate grayscale roughness / metalness pictures (TextureDef), "" = none.
+    pub rough_map: String,
+    pub metal_map: String,
+    /// A glTF-packed metal/rough picture (imported models), "" = none.
+    pub mr_map: String,
+    /// Metalness and roughness, 0..1 (multiply the maps when there are any).
+    pub metal_f: f32,
+    pub rough_f: f32,
+}
+
+impl SceneTex {
+    /// From a custom texture: its maps, or the metal flag's look when it has none.
+    pub fn from_def(t: &crate::map::TextureDef, tint: [u8; 3]) -> SceneTex {
+        let rough_map = t.roughness_map.trim().to_string();
+        let metal_map = t.metalness_map.trim().to_string();
+        SceneTex {
+            image: t.image.clone(),
+            normal: t.normal_map.clone(),
+            metallic: t.metallic,
+            tint,
+            alpha: t.alpha,
+            metal_f: if !metal_map.is_empty() { 1.0 } else if t.metallic { 0.9 } else { 0.0 },
+            rough_f: if !rough_map.is_empty() { 1.0 } else if t.metallic { 0.35 } else { 0.85 },
+            rough_map,
+            metal_map,
+            mr_map: String::new(),
+        }
+    }
 }
 
 /// Marks an untextured triangle in `WorldMesh::tri_tex`.
@@ -685,12 +718,18 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
     if texdef.is_none() && obj.face_tex.is_empty() && !mesh.materials.is_empty() && mesh.uv.len() == mesh.pos.len() {
         // a model with its own textures (e.g. an imported Half-Life prop)
         for (i, img) in mesh.materials.iter().enumerate() {
+            let metal_f = mesh.material_metal.get(i).copied().unwrap_or(0.0);
             texs.push(SceneTex {
                 image: img.clone(),
                 normal: mesh.material_normals.get(i).cloned().unwrap_or_default(),
-                metallic: false,
+                metallic: metal_f > 0.5,
                 tint: obj.tex_params.tint,
                 alpha: mesh.material_alpha.get(i).copied().unwrap_or(0),
+                rough_map: String::new(),
+                metal_map: String::new(),
+                mr_map: mesh.material_mr.get(i).cloned().unwrap_or_default(),
+                metal_f,
+                rough_f: mesh.material_rough.get(i).copied().unwrap_or(0.85),
             });
         }
         for t in &mesh.tris {
@@ -724,7 +763,7 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
                 Some(i) => i,
                 None => {
                     slots.push((t.id, params));
-                    texs.push(SceneTex { image: t.image.clone(), normal: t.normal_map.clone(), metallic: t.metallic, tint: params.tint, alpha: t.alpha });
+                    texs.push(SceneTex::from_def(t, params.tint));
                     any_normal |= !t.normal_map.trim().is_empty();
                     slots.len() - 1
                 }

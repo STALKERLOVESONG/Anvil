@@ -1,0 +1,230 @@
+//! Footlong (H3VR2) level export: a `.mustard` pack that H3VR2Lib's level
+//! loader lists and plays. A pack is a zip of data only (no code):
+//!
+//! ```text
+//! manifest.json                    pack id, name, version, the levels in it
+//! levels/<slug>/level.json         spawns, sun, ambient, non-solid objects, kill height
+//! levels/<slug>/geometry.glb       the textured scene (`blender_export::scene_glb_with`, PNG only)
+//! ```
+//!
+//! Everything is in glTF space: meters, Y up, right-handed. The loader turns
+//! it into Unity's left-handed space (X mirrored) itself.
+//!
+//! Player spawns are the spawn pads. Spawn pads and targets whose name or
+//! folder contains "enemy" are enemy spawn points instead.
+
+use crate::map::{Kind, Map, Object};
+use crate::mesh::{world_mesh, ModelCache};
+use crate::settings::Settings;
+use glam::Vec3;
+use serde_json::{json, Value};
+use std::io::Write as _;
+use std::path::Path;
+
+/// Bumped when level.json changes in a way old loaders can't read.
+pub const LEVEL_FORMAT: u32 = 1;
+
+/// Meters per stud (the same as Roblox's).
+pub const METERS_PER_STUD: f32 = 0.28;
+
+/// A pack name safe for paths and ids: lowercase letters, digits, `-` and `_`.
+pub fn slug(name: &str) -> String {
+    let s: String = name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(48).collect();
+    let s = s.trim_matches('_').to_string();
+    if s.is_empty() {
+        "level".into()
+    } else {
+        s
+    }
+}
+
+fn is_enemy(map: &Map, o: &Object) -> bool {
+    let folder = o.folder.map(|f| map.folder_path(f)).unwrap_or_default();
+    o.name.to_lowercase().contains("enemy") || folder.to_lowercase().contains("enemy")
+}
+
+/// Where a pad or target faces (its own -Z, as the playtest has it), flat.
+fn facing(o: &Object) -> [f32; 3] {
+    let f = o.rotation() * Vec3::NEG_Z;
+    let flat = Vec3::new(f.x, 0.0, f.z);
+    let f = if flat.length_squared() > 1e-6 { flat.normalize() } else { Vec3::NEG_Z };
+    [f.x, f.y, f.z]
+}
+
+fn v3(v: Vec3) -> [f32; 3] {
+    [v.x, v.y, v.z]
+}
+
+/// level.json for `map` (`k` = meters per stud).
+pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f32) -> Value {
+    let mut players = Vec::new();
+    let mut enemies = Vec::new();
+    let mut non_solid = Vec::new();
+    let (mut mn, mut mx) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for o in map.objects.iter().filter(|o| !o.hidden) {
+        match &o.kind {
+            Kind::Spawn { size } => {
+                let feet = o.to_world(Vec3::Y * size.y * 0.5) * k;
+                let entry = json!({ "name": o.name, "pos": v3(feet), "forward": facing(o) });
+                if is_enemy(map, o) {
+                    enemies.push(entry);
+                } else {
+                    players.push(entry);
+                }
+            }
+            Kind::Target {} if is_enemy(map, o) => {
+                enemies.push(json!({ "name": o.name, "pos": v3(o.pos * k), "forward": facing(o) }));
+            }
+            Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} => {}
+            _ => {
+                if !o.collide || matches!(o.kind, Kind::Decal { .. }) {
+                    non_solid.push(o.id);
+                }
+                let wm = world_mesh(o, &map.textures, models);
+                if !wm.pos.is_empty() {
+                    mn = mn.min(wm.min * k);
+                    mx = mx.max(wm.max * k);
+                }
+            }
+        }
+    }
+    if mn.x > mx.x {
+        (mn, mx) = (Vec3::ZERO, Vec3::ZERO);
+    }
+    // no spawn pad: stand on top of the middle of the map
+    if players.is_empty() {
+        let mid = (mn + mx) * 0.5;
+        players.push(json!({ "name": "default", "pos": [mid.x, mx.y, mid.z], "forward": [0.0, 0.0, -1.0] }));
+    }
+    let sun = crate::lighting::sun_dir(settings.sun_azimuth, settings.sun_elevation);
+    json!({
+        "formatVersion": LEVEL_FORMAT,
+        "name": map.name,
+        "geometry": "geometry.glb",
+        "units": "meters",
+        "playerSpawns": players,
+        "enemySpawns": enemies,
+        "nonSolid": non_solid,
+        "sun": { "towardSun": v3(sun), "color": [1.0, 0.96, 0.9], "intensity": 1.0 },
+        "ambient": { "color": [0.55, 0.6, 0.7], "intensity": 1.0 },
+        "bounds": { "min": v3(mn), "max": v3(mx) },
+        "killY": mn.y - 30.0,
+    })
+}
+
+/// The whole pack as zip bytes.
+pub fn pack_bytes(map: &Map, models: &mut ModelCache, settings: &Settings) -> Result<Vec<u8>, String> {
+    let k = METERS_PER_STUD;
+    let slug = slug(&map.name);
+    let level = level_json(map, models, settings, k);
+    let glb = crate::blender_export::scene_glb_with(map, models, k, true);
+    let manifest = json!({
+        "format": "mustard",
+        "formatVersion": 1,
+        "type": "level",
+        "id": format!("anvil.{slug}"),
+        "name": map.name,
+        "version": "1.0.0",
+        "generator": format!("Anvil {}", env!("CARGO_PKG_VERSION")),
+        "levels": [format!("levels/{slug}/level.json")],
+    });
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    // PNGs inside are already compressed; storing it keeps the pack checker's ratio test happy too
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let files: [(String, Vec<u8>, _); 3] = [
+        ("manifest.json".into(), serde_json::to_vec_pretty(&manifest).unwrap_or_default(), deflate),
+        (format!("levels/{slug}/level.json"), serde_json::to_vec_pretty(&level).unwrap_or_default(), deflate),
+        (format!("levels/{slug}/geometry.glb"), glb, stored),
+    ];
+    for (name, bytes, opts) in files {
+        zw.start_file(name, opts).map_err(|e| e.to_string())?;
+        zw.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(zw.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// Writes `<name>.mustard`. Returns a status line.
+pub fn export(map: &Map, models: &mut ModelCache, settings: &Settings, path: &Path) -> Result<String, String> {
+    let bytes = pack_bytes(map, models, settings)?;
+    if bytes.len() as u64 > 150 * 1024 * 1024 {
+        return Err(format!("the pack is {} MB; Footlong packs can be at most 150 MB (use smaller textures)", bytes.len() / 1_048_576));
+    }
+    crate::fsx::write_atomic(path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    Ok(format!(
+        "Exported {} ({} KB). Copy it to the headset's Android/data/com.rustltd.h3vr2/files/H3Loader/mustard folder.",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("level.mustard"),
+        bytes.len() / 1024
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::{Material, Shape};
+    use std::io::Read as _;
+
+    fn sample() -> Map {
+        let mut m = Map::default();
+        m.name = "Test Yard!".into();
+        m.add(Object::brush(Shape::Box, Vec3::new(40.0, 1.0, 40.0), Vec3::new(0.0, -0.5, 0.0), [120, 120, 120], Material::Concrete));
+        let mut ghost = Object::brush(Shape::Box, Vec3::new(2.0, 2.0, 2.0), Vec3::new(5.0, 1.0, 0.0), [200, 0, 0], Material::Glass);
+        ghost.collide = false;
+        let ghost = m.add(ghost);
+        let mut pad = Object::new(Kind::Spawn { size: Vec3::new(4.0, 1.0, 4.0) }, Vec3::new(0.0, 0.5, 10.0), [0, 255, 0], Material::Plastic);
+        pad.name = "Start".into();
+        m.add(pad);
+        let mut enemy = Object::new(Kind::Target {}, Vec3::new(0.0, 1.0, -10.0), [255, 0, 0], Material::Plastic);
+        enemy.name = "Enemy 1".into();
+        m.add(enemy);
+        let _ = ghost;
+        m
+    }
+
+    /// Exports a real map without the window (the exe may be locked by running copies):
+    /// `ANVIL_MAP=<map.anvil> ANVIL_OUT=<out.mustard> cargo test --release export_map_from_env -- --ignored`
+    #[test]
+    #[ignore]
+    fn export_map_from_env() {
+        let (src, dst) = (std::env::var("ANVIL_MAP").unwrap(), std::env::var("ANVIL_OUT").unwrap());
+        let map = Map::load(Path::new(&src)).unwrap();
+        println!("{}", export(&map, &mut ModelCache::default(), &Settings::default(), Path::new(&dst)).unwrap());
+    }
+
+    #[test]
+    fn slug_is_path_safe() {
+        assert_eq!(slug("Test Yard!"), "test_yard");
+        assert_eq!(slug("../../evil"), "evil");
+        assert_eq!(slug("   "), "level");
+    }
+
+    #[test]
+    fn level_has_spawns_and_non_solid() {
+        let map = sample();
+        let lv = level_json(&map, &mut ModelCache::default(), &Settings::default(), METERS_PER_STUD);
+        let p = &lv["playerSpawns"][0]["pos"];
+        assert!((p[1].as_f64().unwrap() - 1.0 * 0.28).abs() < 1e-4, "feet on top of the pad: {p}");
+        assert!((p[2].as_f64().unwrap() - 10.0 * 0.28).abs() < 1e-4);
+        assert_eq!(lv["enemySpawns"].as_array().unwrap().len(), 1);
+        assert_eq!(lv["nonSolid"].as_array().unwrap().len(), 1);
+        assert!(lv["killY"].as_f64().unwrap() < -29.0);
+    }
+
+    #[test]
+    fn pack_is_data_only_zip() {
+        let map = sample();
+        let bytes = pack_bytes(&map, &mut ModelCache::default(), &Settings::default()).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<String> = za.file_names().map(String::from).collect();
+        assert!(names.contains(&"manifest.json".to_string()));
+        assert!(names.contains(&"levels/test_yard/level.json".to_string()));
+        assert!(names.contains(&"levels/test_yard/geometry.glb".to_string()));
+        for n in &names {
+            assert!(n.ends_with(".json") || n.ends_with(".glb"), "{n}");
+            assert!(!n.contains(".."));
+        }
+        let mut glb = Vec::new();
+        za.by_name("levels/test_yard/geometry.glb").unwrap().read_to_end(&mut glb).unwrap();
+        assert_eq!(&glb[0..4], b"glTF");
+    }
+}

@@ -577,7 +577,12 @@ fn dist_point_segment(p: Vec3, a: Vec3, b: Vec3) -> (f32, Vec3) {
 
 impl AnvilApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self::with_context(&cc.egui_ctx)
+        let mut app = Self::with_context(&cc.egui_ctx);
+        // a Gun Maker window (File > Gun Maker): start on the template
+        if let (Some(template), _) = crate::gun_maker::launch_args() {
+            app.start_gun(&template);
+        }
+        app
     }
 
     /// The editor on an egui context (the window's, or a test's headless one).
@@ -1542,6 +1547,17 @@ impl AnvilApp {
         };
     }
 
+    pub(crate) fn export_mustard(&mut self) {
+        let name = format!("{}.mustard", crate::export_mustard::slug(&self.map.name));
+        let Some(p) = rfd::FileDialog::new().add_filter("Footlong level pack", &["mustard"]).set_file_name(name).save_file() else {
+            return;
+        };
+        self.status = match crate::export_mustard::export(&self.map, &mut self.models, &self.settings, &p) {
+            Ok(m) => m,
+            Err(e) => format!("Export failed: {e}"),
+        };
+    }
+
     pub(crate) fn export_rbxmx(&mut self) {
         let Some(p) = rfd::FileDialog::new().add_filter("Roblox XML model", &["rbxmx"]).set_file_name(format!("{}.rbxmx", self.map.name)).save_file() else {
             return;
@@ -2012,6 +2028,23 @@ impl AnvilApp {
                         ui.close_menu();
                         self.show_export = true;
                     }
+                    ui.menu_button("Gun Maker (new window)", |ui| {
+                        for (key, label) in crate::gun_maker::TEMPLATES {
+                            if ui.button(label).on_hover_text("A new window the same size as this one, with a real-size blockout, points and hand poses to move").clicked() {
+                                ui.close_menu();
+                                self.open_gun_window(ctx, key);
+                            }
+                        }
+                        if self.map.gun.is_none() {
+                            ui.separator();
+                            if ui.button("Start a Glock 19 in this window (replaces this map)").clicked() {
+                                ui.close_menu();
+                                if self.confirm_discard() {
+                                    self.start_gun("glock19");
+                                }
+                            }
+                        }
+                    });
                     ui.separator();
                     if ui.button("Quit").clicked() {
                         ui.close_menu();
@@ -2906,7 +2939,10 @@ impl AnvilApp {
     fn viewports(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::from_gray(12))).show(ctx, |ui| {
             let full = ui.max_rect();
-            let scene = self.scene_cache.build(&self.map, &mut self.models);
+            let mut scene = self.scene_cache.build(&self.map, &mut self.models);
+            if self.map.gun.is_some() && self.play.is_none() {
+                scene.extend(crate::gun_ref::overlays(&self.map, &mut self.models, &self.selection));
+            }
             if self.play.is_some() {
                 self.play_frame(ctx, full, ui, &scene);
                 return;
@@ -3975,7 +4011,7 @@ impl AnvilApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let t = format!("Anvil - {}{}", self.map.name, if self.dirty { " *" } else { "" });
+        let t = format!("Anvil{} - {}{}", if self.map.gun.is_some() { " Gun Maker" } else { "" }, self.map.name, if self.dirty { " *" } else { "" });
         if t != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.title = t;
@@ -4281,6 +4317,7 @@ impl AnvilApp {
         self.poll_live();
         self.poll_blend(ctx);
         self.poll_update(ctx);
+        self.gun_maker_window(ctx);
         if self.live.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }

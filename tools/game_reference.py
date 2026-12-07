@@ -1,0 +1,424 @@
+"""Game reference for Anvil's Gun Maker.
+
+Reads a gun (or magazine) from YOUR OWN copy of Footlong's content pack
+(footlong.base.hdog) and writes, to a local cache that never leaves this PC:
+
+  <cache>/<Name>.glb    the item's visible meshes, in the prefab's space
+  <cache>/<Name>.json   its grab points (+ the game hand pose each one uses),
+                        muzzle and magazine well
+  <cache>/poses/<pose>.json   hand poses (26 bones, right hand)
+
+Everything is converted to glTF space (meters, Y up, right-handed): Unity
+position (x, y, z) -> (-x, y, z), rotation (x, y, z, w) -> (x, -y, -z, w).
+
+Anvil shows these as see-through references; they are never written into
+exported .mustard packs (packs only name the game item by its RefId).
+
+usage:
+  python game_reference.py --viewer <HdogViewer dir> --pack <footlong.base.hdog>
+                           --out <cache dir> (--ref extref://footlong.base/G17Gen3 ... | --pose NAME ...)
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import math
+import os
+import re
+import struct
+import sys
+
+# ------------------------------------------------------------------ math (Unity space)
+
+
+def qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz)
+
+
+def qrot(q, v):
+    x, y, z, w = q
+    vx, vy, vz = v
+    # t = 2 * cross(q.xyz, v)
+    tx, ty, tz = 2 * (y * vz - z * vy), 2 * (z * vx - x * vz), 2 * (x * vy - y * vx)
+    return (vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx))
+
+
+class Xf:
+    """Unity TRS (no shear: scale is applied per axis before rotating)."""
+
+    def __init__(self, p=(0.0, 0.0, 0.0), r=(0.0, 0.0, 0.0, 1.0), s=(1.0, 1.0, 1.0)):
+        self.p, self.r, self.s = tuple(p), tuple(r), tuple(s)
+
+    def point(self, v):
+        v = (v[0] * self.s[0], v[1] * self.s[1], v[2] * self.s[2])
+        v = qrot(self.r, v)
+        return (v[0] + self.p[0], v[1] + self.p[1], v[2] + self.p[2])
+
+    def dir(self, v):
+        v = (v[0] / (self.s[0] or 1), v[1] / (self.s[1] or 1), v[2] / (self.s[2] or 1))
+        v = qrot(self.r, v)
+        n = math.sqrt(sum(c * c for c in v)) or 1.0
+        return (v[0] / n, v[1] / n, v[2] / n)
+
+    def then(self, child: "Xf") -> "Xf":
+        """self * child (child is in self's space)."""
+        return Xf(self.point(child.p), qmul(self.r, child.r), (self.s[0] * child.s[0], self.s[1] * child.s[1], self.s[2] * child.s[2]))
+
+
+def gl_p(v):
+    return [-v[0], v[1], v[2]]
+
+
+def gl_q(q):
+    return [q[0], -q[1], -q[2], q[3]]
+
+
+def v3(d):
+    return (float(d["x"]), float(d["y"]), float(d["z"]))
+
+
+def q4(d):
+    return (float(d["x"]), float(d["y"]), float(d["z"]), float(d["w"]))
+
+
+# ------------------------------------------------------------------ pack access
+
+
+class Game:
+    def __init__(self, viewer: str, pack: str):
+        sys.path.insert(0, viewer)
+        from hdogview.catalog import Catalog
+        from hdogview.hdog import HdogPack
+        from hdogview.unity import PackSet
+
+        self.pack = HdogPack(pack)
+        self.cat = Catalog(self.pack)
+        if not self.cat.is_complete():
+            raise SystemExit("The pack has no finished catalog yet: open it once in HdogViewer (python run.py <pack>).")
+        self.ps = PackSet(max_loaded=64)
+        self.ps.add(self.pack, self.cat)
+        self.db = self.cat.db
+        self.script_names: dict = {}
+
+    def obj(self, cab, pid):
+        return self.ps.get_object(cab, pid)
+
+    def follow(self, src, pptr):
+        t = self.ps.pptr_target(src, pptr["m_FileID"], pptr["m_PathID"])
+        if not t:
+            return None
+        try:
+            return self.obj(*t)
+        except KeyError:  # Unity's built-in resources (default cube etc.) aren't in the pack
+            return None
+
+    def script(self, mb, tree):
+        sp = tree.get("m_Script")
+        if not sp:
+            return ""
+        key = (id(mb.assets_file), sp["m_FileID"], sp["m_PathID"])
+        if key not in self.script_names:
+            s = self.follow(mb, sp)
+            self.script_names[key] = s.read_typetree().get("m_ClassName", "") if s else ""
+        return self.script_names[key]
+
+    def prefab_of(self, ref: str):
+        row = self.db.execute("SELECT cab, path_id FROM objects WHERE ref_id=? AND script_class='ItemDef' LIMIT 1", (ref,)).fetchone()
+        if not row:
+            raise SystemExit(f"{ref}: no such item in the pack")
+        item = self.obj(*row).read_typetree()
+        pref = item["_prefab"]
+        rows = self.db.execute("SELECT cab, path_id, name FROM objects WHERE container=? AND type='GameObject'", (pref["_assetGuid"],)).fetchall()
+        want = pref.get("_subAssetName")
+        pick = next((r for r in rows if r[2] == want), rows[0] if rows else None)
+        if not pick:
+            raise SystemExit(f"{ref}: its prefab isn't in the pack")
+        return self.obj(pick[0], pick[1])
+
+    def pose(self, asset_obj):
+        t = asset_obj.read_typetree()
+        right, left = t.get("rightHandPose"), t.get("leftHandPose")
+        hp = right or left
+        if not hp:
+            return None
+        out = {
+            "name": t.get("m_Name", ""),
+            "pos": [gl_p(v3(p)) for p in hp.get("bonePositions", [])],
+            "rot": [gl_q(q4(q)) for q in hp.get("boneRotations", [])],
+        }
+        if right and left and left.get("bonePositions"):
+            out["left_pos"] = [gl_p(v3(p)) for p in left.get("bonePositions", [])]
+            out["left_rot"] = [gl_q(q4(q)) for q in left.get("boneRotations", [])]
+        return out
+
+    def pose_by_name(self, name: str):
+        row = self.db.execute("SELECT cab, path_id FROM objects WHERE script_class='HandPoseAsset' AND name=? LIMIT 1", (name,)).fetchone()
+        return self.pose(self.obj(*row)) if row else None
+
+
+# ------------------------------------------------------------------ prefab walk
+
+
+class Walk:
+    def __init__(self, g: Game):
+        self.g = g
+        self.meshes = []  # (name, Xf, mesh obj, [material obj])
+        self.grabs = []  # (name, Xf, mainPose pptr, src obj)
+        self.points = {}
+        self.magwell = None
+
+    def go(self, go_obj, parent: Xf, path: str):
+        g = self.g
+        t = go_obj.read_typetree()
+        name = t.get("m_Name", "")
+        if not t.get("m_IsActive", 1):
+            return
+        comps = [g.follow(go_obj, c["component"]) for c in t.get("m_Component", [])]
+        comps = [c for c in comps if c is not None]
+        tr = next((c for c in comps if c.type.name in ("Transform", "RectTransform")), None)
+        if tr is None:
+            return
+        tt = tr.read_typetree()
+        here = parent.then(Xf(v3(tt["m_LocalPosition"]), q4(tt["m_LocalRotation"]), v3(tt["m_LocalScale"])))
+        mf = next((c for c in comps if c.type.name == "MeshFilter"), None)
+        mr = next((c for c in comps if c.type.name == "MeshRenderer"), None)
+        if mf is not None and mr is not None:
+            mrt = mr.read_typetree()
+            if mrt.get("m_Enabled", 1):
+                mesh = g.follow(mf, mf.read_typetree()["m_Mesh"])
+                mats = [g.follow(mr, m) for m in mrt.get("m_Materials", [])]
+                if mesh is not None:
+                    self.meshes.append((name, here, mesh, mats))
+        for c in comps:
+            if c.type.name != "MonoBehaviour":
+                continue
+            ct = c.read_typetree()
+            cls = g.script(c, ct)
+            if cls == "GrabPoint":
+                self.grabs.append((name, here, ct.get("mainPose"), c, path))
+            elif cls == "MagazineWell":
+                self.magwell = (here, ct)
+        low = name.lower()
+        if low in ("_muzzle", "muzzle"):
+            self.points["muzzle"] = here
+        for ch in tt.get("m_Children", []):
+            cto = g.follow(tr, ch)
+            if cto is None:
+                continue
+            cgo = g.follow(cto, cto.read_typetree()["m_GameObject"])
+            if cgo is not None:
+                self.go(cgo, here, f"{path}/{name}")
+
+
+# ------------------------------------------------------------------ glb writer
+
+
+def texture_png(g: Game, mat_obj):
+    """The material's base colour texture as PNG bytes (at most 512 px), or None."""
+    if mat_obj is None:
+        return None, (1, 1, 1, 1)
+    try:
+        mt = mat_obj.read_typetree()
+    except Exception:
+        return None, (1, 1, 1, 1)
+    props = mt.get("m_SavedProperties", {})
+    color = (1, 1, 1, 1)
+    for k, v in props.get("m_Colors", []):
+        if k in ("_BaseColor", "_Color"):
+            color = (v["r"], v["g"], v["b"], v["a"])
+            break
+    for k, v in props.get("m_TexEnvs", []):
+        if k not in ("_BaseMap", "_MainTex", "_BaseColorMap", "_Albedo"):
+            continue
+        tex = g.follow(mat_obj, v["m_Texture"])
+        if tex is None:
+            continue
+        try:
+            img = tex.read().image
+            img.thumbnail((512, 512))
+            b = io.BytesIO()
+            img.convert("RGBA").save(b, "PNG")
+            return b.getvalue(), color
+        except Exception:
+            continue
+    return None, color
+
+
+def mesh_arrays(mesh_obj):
+    from UnityPy.helpers.MeshHelper import MeshHandler
+
+    m = mesh_obj.read()
+    h = MeshHandler(m)
+    h.process()
+    verts = [tuple(v[:3]) for v in (h.m_Vertices or [])]
+    norms = [tuple(n[:3]) for n in (h.m_Normals or [])]
+    uvs = [tuple(u[:2]) for u in (getattr(h, "m_UV0", None) or [])]
+    subs = h.get_triangles() or []
+    return verts, norms, uvs, subs
+
+
+def write_glb(path, walk: Walk, g: Game):
+    bin_ = bytearray()
+    views, accessors, meshes, nodes, materials, images, textures = [], [], [], [], [], [], []
+    mat_index = {}
+
+    def view(data: bytes, target=None):
+        while len(bin_) % 4:
+            bin_.append(0)
+        views.append({"buffer": 0, "byteOffset": len(bin_), "byteLength": len(data), **({"target": target} if target else {})})
+        bin_.extend(data)
+        return len(views) - 1
+
+    def acc(data_floats, comps, typ, minmax=False):
+        raw = struct.pack(f"<{len(data_floats)}f", *data_floats)
+        a = {"bufferView": view(raw, 34962), "componentType": 5126, "count": len(data_floats) // comps, "type": typ}
+        if minmax:
+            xs = [data_floats[i::comps] for i in range(comps)]
+            a["min"] = [min(x) for x in xs]
+            a["max"] = [max(x) for x in xs]
+        accessors.append(a)
+        return len(accessors) - 1
+
+    def material(mobj):
+        key = (id(mobj.assets_file), mobj.path_id) if mobj is not None else None
+        if key in mat_index:
+            return mat_index[key]
+        png, color = texture_png(g, mobj)
+        pbr = {"baseColorFactor": [float(c) for c in color], "metallicFactor": 0.6, "roughnessFactor": 0.5}
+        if png:
+            images.append({"bufferView": view(png), "mimeType": "image/png"})
+            textures.append({"source": len(images) - 1})
+            pbr["baseColorTexture"] = {"index": len(textures) - 1}
+        materials.append({"name": getattr(mobj, "name", "") or "mat", "pbrMetallicRoughness": pbr})
+        mat_index[key] = len(materials) - 1
+        return mat_index[key]
+
+    for name, xf, mesh_obj, mats in walk.meshes:
+        try:
+            verts, norms, uvs, subs = mesh_arrays(mesh_obj)
+        except Exception as e:  # unreadable mesh: skip it
+            print(f"  skip {name}: {e}", file=sys.stderr)
+            continue
+        if not verts or not subs:
+            continue
+        P = [c for v in verts for c in gl_p(xf.point(v))]
+        prim_base = {"POSITION": acc(P, 3, "VEC3", True)}
+        if len(norms) == len(verts):
+            prim_base["NORMAL"] = acc([c for n in norms for c in gl_p(xf.dir(n))], 3, "VEC3")
+        if len(uvs) == len(verts):
+            prim_base["TEXCOORD_0"] = acc([c for u in uvs for c in (u[0], 1.0 - u[1])], 2, "VEC2")
+        prims = []
+        for si, tris in enumerate(subs):
+            if not tris:
+                continue
+            # x was mirrored: reverse the winding
+            idx = [i for t in tris for i in (t[0], t[2], t[1])]
+            ib = struct.pack(f"<{len(idx)}I", *idx)
+            accessors.append({"bufferView": view(ib, 34963), "componentType": 5125, "count": len(idx), "type": "SCALAR"})
+            prim = {"attributes": prim_base, "indices": len(accessors) - 1}
+            mobj = mats[si] if si < len(mats) else (mats[-1] if mats else None)
+            prim["material"] = material(mobj)
+            prims.append(prim)
+        if prims:
+            meshes.append({"name": name, "primitives": prims})
+            nodes.append({"name": name, "mesh": len(meshes) - 1})
+    while len(bin_) % 4:
+        bin_.append(0)
+    doc = {
+        "asset": {"version": "2.0", "generator": "Anvil game_reference.py (local reference, not for distribution)"},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(len(nodes)))}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": materials,
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(bin_)}],
+    }
+    if images:
+        doc["images"] = images
+        doc["textures"] = textures
+    js = json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * ((4 - len(js) % 4) % 4)
+    out = bytearray(b"glTF") + struct.pack("<II", 2, 12 + 8 + len(js) + 8 + len(bin_))
+    out += struct.pack("<I", len(js)) + b"JSON" + js + struct.pack("<I", len(bin_)) + b"BIN\x00" + bin_
+    with open(path, "wb") as f:
+        f.write(out)
+
+
+# ------------------------------------------------------------------ main
+
+
+def safe(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
+
+
+def pose_xf(xf: Xf):
+    return {"pos": gl_p(xf.p), "rot": gl_q(xf.r)}
+
+
+def export_item(g: Game, ref: str, out: str):
+    name = ref.rsplit("/", 1)[-1]
+    root = g.prefab_of(ref)
+    w = Walk(g)
+    w.go(root, Xf(), "")
+    write_glb(os.path.join(out, f"{safe(name)}.glb"), w, g)
+    os.makedirs(os.path.join(out, "poses"), exist_ok=True)
+    grips = []
+    for gname, xf, main, src, path in w.grabs:
+        entry = {"name": gname, "path": path, **pose_xf(xf)}
+        if main:
+            po = g.follow(src, main)
+            if po is not None:
+                p = g.pose(po)
+                if p and p["pos"]:
+                    entry["pose"] = p["name"]
+                    with open(os.path.join(out, "poses", f"{safe(p['name'])}.json"), "w") as f:
+                        json.dump(p, f)
+        grips.append(entry)
+    info = {"ref": ref, "name": name, "space": "gltf", "units": "meters", "model": f"{safe(name)}.glb", "grips": grips, "points": {k: pose_xf(v) for k, v in w.points.items()}}
+    if w.magwell:
+        xf, mt = w.magwell
+        info["magwell"] = {**pose_xf(xf), "dir": gl_p(xf.dir(v3(mt.get("_linearInsertionDirection", {"x": 0, "y": 1, "z": 0})))), "distance": mt.get("_linearInsertionDistance", 0.0)}
+    with open(os.path.join(out, f"{safe(name)}.json"), "w") as f:
+        json.dump(info, f, indent=1)
+    print(f"{ref}: {len(w.meshes)} meshes, {len(grips)} grab points -> {safe(name)}.glb")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--viewer", required=True)
+    ap.add_argument("--pack", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--ref", action="append", default=[])
+    ap.add_argument("--pose", action="append", default=[])
+    ap.add_argument("--list-poses", action="store_true")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    g = Game(a.viewer, a.pack)
+    for r in a.ref:
+        export_item(g, r, a.out)
+    for n in a.pose:
+        p = g.pose_by_name(n)
+        if not p:
+            print(f"no hand pose named {n}", file=sys.stderr)
+            continue
+        os.makedirs(os.path.join(a.out, "poses"), exist_ok=True)
+        with open(os.path.join(a.out, "poses", f"{safe(n)}.json"), "w") as f:
+            json.dump(p, f)
+        print(f"pose {n}")
+    if a.list_poses:
+        names = sorted(r[0] for r in g.db.execute("SELECT DISTINCT name FROM objects WHERE script_class='HandPoseAsset'"))
+        with open(os.path.join(a.out, "pose_names.json"), "w") as f:
+            json.dump(names, f)
+        print(f"{len(names)} pose names")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,7 +4,7 @@
 //! collections).
 
 use crate::map::{Kind, Map, Object};
-use crate::mesh::{world_mesh, ModelCache, NO_TEX};
+use crate::mesh::{world_mesh, ModelCache, SceneTex, NO_TEX};
 use glam::{Vec2, Vec3};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -85,6 +85,67 @@ impl Doc {
         t
     }
 
+    /// A picture already made in memory (a packed metal/rough map), cached by `key`.
+    fn texture_png(&mut self, key: &str, make: impl FnOnce() -> Option<Vec<u8>>) -> Option<usize> {
+        if let Some(t) = self.image_keys.get(key) {
+            return *t;
+        }
+        let t = make().map(|bytes| {
+            let iv = self.bin().push(&bytes, None);
+            self.images.push(json!({ "bufferView": iv, "mimeType": "image/png" }));
+            self.textures.push(json!({ "source": self.images.len() - 1 }));
+            self.textures.len() - 1
+        });
+        self.image_keys.insert(key.to_string(), t);
+        t
+    }
+
+    /// A full PBR material for a textured surface: color, normal map, metal and
+    /// roughness (packed the glTF way), and its transparency (cut-out or blended).
+    fn material_tex(&mut self, t: &SceneTex, obj_alpha: f32, force_blend: bool) -> usize {
+        let key = format!("tex|{}|{}|{}|{}|{}|{:?}|{}|{:.3}|{:.3}|{:.3}|{force_blend}", t.image, t.normal, t.mr_map, t.rough_map, t.metal_map, t.tint, t.alpha, t.metal_f, t.rough_f, obj_alpha);
+        if let Some(i) = self.mat_keys.get(&key) {
+            return *i;
+        }
+        let c = t.tint;
+        let mut pbr = json!({ "baseColorFactor": [lin(c[0]), lin(c[1]), lin(c[2]), obj_alpha], "metallicFactor": t.metal_f, "roughnessFactor": t.rough_f });
+        if let Some(i) = (!t.image.trim().is_empty()).then(|| self.texture(&t.image)).flatten() {
+            pbr["baseColorTexture"] = json!({ "index": i });
+        }
+        // metal / rough: an imported packed map as is, or Anvil's two grayscale maps packed into one
+        let mr = if !t.mr_map.trim().is_empty() {
+            self.texture(&t.mr_map)
+        } else if !t.rough_map.is_empty() || !t.metal_map.is_empty() {
+            let (r, m) = (t.rough_map.clone(), t.metal_map.clone());
+            let (rf, mf) = (t.rough_f, t.metal_f);
+            self.texture_png(&format!("mr|{r}|{m}"), || pack_metal_rough(&r, &m, rf, mf))
+        } else {
+            None
+        };
+        if let Some(i) = mr {
+            pbr["metallicRoughnessTexture"] = json!({ "index": i });
+            if t.mr_map.trim().is_empty() {
+                // the packed picture already holds the values (constants where a map was missing)
+                pbr["metallicFactor"] = json!(1.0);
+                pbr["roughnessFactor"] = json!(1.0);
+            }
+        }
+        let name = format!("{}_{:02x}{:02x}{:02x}", Path::new(&t.image).file_stem().and_then(|s| s.to_str()).unwrap_or("tex"), c[0], c[1], c[2]);
+        let mut m = json!({ "name": name, "pbrMetallicRoughness": pbr, "doubleSided": t.alpha != 0 });
+        if let Some(i) = (!t.normal.trim().is_empty()).then(|| self.texture(&t.normal)).flatten() {
+            m["normalTexture"] = json!({ "index": i, "scale": 1.0 });
+        }
+        if force_blend || obj_alpha < 0.999 || t.alpha == 2 {
+            m["alphaMode"] = json!("BLEND");
+        } else if t.alpha == 1 {
+            m["alphaMode"] = json!("MASK");
+            m["alphaCutoff"] = json!(0.5);
+        }
+        self.materials.push(m);
+        self.mat_keys.insert(key, self.materials.len() - 1);
+        self.materials.len() - 1
+    }
+
     fn material(&mut self, color: [u8; 3], alpha: f32, image: Option<&str>, metallic: bool) -> usize {
         let key = format!("{color:?}|{alpha:.3}|{image:?}|{metallic}");
         if let Some(i) = self.mat_keys.get(&key) {
@@ -127,6 +188,7 @@ impl Doc {
             }
         }
         let decal = matches!(o.kind, Kind::Decal { .. });
+        let smooth = smooth_normals(&wm.mesh.tris, &wm.pos);
         let mut prims = Vec::new();
         for (slot, tris) in groups {
             let (mut pos, mut nrm, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
@@ -140,7 +202,16 @@ impl Doc {
                 }
                 let n = n.normalize();
                 pos.extend([a, b, c]);
-                nrm.extend([n, n, n]);
+                // normals into the object's own (unscaled) space, like the positions
+                let to_local = |w: Vec3| {
+                    let l = (inv * w) * sc;
+                    if l.length_squared() > 1e-12 { l.normalize() } else { n }
+                };
+                let sn = smooth.get(ti).copied();
+                match sn {
+                    Some([na, nb, nc]) => nrm.extend([to_local(na), to_local(nb), to_local(nc)]),
+                    None => nrm.extend([n, n, n]),
+                }
                 if tex.is_some() {
                     let uv = wm.tri_uv.get(ti).copied().unwrap_or([Vec2::ZERO; 3]);
                     uvs.extend(uv);
@@ -164,11 +235,8 @@ impl Doc {
             let alpha = wm.alpha;
             let mat = match tex {
                 Some(t) => {
-                    let mi = self.material(t.tint, alpha, Some(&t.image), t.metallic);
-                    if decal {
-                        self.materials[mi]["alphaMode"] = json!("BLEND");
-                    }
-                    mi
+                    let t = t.clone();
+                    self.material_tex(&t, alpha, decal)
                 }
                 None => self.material(o.color, alpha, None, false),
             };
@@ -180,6 +248,68 @@ impl Doc {
         self.meshes.push(json!({ "name": o.name, "primitives": prims }));
         Some(self.meshes.len() - 1)
     }
+}
+
+/// Per-triangle corner normals (world space): faces meeting at under 60 degrees
+/// are smoothed together, sharper edges stay hard. Corners are matched by
+/// position, so seams in the UVs don't show as creases.
+pub(crate) fn smooth_normals(tris: &[[u32; 3]], pos: &[Vec3]) -> Vec<[Vec3; 3]> {
+    let cos_limit = 60f32.to_radians().cos();
+    let key = |p: Vec3| ((p.x * 2000.0).round() as i64, (p.y * 2000.0).round() as i64, (p.z * 2000.0).round() as i64);
+    let mut face_n = Vec::with_capacity(tris.len());
+    let mut at: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for (ti, t) in tris.iter().enumerate() {
+        let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        face_n.push((b - a).cross(c - a)); // area-weighted
+        for &v in t {
+            at.entry(key(pos[v as usize])).or_default().push(ti);
+        }
+    }
+    tris.iter()
+        .enumerate()
+        .map(|(ti, t)| {
+            let own = face_n[ti].normalize_or_zero();
+            let corner = |v: u32| {
+                let mut sum = Vec3::ZERO;
+                if let Some(list) = at.get(&key(pos[v as usize])) {
+                    for &oj in list {
+                        let n = face_n[oj];
+                        if n.normalize_or_zero().dot(own) >= cos_limit {
+                            sum += n;
+                        }
+                    }
+                }
+                let s = sum.normalize_or_zero();
+                if s == Vec3::ZERO { own } else { s }
+            };
+            [corner(t[0]), corner(t[1]), corner(t[2])]
+        })
+        .collect()
+}
+
+/// Anvil's grayscale roughness + metalness pictures as one glTF metal/rough
+/// picture (G = roughness, B = metal). A missing one is the constant `rough` / `metal`.
+fn pack_metal_rough(rough: &str, metal: &str, rough_f: f32, metal_f: f32) -> Option<Vec<u8>> {
+    let load = |p: &str| (!p.trim().is_empty()).then(|| crate::texture::open_image(p)).flatten().map(|i| i.to_luma8());
+    let (r, m) = (load(rough), load(metal));
+    let (w, h) = match (&r, &m) {
+        (Some(a), Some(b)) => (a.width().max(b.width()), a.height().max(b.height())),
+        (Some(a), None) | (None, Some(a)) => (a.width(), a.height()),
+        (None, None) => return None,
+    };
+    let fit = |i: Option<image::GrayImage>| i.map(|i| if i.dimensions() == (w, h) { i } else { image::imageops::resize(&i, w, h, image::imageops::FilterType::Triangle) });
+    let (r, m) = (fit(r), fit(m));
+    let rc = (rough_f.clamp(0.0, 1.0) * 255.0) as u8;
+    let mc = (metal_f.clamp(0.0, 1.0) * 255.0) as u8;
+    let mut out = image::RgbImage::new(w, h);
+    for (x, y, px) in out.enumerate_pixels_mut() {
+        let g = r.as_ref().map(|i| i.get_pixel(x, y)[0]).unwrap_or(rc);
+        let b = m.as_ref().map(|i| i.get_pixel(x, y)[0]).unwrap_or(mc);
+        *px = image::Rgb([255, g, b]);
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    out.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+    Some(bytes.into_inner())
 }
 
 fn folder_path(map: &Map, mut cur: Option<u64>) -> String {
@@ -360,7 +490,7 @@ print("ANVIL_BLEND_OK")
 /// Makes a .blend from a .glb with Blender in the background.
 pub fn make_blend(blender: &Path, glb: &Path, out: &Path) -> Result<(), String> {
     let res =
-        std::process::Command::new(blender).args(["-b", "--factory-startup", "--python-expr", BLENDER_SCRIPT, "--"]).arg(glb).arg(out).output().map_err(|e| format!("Couldn't start Blender: {e}"))?;
+        crate::fsx::no_window(std::process::Command::new(blender).args(["-b", "--factory-startup", "--python-expr", BLENDER_SCRIPT, "--"]).arg(glb).arg(out)).output().map_err(|e| format!("Couldn't start Blender: {e}"))?;
     let text = String::from_utf8_lossy(&res.stdout);
     if text.contains("ANVIL_BLEND_OK") && out.is_file() {
         Ok(())

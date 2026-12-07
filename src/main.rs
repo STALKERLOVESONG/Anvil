@@ -16,6 +16,7 @@ mod csg;
 mod edge_loops;
 mod editmode;
 mod entities;
+mod export_mustard;
 mod export_roblox;
 mod export_unity;
 mod faces_ui;
@@ -23,6 +24,9 @@ mod fsx;
 mod gizmo;
 mod glb;
 mod gltf;
+mod gun_maker;
+mod gun_maker_ui;
+mod gun_ref;
 mod hiding;
 mod knife;
 mod lighting;
@@ -75,7 +79,43 @@ fn main() -> eframe::Result<()> {
         mcp::serve();
         return Ok(());
     }
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1500.0, 920.0]).with_min_inner_size([900.0, 600.0]).with_title("Anvil");
+    // `anvil.exe --export-mustard <map.anvil> <out.mustard>`: a Footlong level pack, no window
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--export-mustard") {
+        let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
+            eprintln!("usage: anvil --export-mustard <map.anvil> <out.mustard>");
+            std::process::exit(2);
+        };
+        let res = map::Map::load(std::path::Path::new(src)).and_then(|m| export_mustard::export(&m, &mut mesh::ModelCache::default(), &settings::Settings::load(), std::path::Path::new(dst)));
+        match res {
+            Ok(msg) => println!("{msg}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `anvil.exe --export-gun <gun.anvil | glock19 | m4 ...> <out.mustard>`: a Gun Maker item pack, no window
+    if let Some(i) = args.iter().position(|a| a == "--export-gun") {
+        let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
+            eprintln!("usage: anvil --export-gun <gun.anvil | template> <out.mustard>");
+            std::process::exit(2);
+        };
+        let m = if gun_maker::TEMPLATES.iter().any(|(k, _)| k == src) { Ok(gun_maker::template_map(src)) } else { map::Map::load(std::path::Path::new(src)) };
+        match m.and_then(|m| gun_maker::export(&m, &mut mesh::ModelCache::default(), std::path::Path::new(dst))) {
+            Ok(msg) => println!("{msg}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `--gun <template> [--size w h]`: a Gun Maker window (opened from File > Gun Maker, the same size as the editor)
+    let (gun, size) = gun_maker::launch_args();
+    let title = if gun.is_some() { "Anvil Gun Maker" } else { "Anvil" };
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size(size.unwrap_or([1500.0, 920.0])).with_min_inner_size([900.0, 600.0]).with_title(title);
     if let Some(icon) = branding::window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }

@@ -147,6 +147,9 @@ pub fn in_triangle(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
 pub fn pick(view: &View2D, rect: Rect, scene: &[Arc<WorldMesh>], p: Pos2) -> Option<u64> {
     let mut best: Option<(u8, f32, u64)> = None;
     for wm in scene {
+        if crate::gun_ref::is_overlay(wm.id) {
+            continue; // view-only (Gun Maker references, hands)
+        }
         let r = view.screen_rect(rect, wm.min, wm.max);
         if !r.expand(5.0).contains(p) {
             continue;
