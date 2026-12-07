@@ -44,3 +44,14 @@ pub fn keep_backup(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// Run a command-line tool without flashing a console window (Anvil is a
+/// windowed app, so every console child would otherwise pop one up briefly).
+pub(crate) fn no_window(c: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}

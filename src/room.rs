@@ -160,7 +160,7 @@ fn tailscale_peers() -> Vec<Ipv4Addr> {
     let exes = ["tailscale", r"C:\Program Files\Tailscale\tailscale.exe"];
     for exe in exes {
         let Ok(mut child) =
-            std::process::Command::new(exe).args(["status", "--json"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).stdin(std::process::Stdio::null()).spawn()
+            crate::fsx::no_window(&mut std::process::Command::new(exe)).args(["status", "--json"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).stdin(std::process::Stdio::null()).spawn()
         else {
             continue;
         };

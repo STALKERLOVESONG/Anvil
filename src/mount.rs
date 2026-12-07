@@ -247,7 +247,7 @@ const SOURCE_GAMES: [&str; 12] = [
 
 pub(crate) fn steam_libraries() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Ok(out) = std::process::Command::new("reg").args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"]).output() {
+    if let Ok(out) = crate::fsx::no_window(std::process::Command::new("reg").args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])).output() {
         let text = String::from_utf8_lossy(&out.stdout);
         if let Some(line) = text.lines().find(|l| l.contains("SteamPath")) {
             if let Some(p) = line.split("REG_SZ").nth(1) {
