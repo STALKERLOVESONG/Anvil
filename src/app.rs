@@ -582,6 +582,10 @@ impl AnvilApp {
         if let (Some(template), _) = crate::gun_maker::launch_args() {
             app.start_gun(&template);
         }
+        // an Item Maker window (File > Item Maker)
+        if let Some(template) = crate::item_maker::launch_arg() {
+            app.start_item(&template);
+        }
         app
     }
 
@@ -2041,6 +2045,23 @@ impl AnvilApp {
                                 ui.close_menu();
                                 if self.confirm_discard() {
                                     self.start_gun("glock19");
+                                }
+                            }
+                        }
+                    });
+                    ui.menu_button("Item Maker (new window)", |ui| {
+                        for (key, label) in crate::item_maker::TEMPLATES {
+                            if ui.button(label).on_hover_text("A new window the same size as this one, with a real-size blockout of a knife, axe, tool or any item, its grips and which pockets it fits").clicked() {
+                                ui.close_menu();
+                                self.open_item_window(ctx, key);
+                            }
+                        }
+                        if self.map.gun.is_none() && self.map.item.is_none() {
+                            ui.separator();
+                            if ui.button("Start a knife in this window (replaces this map)").clicked() {
+                                ui.close_menu();
+                                if self.confirm_discard() {
+                                    self.start_item("knife");
                                 }
                             }
                         }
@@ -4011,7 +4032,7 @@ impl AnvilApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let t = format!("Anvil{} - {}{}", if self.map.gun.is_some() { " Gun Maker" } else { "" }, self.map.name, if self.dirty { " *" } else { "" });
+        let t = format!("Anvil{} - {}{}", if self.map.gun.is_some() { " Gun Maker" } else if self.map.item.is_some() { " Item Maker" } else { "" }, self.map.name, if self.dirty { " *" } else { "" });
         if t != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.title = t;
@@ -4318,6 +4339,7 @@ impl AnvilApp {
         self.poll_blend(ctx);
         self.poll_update(ctx);
         self.gun_maker_window(ctx);
+        self.item_maker_window(ctx);
         if self.live.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }

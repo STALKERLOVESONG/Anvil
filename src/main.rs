@@ -27,6 +27,8 @@ mod gltf;
 mod gun_maker;
 mod gun_maker_ui;
 mod gun_ref;
+mod item_maker;
+mod item_maker_ui;
 mod hiding;
 mod knife;
 mod lighting;
@@ -112,9 +114,31 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // `anvil.exe --export-item <item.anvil | knife | hatchet ...> <out.mustard>`: an Item Maker item pack, no window
+    if let Some(i) = args.iter().position(|a| a == "--export-item") {
+        let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
+            eprintln!("usage: anvil --export-item <item.anvil | template> <out.mustard>");
+            std::process::exit(2);
+        };
+        let m = if item_maker::TEMPLATES.iter().any(|(k, _)| k == src) { Ok(item_maker::template_map(src)) } else { map::Map::load(std::path::Path::new(src)) };
+        match m.and_then(|m| item_maker::export(&m, &mut mesh::ModelCache::default(), std::path::Path::new(dst))) {
+            Ok(msg) => println!("{msg}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     // `--gun <template> [--size w h]`: a Gun Maker window (opened from File > Gun Maker, the same size as the editor)
     let (gun, size) = gun_maker::launch_args();
-    let title = if gun.is_some() { "Anvil Gun Maker" } else { "Anvil" };
+    let title = if gun.is_some() {
+        "Anvil Gun Maker"
+    } else if item_maker::launch_arg().is_some() {
+        "Anvil Item Maker"
+    } else {
+        "Anvil"
+    };
     let mut viewport = egui::ViewportBuilder::default().with_inner_size(size.unwrap_or([1500.0, 920.0])).with_min_inner_size([900.0, 600.0]).with_title(title);
     if let Some(icon) = branding::window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
