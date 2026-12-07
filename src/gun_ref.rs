@@ -302,10 +302,12 @@ pub fn fetch_missing(spec: &GunSpec) {
 
 // ------------------------------------------------------------------ hands
 
-/// Parent of each of the 26 hand bones (OpenXR order). Palm and wrist are both relative to the grab point.
+/// Parent of each of the 26 hand bones (OpenXR order). The wrist is relative to the grab point; the palm
+/// is a fixed offset under the wrist (every game pose stores the same palm values).
 pub fn bone_parent(i: usize) -> Option<usize> {
     match i {
-        0 | 1 => None,
+        1 => None,
+        0 => Some(1),
         2 | 6 | 11 | 16 | 21 => Some(1),
         _ => Some(i - 1),
     }
@@ -326,7 +328,8 @@ pub fn hand_bones(p: &PoseData, curl: [f32; 5], left: bool) -> (Vec<(Vec3, Quat)
     let (pos, rot) = own_left.unwrap_or((&p.pos, &p.rot));
     let mirror = left && own_left.is_none();
     let mut w: Vec<(Vec3, Quat)> = vec![(Vec3::ZERO, Quat::IDENTITY); 26];
-    for i in 0..26 {
+    // the wrist first: everything else (the palm too) hangs under it
+    for i in std::iter::once(1).chain(std::iter::once(0)).chain(2..26) {
         let lp = Vec3::from(pos[i]);
         let lq = Quat::from_array(rot[i]).normalize();
         let (pp, pq) = bone_parent(i).map(|j| w[j]).unwrap_or((Vec3::ZERO, Quat::IDENTITY));
