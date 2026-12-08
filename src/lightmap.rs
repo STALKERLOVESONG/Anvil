@@ -1286,7 +1286,8 @@ pub fn level_json(b: &LmBake) -> serde_json::Value {
         },
     });
     if let Some(p) = &b.probes {
-        let flat: Vec<f32> = p.sh.iter().flat_map(|c| c.iter().flat_map(|v| v.iter().copied())).map(|x| (x * 10000.0).round() / 10000.0).collect();
+        // rounded as f64: an f32 widened to f64 would print as 0.12340000271797180
+        let flat: Vec<f64> = p.sh.iter().flat_map(|c| c.iter().flat_map(|v| v.iter().copied())).map(|x| (x as f64 * 10000.0).round() / 10000.0).collect();
         v["probes"] = json!({ "origin": [p.origin.x, p.origin.y, p.origin.z], "spacing": p.spacing, "counts": p.counts, "basis": "sh9-radiance", "sh": flat });
     }
     v
