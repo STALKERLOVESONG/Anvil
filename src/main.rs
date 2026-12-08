@@ -17,10 +17,13 @@ mod edge_loops;
 mod editmode;
 mod entities;
 mod export_mustard;
+mod lightmap;
+mod lightmap_ui;
 mod export_roblox;
 mod export_unity;
 mod faces_ui;
 mod fsx;
+mod game_pull;
 mod gizmo;
 mod glb;
 mod gltf;
@@ -81,14 +84,47 @@ fn main() -> eframe::Result<()> {
         mcp::serve();
         return Ok(());
     }
-    // `anvil.exe --export-mustard <map.anvil> <out.mustard>`: a Footlong level pack, no window
+    // `anvil.exe --export-mustard <map.anvil> <out.mustard> [--bake]`: a Footlong level pack, no window
+    // (--bake: with baked lighting, using the Footlong bake settings)
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--export-mustard") {
         let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
-            eprintln!("usage: anvil --export-mustard <map.anvil> <out.mustard>");
+            eprintln!("usage: anvil --export-mustard <map.anvil> <out.mustard> [--bake]");
             std::process::exit(2);
         };
-        let res = map::Map::load(std::path::Path::new(src)).and_then(|m| export_mustard::export(&m, &mut mesh::ModelCache::default(), &settings::Settings::load(), std::path::Path::new(dst)));
+        let bake = args.iter().any(|a| a == "--bake");
+        let res = map::Map::load(std::path::Path::new(src)).and_then(|m| {
+            let s = settings::Settings::load();
+            let mut models = mesh::ModelCache::default();
+            let baked = if bake {
+                let sun = lighting::sun_dir(s.sun_azimuth, s.sun_elevation);
+                let progress = std::sync::Arc::new(lightmap::LmProgress::default());
+                let p2 = progress.clone();
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let s2 = stop.clone();
+                let watcher = std::thread::spawn(move || {
+                    let mut last = String::new();
+                    while !s2.load(std::sync::atomic::Ordering::Relaxed) {
+                        let (stage, f) = p2.read();
+                        let line = format!("{stage} {:.0}%", f * 100.0);
+                        if line != last {
+                            eprintln!("bake: {line}");
+                            last = line;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                });
+                let b = lightmap::bake(&m, &mut models, sun, &s.footlong_bake, &progress, &std::sync::atomic::AtomicBool::new(false));
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                let _ = watcher.join();
+                let b = b.ok_or("bake cancelled")?;
+                eprintln!("bake: {} lightmap(s), {} texels at {:.1} texels/m in {:.1} s", b.atlases.len(), b.texels, b.texels_per_meter, b.millis as f32 / 1000.0);
+                Some(b)
+            } else {
+                None
+            };
+            export_mustard::export_baked(&m, &mut models, &s, baked.as_ref(), std::path::Path::new(dst))
+        });
         match res {
             Ok(msg) => println!("{msg}"),
             Err(e) => {

@@ -38,6 +38,7 @@ fn f(v: f32) -> String {
 }
 
 pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: &Path) -> Result<String, String> {
+    let map = &*crate::gun_ref::without_game_assets(map);
     let s = settings.unity_scale;
     let stem = obj_path.file_stem().and_then(|x| x.to_str()).unwrap_or("map").to_string();
     let dir = obj_path.parent().unwrap_or(Path::new("."));

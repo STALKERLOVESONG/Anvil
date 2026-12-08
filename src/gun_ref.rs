@@ -121,6 +121,75 @@ pub fn cache_dir() -> PathBuf {
     base.join("Anvil").join("gameref")
 }
 
+/// A model from the player's own game files (this cache): shown in Anvil, never exported, packed or sent.
+pub fn is_game_asset(path: &str) -> bool {
+    let norm = |p: &str| p.replace('\\', "/").to_ascii_lowercase();
+    let p = norm(path);
+    // the same folder name on any PC (a map moved between PCs keeps its paths)
+    if p.contains("/anvil/gameref/") {
+        return true;
+    }
+    match (std::path::Path::new(path).canonicalize(), cache_dir().canonicalize()) {
+        (Ok(f), Ok(c)) => f.starts_with(c),
+        _ => false,
+    }
+}
+
+/// The map without its game-file models (props placed from Game prefabs): what every export, pack,
+/// package, plugin and Team Create sees. Packs only ever name game items by RefId.
+pub fn without_game_assets(map: &Map) -> std::borrow::Cow<'_, Map> {
+    let game = |o: &Object| matches!(&o.kind, Kind::Prop { model, .. } if is_game_asset(model));
+    if !map.objects.iter().any(game) {
+        return std::borrow::Cow::Borrowed(map);
+    }
+    let mut m = map.clone();
+    m.objects.retain(|o| !game(o));
+    std::borrow::Cow::Owned(m)
+}
+
+/// A prefab the extractor can read from the game (its --list-prefabs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct GamePrefab {
+    /// extref://... (items) or "<container guid>/<name>" (hands).
+    pub key: String,
+    pub name: String,
+    /// Its .glb in the cache once fetched.
+    pub file: String,
+    /// Guns, Ammo, Attachments, Items, Sosig, Hands.
+    pub group: String,
+}
+
+impl GamePrefab {
+    pub fn path(&self) -> PathBuf {
+        cache_dir().join(&self.file)
+    }
+    pub fn cached(&self) -> bool {
+        self.path().is_file()
+    }
+    pub fn is_item(&self) -> bool {
+        self.key.contains("://")
+    }
+}
+
+/// Every prefab in the game (reloaded when the extractor rewrites the list).
+pub fn prefabs() -> Arc<Vec<GamePrefab>> {
+    static LIST: Mutex<Option<(Option<std::time::SystemTime>, Arc<Vec<GamePrefab>>)>> = Mutex::new(None);
+    let f = cache_dir().join("prefabs.json");
+    let stamp = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+    let mut g = LIST.lock().unwrap();
+    if let Some((s, l)) = g.as_ref() {
+        if *s == stamp {
+            return l.clone();
+        }
+    }
+    let list: Vec<GamePrefab> = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let list: Vec<GamePrefab> = list.into_iter().filter(|p| !p.file.is_empty() && !p.file.contains(['/', '\\']) && !p.file.starts_with('.')).collect();
+    let l = Arc::new(list);
+    *g = Some((stamp, l.clone()));
+    l
+}
+
 /// "extref://footlong.base/G17Gen3" -> "G17Gen3" (as the cache names it).
 pub fn short(r: &str) -> String {
     r.trim().rsplit('/').next().unwrap_or("").chars().map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '_' }).collect()
@@ -226,6 +295,11 @@ pub fn fetch_state() -> Fetch {
 
 /// Reads `refs` (extref://...) and `poses` (names) from the player's game files in the background.
 pub fn fetch(refs: Vec<String>, poses: Vec<String>) {
+    fetch_all(refs, poses, Vec::new(), false)
+}
+
+/// Like [`fetch`], with prefabs by key ("<container guid>/<name>") and, if `list`, the prefab list again.
+pub fn fetch_all(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, list: bool) {
     if matches!(*FETCH.lock().unwrap(), Fetch::Running(_)) {
         return;
     }
@@ -238,7 +312,10 @@ pub fn fetch(refs: Vec<String>, poses: Vec<String>) {
         *FETCH.lock().unwrap() = Fetch::Failed("Set your game pack (footlong.base.hdog) and the HdogViewer folder under Game files.".into());
         return;
     }
-    let what = refs.iter().map(|r| short(r)).chain(poses.iter().cloned()).collect::<Vec<_>>().join(", ");
+    let mut what = refs.iter().map(|r| short(r)).chain(poses.iter().cloned()).chain(prefabs.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string())).collect::<Vec<_>>().join(", ");
+    if what.is_empty() {
+        what = "the list of game prefabs".into();
+    }
     *FETCH.lock().unwrap() = Fetch::Running(what.clone());
     std::thread::spawn(move || {
         let python = if c.python.trim().is_empty() { "python".to_string() } else { c.python.trim().to_string() };
@@ -249,6 +326,12 @@ pub fn fetch(refs: Vec<String>, poses: Vec<String>) {
         }
         for p in &poses {
             cmd.arg("--pose").arg(p);
+        }
+        for p in &prefabs {
+            cmd.arg("--prefab").arg(p);
+        }
+        if list || !cache_dir().join("prefabs.json").is_file() {
+            cmd.arg("--list-prefabs");
         }
         if !cache_dir().join("pose_names.json").is_file() {
             cmd.arg("--list-poses");
@@ -746,5 +829,26 @@ mod tests {
     fn overlay_ids_are_not_map_ids() {
         assert!(is_overlay(OVERLAY_ID + 3));
         assert!(!is_overlay(12345));
+    }
+}
+
+#[cfg(test)]
+mod game_asset_tests {
+    use super::*;
+
+    #[test]
+    fn game_models_never_leave_the_pc() {
+        let game = cache_dir().join("G17Gen3.glb").to_string_lossy().to_string();
+        assert!(is_game_asset(&game));
+        assert!(is_game_asset("D:/Other/PC/AppData/Local/Anvil/gameref/M4A1.glb"), "a map from another PC");
+        assert!(!is_game_asset("C:/models/crate.glb"));
+        let mut map = Map::default();
+        map.objects.push(Object::new(Kind::Prop { model: game, scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [255; 3], Material::SmoothPlastic));
+        map.objects.push(Object::new(Kind::Prop { model: "C:/models/crate.glb".into(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [255; 3], Material::SmoothPlastic));
+        let out = without_game_assets(&map);
+        assert_eq!(out.objects.len(), 1);
+        assert!(matches!(&out.objects[0].kind, Kind::Prop { model, .. } if model == "C:/models/crate.glb"));
+        map.objects.remove(0);
+        assert!(matches!(without_game_assets(&map), std::borrow::Cow::Borrowed(_)), "no copy when there's nothing to drop");
     }
 }

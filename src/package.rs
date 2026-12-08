@@ -123,6 +123,7 @@ pub fn model_bundle(model: &str, bytes: &[u8], allow: &dyn Fn(&Path) -> bool) ->
 }
 
 pub fn save_package(map: &Map, settings: &Settings, path: &Path) -> Result<String, String> {
+    let map = &*crate::gun_ref::without_game_assets(map); // game models stay on this PC
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut done: HashMap<String, String> = HashMap::new();
     let mut missing = Vec::new();

@@ -39,6 +39,17 @@ impl AnvilApp {
         let mut add_model = false;
         egui::Window::new("Settings").open(&mut open).default_width(580.0).default_height(660.0).vscroll(true).show(ctx, |ui| {
             add_model = settings_ui(ui, &mut self.settings);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("H3VR2 game files");
+                if ui.button("Get game from headset (adb)…").on_hover_text("Copy your own H3VR2 content from your Quest, then place the game's own prefabs (guns, items, hands) to build against. Never exported.").clicked() {
+                    self.game.open = true;
+                    crate::game_pull::start(false);
+                }
+                if ui.button("Game prefabs…").clicked() {
+                    self.game.open = true;
+                }
+            });
             egui::CollapsingHeader::new("Experimental: live sync to Roblox Studio / Blender").default_open(false).show(ui, |ui| {
                 self.live_settings_ui(ui);
             });
@@ -510,6 +521,7 @@ impl AnvilApp {
                 if ui.button("Footlong level (.mustard)…").clicked() {
                     action = Some("mustard");
                 }
+                self.lm_bake_ui(ui);
                 ui.add_space(8.0);
                 ui.separator();
                 ui.label(RichText::new("Blender").strong());

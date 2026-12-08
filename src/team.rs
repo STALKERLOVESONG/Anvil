@@ -1259,6 +1259,11 @@ impl Session {
     }
 
     fn send_file(&mut self, conn: u32, key: &str, file: &Path) {
+        // the player's game files never leave this PC
+        if crate::gun_ref::is_game_asset(key) || crate::gun_ref::is_game_asset(&file.to_string_lossy()) {
+            self.send_to(conn, &line(&Msg::AssetMissing { path: key.to_string() }));
+            return;
+        }
         let ok_ext = ASSET_EXTS.contains(&path_ext(key).as_str()) && ASSET_EXTS.contains(&path_ext(&file.to_string_lossy()).as_str());
         if ok_ext && is_gltf(key) && is_gltf(&file.to_string_lossy()) {
             let msg = self.gltf_msg(key, file);

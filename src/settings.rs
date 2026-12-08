@@ -186,6 +186,10 @@ pub struct Settings {
 
     /// File names of "move" plugins that are switched on.
     pub enabled_plugins: Vec<String>,
+    /// Baked lighting for Footlong (.mustard) levels.
+    pub footlong_bake: crate::lightmap::LmSettings,
+    /// Footlong levels: have H3VR2Lib build a navmesh so sosigs can walk.
+    pub footlong_navmesh: bool,
     pub roblox_creator_group: bool,
     pub roblox_creator_id: String,
     /// Thickness of the wedge pairs used to export editable meshes to Roblox.
@@ -310,7 +314,9 @@ impl Default for Settings {
             text_depth: 0.6,
             presets: default_presets(),
             model_library: Vec::new(),
-            enabled_plugins: vec!["snap_to_part.rhai".into()],
+            enabled_plugins: vec!["snap_to_part.rhai".into(), "transform_gizmo.rhai".into()],
+            footlong_bake: crate::lightmap::LmSettings::default(),
+            footlong_navmesh: true,
             roblox_creator_group: false,
             roblox_creator_id: String::new(),
             mesh_wedge_thickness: 0.1,

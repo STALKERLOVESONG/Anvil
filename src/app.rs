@@ -280,6 +280,10 @@ pub struct AnvilApp {
     pub(crate) live: Option<crate::livesync::LiveServer>,
     pub(crate) live_error: String,
     pub(crate) blend_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Footlong baked lighting.
+    pub(crate) lm: crate::lightmap_ui::LmState,
+    /// Game files window: the game from the headset, game prefabs.
+    pub(crate) game: crate::game_pull::GameUi,
     pub(crate) update: crate::updater::UpdState,
     pub(crate) update_checked: bool,
     pub(crate) update_hidden: bool,
@@ -637,6 +641,8 @@ impl AnvilApp {
             live: None,
             live_error: String::new(),
             blend_rx: None,
+            lm: Default::default(),
+            game: Default::default(),
             update: Default::default(),
             update_checked: false,
             update_hidden: false,
@@ -716,6 +722,12 @@ impl AnvilApp {
                 app.settings.enabled_plugins.push(f);
                 let _ = app.settings.save();
             }
+        }
+        // the transform gizmo (move / rotate / scale handles) is always on at start
+        const GIZMO: &str = "transform_gizmo.rhai";
+        if app.plugins.plugins.iter().any(|p| p.file == GIZMO && p.kind == PluginKind::Gizmo) && !app.settings.enabled_plugins.iter().any(|f| f == GIZMO) {
+            app.settings.enabled_plugins.push(GIZMO.into());
+            let _ = app.settings.save();
         }
         if let Some(arg) = std::env::args().nth(1) {
             app.open_path(PathBuf::from(arg));
@@ -1135,6 +1147,12 @@ impl AnvilApp {
                 Some(Self::make_brush(&t, pos, t.size))
             }
             Tool::Prop => match &self.active_model {
+                // game models are in meters: real size in this map's units
+                Some(m) if crate::gun_ref::is_game_asset(m) => {
+                    let mut o = Object::new(Kind::Prop { model: m.clone(), scale: Vec3::splat(crate::game_pull::game_model_scale(&self.map)), roblox_mesh_id: String::new() }, at, [255, 255, 255], Material::SmoothPlastic);
+                    o.name = format!("Game: {}", std::path::Path::new(m).file_stem().and_then(|s| s.to_str()).unwrap_or("prefab"));
+                    Some(o)
+                }
                 Some(m) => Some(Object::new(Kind::Prop { model: m.clone(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, at, [200, 200, 200], Material::SmoothPlastic)),
                 None => return Err("Pick a model in the Library panel first (Models > Add…)".into()),
             },
@@ -1556,10 +1574,7 @@ impl AnvilApp {
         let Some(p) = rfd::FileDialog::new().add_filter("Footlong level pack", &["mustard"]).set_file_name(name).save_file() else {
             return;
         };
-        self.status = match crate::export_mustard::export(&self.map, &mut self.models, &self.settings, &p) {
-            Ok(m) => m,
-            Err(e) => format!("Export failed: {e}"),
-        };
+        self.export_mustard_baked(p);
     }
 
     pub(crate) fn export_rbxmx(&mut self) {
@@ -2250,6 +2265,9 @@ impl AnvilApp {
                 }
                 if ui.button("Settings").clicked() {
                     self.show_settings = !self.show_settings;
+                }
+                if ui.button("Game").on_hover_text("Your H3VR2 from the headset (adb) and its prefabs: guns, items, hands").clicked() {
+                    self.game.open = !self.game.open;
                 }
                 if ui.button("Help").clicked() {
                     self.show_help = !self.show_help;
@@ -4337,6 +4355,7 @@ impl AnvilApp {
         self.poll_team(ctx);
         self.poll_live();
         self.poll_blend(ctx);
+        self.poll_lm_bake(ctx);
         self.poll_update(ctx);
         self.gun_maker_window(ctx);
         self.item_maker_window(ctx);
@@ -4368,6 +4387,7 @@ impl AnvilApp {
         self.viewports(ctx);
         if self.play.is_none() {
             self.settings_window(ctx);
+            self.game_files_window(ctx);
             self.help_window(ctx);
             self.textures_window(ctx);
             self.plugins_window(ctx);

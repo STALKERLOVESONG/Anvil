@@ -28,7 +28,7 @@ const AO_RADIUS: f32 = 6.0;
 /// Light bounces off surfaces at most this far away (studs).
 const BOUNCE_RADIUS: f32 = 32.0;
 /// Shadow-casting triangles longer than this are cut up for faster rays (studs).
-const SPLIT_LEN: f32 = 8.0;
+pub(crate) const SPLIT_LEN: f32 = 8.0;
 /// ...as long as there are fewer pieces than this.
 const SPLIT_MAX: usize = 1_500_000;
 /// Extra light is stored as 0..4 in steps of 1/64.
@@ -200,12 +200,12 @@ impl Bake {
 // Ray tracing: a bounding volume hierarchy over every shadow-casting triangle
 // ---------------------------------------------------------------------------
 
-struct Tri {
-    a: Vec3,
-    e1: Vec3,
-    e2: Vec3,
+pub(crate) struct Tri {
+    pub(crate) a: Vec3,
+    pub(crate) e1: Vec3,
+    pub(crate) e2: Vec3,
     /// (mesh, triangle) it came from.
-    src: (u32, u32),
+    pub(crate) src: (u32, u32),
     /// Where its corners are in that triangle (barycentric b1, b2): a big
     /// triangle is cut into pieces.
     ob: [glam::Vec2; 3],
@@ -214,7 +214,7 @@ struct Tri {
 impl Tri {
     /// Barycentric (b1, b2) in the original triangle of a hit at (u, v) on this piece.
     #[inline]
-    fn original(&self, u: f32, v: f32) -> (f32, f32) {
+    pub(crate) fn original(&self, u: f32, v: f32) -> (f32, f32) {
         let b = self.ob[0] * (1.0 - u - v) + self.ob[1] * u + self.ob[2] * v;
         (b.x, b.y)
     }
@@ -222,7 +222,7 @@ impl Tri {
 
 /// Adds a shadow caster, cut into quarters while it's long (a few huge
 /// triangles make every ray test them all).
-fn push_caster(out: &mut Vec<Tri>, p: [Vec3; 3], ob: [glam::Vec2; 3], src: (u32, u32), depth: u32) {
+pub(crate) fn push_caster(out: &mut Vec<Tri>, p: [Vec3; 3], ob: [glam::Vec2; 3], src: (u32, u32), depth: u32) {
     let longest = (p[1] - p[0]).length().max((p[2] - p[1]).length()).max((p[0] - p[2]).length());
     if longest <= SPLIT_LEN || depth >= 8 || out.len() >= SPLIT_MAX {
         out.push(Tri { a: p[0], e1: p[1] - p[0], e2: p[2] - p[0], src, ob });
@@ -245,20 +245,20 @@ struct Node {
     count: u32,
 }
 
-struct Bvh {
+pub(crate) struct Bvh {
     nodes: Vec<Node>,
-    tris: Vec<Tri>,
+    pub(crate) tris: Vec<Tri>,
 }
 
-struct Hit {
-    t: f32,
-    u: f32,
-    v: f32,
-    tri: u32,
+pub(crate) struct Hit {
+    pub(crate) t: f32,
+    pub(crate) u: f32,
+    pub(crate) v: f32,
+    pub(crate) tri: u32,
 }
 
 impl Bvh {
-    fn build(mut tris: Vec<Tri>) -> Bvh {
+    pub(crate) fn build(mut tris: Vec<Tri>) -> Bvh {
         let mut nodes = Vec::with_capacity(tris.len() / 2 + 1);
         if tris.is_empty() {
             return Bvh { nodes, tris };
@@ -404,7 +404,7 @@ impl Bvh {
     }
 
     /// Is anything in the way within `tmax`?
-    fn occluded(&self, o: Vec3, d: Vec3, tmax: f32) -> bool {
+    pub(crate) fn occluded(&self, o: Vec3, d: Vec3, tmax: f32) -> bool {
         if self.nodes.is_empty() {
             return false;
         }
@@ -432,7 +432,7 @@ impl Bvh {
     }
 
     /// The nearest triangle hit within `tmax`.
-    fn closest(&self, o: Vec3, d: Vec3, mut tmax: f32) -> Option<Hit> {
+    pub(crate) fn closest(&self, o: Vec3, d: Vec3, mut tmax: f32) -> Option<Hit> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -501,7 +501,7 @@ fn sun_disk(sun: Vec3, n: u32) -> Vec<Vec3> {
         .collect()
 }
 
-fn basis(n: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn basis(n: Vec3) -> (Vec3, Vec3) {
     let t = if n.y.abs() < 0.9 { Vec3::Y.cross(n).normalize() } else { Vec3::X.cross(n).normalize() };
     (t, n.cross(t))
 }

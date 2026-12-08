@@ -557,6 +557,7 @@ pub fn item_json(map: &Map, spec: &ItemSpec, roles: &[Role], bounds: Option<(Vec
 
 /// The whole pack as zip bytes.
 pub fn pack_bytes(map: &Map, models: &mut ModelCache) -> Result<Vec<u8>, String> {
+    let map = &*crate::gun_ref::without_game_assets(map); // game models stay on this PC
     let spec = map.item.as_ref().ok_or("This map isn't an item (File > Item Maker)")?;
     if spec.base.trim().is_empty() {
         return Err("Set the base item first (the game item yours works like)".into());

@@ -1003,12 +1003,14 @@ pub fn to_luau(nodes: &[Node], root_name: &str) -> String {
 }
 
 pub fn export_rbxmx(map: &Map, cache: &mut ModelCache, settings: &Settings, path: &Path) -> Result<String, String> {
+    let map = &*crate::gun_ref::without_game_assets(map);
     let nodes = build_nodes(map, cache, settings);
     std::fs::write(path, to_rbxmx(&nodes, &map.name)).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(format!("Roblox: wrote {} parts to {}", count_parts(&nodes), path.display()))
 }
 
 pub fn export_luau(map: &Map, cache: &mut ModelCache, settings: &Settings, path: &Path) -> Result<String, String> {
+    let map = &*crate::gun_ref::without_game_assets(map);
     let nodes = build_nodes(map, cache, settings);
     std::fs::write(path, to_luau(&nodes, &map.name)).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(format!("Roblox: wrote command bar script with {} parts to {}", count_parts(&nodes), path.display()))

@@ -471,7 +471,7 @@ fn short_end(p: Point) -> &'static str {
 }
 
 /// Paths to the player's game pack and the extractor (saved on this PC only).
-fn game_files_ui(ui: &mut egui::Ui) {
+pub(crate) fn game_files_ui(ui: &mut egui::Ui) {
     let mut c = gun_ref::config();
     let before = c.clone();
     egui::Grid::new("game_files").num_columns(3).spacing([6.0, 4.0]).show(ui, |ui| {

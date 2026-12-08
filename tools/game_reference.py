@@ -7,6 +7,8 @@ Reads a gun (or magazine) from YOUR OWN copy of Footlong's content pack
   <cache>/<Name>.json   its grab points (+ the game hand pose each one uses),
                         muzzle and magazine well
   <cache>/poses/<pose>.json   hand poses (26 bones, right hand)
+  <cache>/prefabs.json  what can be fetched: every item (by RefId) and the
+                        hand prefabs (--list-prefabs)
 
 Everything is converted to glTF space (meters, Y up, right-handed): Unity
 position (x, y, z) -> (-x, y, z), rotation (x, y, z, w) -> (x, -y, -z, w).
@@ -16,7 +18,8 @@ exported .mustard packs (packs only name the game item by its RefId).
 
 usage:
   python game_reference.py --viewer <HdogViewer dir> --pack <footlong.base.hdog>
-                           --out <cache dir> (--ref extref://footlong.base/G17Gen3 ... | --pose NAME ...)
+                           --out <cache dir> (--ref extref://footlong.base/G17Gen3 ... | --pose NAME ...
+                           | --prefab <container guid>/<GameObject name> ... | --list-prefabs)
 """
 from __future__ import annotations
 
@@ -141,6 +144,14 @@ class Game:
             raise SystemExit(f"{ref}: its prefab isn't in the pack")
         return self.obj(pick[0], pick[1])
 
+    def prefab_named(self, key: str):
+        """A prefab by "<container guid>/<root GameObject name>" (as --list-prefabs writes them)."""
+        guid, _, name = key.partition("/")
+        row = self.db.execute("SELECT cab, path_id FROM objects WHERE container=? AND type='GameObject' AND name=? LIMIT 1", (guid, name)).fetchone()
+        if not row:
+            raise SystemExit(f"{key}: no such prefab in the pack")
+        return self.obj(*row)
+
     def pose(self, asset_obj):
         t = asset_obj.read_typetree()
         right, left = t.get("rightHandPose"), t.get("leftHandPose")
@@ -188,11 +199,20 @@ class Walk:
         here = parent.then(Xf(v3(tt["m_LocalPosition"]), q4(tt["m_LocalRotation"]), v3(tt["m_LocalScale"])))
         mf = next((c for c in comps if c.type.name == "MeshFilter"), None)
         mr = next((c for c in comps if c.type.name == "MeshRenderer"), None)
+        smr = next((c for c in comps if c.type.name == "SkinnedMeshRenderer"), None)
         if mf is not None and mr is not None:
             mrt = mr.read_typetree()
             if mrt.get("m_Enabled", 1):
                 mesh = g.follow(mf, mf.read_typetree()["m_Mesh"])
                 mats = [g.follow(mr, m) for m in mrt.get("m_Materials", [])]
+                if mesh is not None:
+                    self.meshes.append((name, here, mesh, mats))
+        elif smr is not None:
+            # skinned (hands, sosigs): the mesh as modelled (its bind pose), at the renderer
+            st = smr.read_typetree()
+            if st.get("m_Enabled", 1):
+                mesh = g.follow(smr, st["m_Mesh"])
+                mats = [g.follow(smr, m) for m in st.get("m_Materials", [])]
                 if mesh is not None:
                     self.meshes.append((name, here, mesh, mats))
         for c in comps:
@@ -220,7 +240,7 @@ class Walk:
 
 
 def texture_png(g: Game, mat_obj):
-    """The material's base colour texture as PNG bytes (at most 512 px), or None."""
+    """The material's base colour texture as PNG bytes (at most 1024 px), or None."""
     if mat_obj is None:
         return None, (1, 1, 1, 1)
     try:
@@ -241,7 +261,7 @@ def texture_png(g: Game, mat_obj):
             continue
         try:
             img = tex.read().image
-            img.thumbnail((512, 512))
+            img.thumbnail((1024, 1024))
             b = io.BytesIO()
             img.convert("RGBA").save(b, "PNG")
             return b.getvalue(), color
@@ -391,6 +411,50 @@ def export_item(g: Game, ref: str, out: str):
     print(f"{ref}: {len(w.meshes)} meshes, {len(grips)} grab points -> {safe(name)}.glb")
 
 
+def prefab_file(key: str) -> str:
+    """Cache file of a --prefab key: several prefabs share a name (OXRRightHand), so the container is in it."""
+    guid, _, name = key.partition("/")
+    return f"{safe(name)}_{guid[:8]}.glb"
+
+
+def export_prefab(g: Game, key: str, out: str):
+    w = Walk(g)
+    w.go(g.prefab_named(key), Xf(), "")
+    write_glb(os.path.join(out, prefab_file(key)), w, g)
+    print(f"{key}: {len(w.meshes)} meshes -> {prefab_file(key)}")
+
+
+HAND_RE = re.compile(r"(hand_mesh|glove.*hand|^sosig_hand$)", re.I)  # the OXR*Hand objects are bones only
+
+
+def list_prefabs(g: Game, out: str):
+    items = []
+    guns = {r[0] for r in g.db.execute("SELECT DISTINCT ref_id FROM objects WHERE script_class='ItemDef' AND firearm=1 AND ref_id IS NOT NULL")}
+    for ref, name in g.db.execute("SELECT DISTINCT ref_id, name FROM objects WHERE script_class='ItemDef' AND ref_id IS NOT NULL ORDER BY name"):
+        low = (name or ref).lower()
+        if ref in guns and not re.search(r"magazine|clip|round_|speedloader", low):
+            group = "Guns"
+        elif re.search(r"magazine|clip|speedloader|round_|cartridge|shell_", low):
+            group = "Ammo"
+        elif low.startswith("sosig"):
+            group = "Sosig"
+        elif re.search(r"scope|reflex|sight|grip|stock|suppress|muzzle|laser|light_|rail|mount|bipod|foregrip", low):
+            group = "Attachments"
+        else:
+            group = "Items"
+        items.append({"key": ref, "name": name or ref.rsplit("/", 1)[-1], "file": f"{safe(ref.rsplit('/', 1)[-1])}.glb", "group": group})
+    seen = set()
+    for name, guid in g.db.execute("SELECT name, container FROM objects WHERE type='GameObject' AND container IS NOT NULL"):
+        if not HAND_RE.search(name or "") or (guid, name) in seen:
+            continue
+        seen.add((guid, name))
+        key = f"{guid}/{name}"
+        items.append({"key": key, "name": f"{name} ({guid[:6]})", "file": prefab_file(key), "group": "Hands"})
+    with open(os.path.join(out, "prefabs.json"), "w") as f:
+        json.dump(items, f)
+    print(f"{len(items)} prefabs")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--viewer", required=True)
@@ -398,12 +462,18 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--ref", action="append", default=[])
     ap.add_argument("--pose", action="append", default=[])
+    ap.add_argument("--prefab", action="append", default=[])
     ap.add_argument("--list-poses", action="store_true")
+    ap.add_argument("--list-prefabs", action="store_true")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     g = Game(a.viewer, a.pack)
     for r in a.ref:
         export_item(g, r, a.out)
+    for k in a.prefab:
+        export_prefab(g, k, a.out)
+    if a.list_prefabs:
+        list_prefabs(g, a.out)
     for n in a.pose:
         p = g.pose_by_name(n)
         if not p:

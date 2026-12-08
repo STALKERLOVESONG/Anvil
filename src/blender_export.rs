@@ -52,6 +52,8 @@ struct Doc {
     lights: Vec<Value>,
     /// Write every picture as PNG (for readers without JPEG).
     png_only: bool,
+    /// Lightmap UVs per object id, per triangle (written as TEXCOORD_1).
+    lightmap_uv: Option<std::sync::Arc<HashMap<u64, Vec<[Vec2; 3]>>>>,
 }
 
 impl Doc {
@@ -191,8 +193,9 @@ impl Doc {
         let smooth = smooth_normals(&wm.mesh.tris, &wm.pos);
         let mut prims = Vec::new();
         for (slot, tris) in groups {
-            let (mut pos, mut nrm, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut pos, mut nrm, mut uvs, mut uv2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             let tex = (slot != NO_TEX).then(|| wm.texs.get(slot as usize)).flatten();
+            let lm = self.lightmap_uv.as_ref().and_then(|m| m.get(&o.id)).filter(|v| v.len() == wm.mesh.tris.len()).cloned();
             for &ti in &tris {
                 let t = wm.mesh.tris[ti];
                 let (a, b, c) = (local(wm.pos[t[0] as usize]), local(wm.pos[t[1] as usize]), local(wm.pos[t[2] as usize]));
@@ -216,6 +219,9 @@ impl Doc {
                     let uv = wm.tri_uv.get(ti).copied().unwrap_or([Vec2::ZERO; 3]);
                     uvs.extend(uv);
                 }
+                if let Some(l) = &lm {
+                    uv2.extend(l[ti]);
+                }
             }
             if pos.is_empty() {
                 continue;
@@ -231,6 +237,11 @@ impl Doc {
                 let uv = self.bin().push(&floats(uvs.iter().flat_map(|p| [p.x, p.y])), Some(34962));
                 self.accessors.push(json!({ "bufferView": uv, "componentType": 5126, "count": uvs.len(), "type": "VEC2" }));
                 attrs["TEXCOORD_0"] = json!(self.accessors.len() - 1);
+            }
+            if uv2.len() == pos.len() {
+                let uv = self.bin().push(&floats(uv2.iter().flat_map(|p| [p.x, p.y])), Some(34962));
+                self.accessors.push(json!({ "bufferView": uv, "componentType": 5126, "count": uv2.len(), "type": "VEC2" }));
+                attrs["TEXCOORD_1"] = json!(self.accessors.len() - 1);
             }
             let alpha = wm.alpha;
             let mat = match tex {
@@ -332,7 +343,12 @@ pub fn scene_glb(map: &Map, models: &mut ModelCache, k: f32) -> Vec<u8> {
 
 /// `scene_glb`, optionally with every picture as PNG.
 pub fn scene_glb_with(map: &Map, models: &mut ModelCache, k: f32, png_only: bool) -> Vec<u8> {
-    let mut d = Doc { png_only, ..Default::default() };
+    scene_glb_lightmapped(map, models, k, png_only, None)
+}
+
+/// `scene_glb_with`, plus lightmap UVs (TEXCOORD_1) for the objects in `lightmap_uv`.
+pub fn scene_glb_lightmapped(map: &Map, models: &mut ModelCache, k: f32, png_only: bool, lightmap_uv: Option<std::sync::Arc<HashMap<u64, Vec<[Vec2; 3]>>>>) -> Vec<u8> {
+    let mut d = Doc { png_only, lightmap_uv, ..Default::default() };
     let mut nodes: Vec<Value> = Vec::new();
     let mut children_of: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
     for o in map.objects.iter().filter(|o| !o.hidden) {

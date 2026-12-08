@@ -605,7 +605,7 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
             let x = &mut *guard;
             let dir = w::plugin_dir(&x.plugin);
             let path = dir.join(w::safe_name(name));
-            let bytes = crate::blender_export::scene_glb_with(&x.map, &mut x.models, meters as f32, true);
+            let bytes = crate::blender_export::scene_glb_with(&crate::gun_ref::without_game_assets(&x.map), &mut x.models, meters as f32, true);
             match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)) {
                 Ok(()) => path.to_string_lossy().to_string(),
                 Err(err) => {
@@ -620,7 +620,7 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
             let x = &mut *guard;
             let dir = w::plugin_dir(&x.plugin);
             let path = dir.join(w::safe_name(name));
-            let bytes = crate::play_export::collision_gltf(&x.map, &mut x.models, meters as f32, props);
+            let bytes = crate::play_export::collision_gltf(&crate::gun_ref::without_game_assets(&x.map), &mut x.models, meters as f32, props);
             match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)) {
                 Ok(()) => path.to_string_lossy().to_string(),
                 Err(err) => {

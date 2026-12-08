@@ -5,7 +5,13 @@
 //! manifest.json                    pack id, name, version, the levels in it
 //! levels/<slug>/level.json         spawns, sun, ambient, non-solid objects, kill height
 //! levels/<slug>/geometry.glb       the textured scene (`blender_export::scene_glb_with`, PNG only)
+//! levels/<slug>/lightmap-N.png     baked light (optional, see `crate::lightmap`): RGBE HDR
 //! ```
+//!
+//! With baked lighting, every lightmapped object gets lightmap UVs (TEXCOORD_1)
+//! and level.json gets "bakedLighting": the lightmaps, each object's lightmap
+//! and scale/offset (by Anvil id, glTF UV convention) and light probes. The
+//! level's lights and sun are then in the lightmaps already.
 //!
 //! Everything is in glTF space: meters, Y up, right-handed. The loader turns
 //! it into Unity's left-handed space (X mirrored) itself.
@@ -109,15 +115,59 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
         "ambient": { "color": [0.55, 0.6, 0.7], "intensity": 1.0 },
         "bounds": { "min": v3(mn), "max": v3(mx) },
         "killY": mn.y - 30.0,
+        "navigation": navigation_json(settings.footlong_navmesh, &non_solid),
+    })
+}
+
+/// level.json's "navigation": H3VR2Lib builds the navmesh when the level loads,
+/// with Unity's own builder (a NavMeshSurface on the level, like the game's
+/// procedural levels), so sosigs walk it exactly like the game's levels.
+/// The values are the game's: every H3VR2 scene's NavMeshData uses agent type 0
+/// (Humanoid): radius 0.4, height 1.7, max slope 45, step 0.75 (0.55 in the hub),
+/// min region area 2, voxel 0.1333 (radius / 3), tile 256. Walkable = the level's
+/// solid objects (its colliders); `exclude` lists Anvil ids left out.
+pub fn navigation_json(bake: bool, non_solid: &[u64]) -> Value {
+    json!({
+        "bake": bake,
+        "agentTypeID": 0,
+        "agentRadius": 0.4,
+        "agentHeight": 1.7,
+        "agentSlope": 45.0,
+        "agentClimb": 0.75,
+        "minRegionArea": 2.0,
+        "voxelSize": 0.13333334,
+        "tileSize": 256,
+        "geometry": "colliders",
+        "exclude": non_solid,
     })
 }
 
 /// The whole pack as zip bytes.
+#[allow(dead_code)] // the unbaked pack (tests, plugins)
 pub fn pack_bytes(map: &Map, models: &mut ModelCache, settings: &Settings) -> Result<Vec<u8>, String> {
+    pack_bytes_baked(map, models, settings, None)
+}
+
+/// `pack_bytes` with baked lighting.
+pub fn pack_bytes_baked(map: &Map, models: &mut ModelCache, settings: &Settings, bake: Option<&crate::lightmap::LmBake>) -> Result<Vec<u8>, String> {
+    let map = &*crate::gun_ref::without_game_assets(map); // game models stay on this PC
     let k = METERS_PER_STUD;
     let slug = slug(&map.name);
-    let level = level_json(map, models, settings, k);
-    let glb = crate::blender_export::scene_glb_with(map, models, k, true);
+    let mut level = level_json(map, models, settings, k);
+    let glb = crate::blender_export::scene_glb_lightmapped(map, models, k, true, bake.map(|b| std::sync::Arc::new(b.uv_map())));
+    let mut extra: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(b) = bake {
+        level["bakedLighting"] = crate::lightmap::level_json(b);
+        // the same sun and sky as the bake, for anything that isn't lightmapped
+        let s = &b.settings;
+        level["sun"]["color"] = json!(s.sun_color);
+        level["sun"]["intensity"] = json!(if s.sun { s.sun_intensity } else { 0.0 });
+        let sky = if s.environment == 0 { [0.0; 3] } else { s.sky_color.map(|c| c * s.sky_intensity) };
+        level["ambient"] = json!({ "color": sky, "intensity": 1.0 });
+        for (i, a) in b.atlases.iter().enumerate() {
+            extra.push((format!("levels/{slug}/lightmap-{i}.png"), crate::lightmap::atlas_png(a)));
+        }
+    }
     let manifest = json!({
         "format": "mustard",
         "formatVersion": 1,
@@ -137,7 +187,7 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache, settings: &Settings) -> Re
         (format!("levels/{slug}/level.json"), serde_json::to_vec_pretty(&level).unwrap_or_default(), deflate),
         (format!("levels/{slug}/geometry.glb"), glb, stored),
     ];
-    for (name, bytes, opts) in files {
+    for (name, bytes, opts) in files.into_iter().chain(extra.into_iter().map(|(n, b)| (n, b, stored))) {
         zw.start_file(name, opts).map_err(|e| e.to_string())?;
         zw.write_all(&bytes).map_err(|e| e.to_string())?;
     }
@@ -146,15 +196,21 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache, settings: &Settings) -> Re
 
 /// Writes `<name>.mustard`. Returns a status line.
 pub fn export(map: &Map, models: &mut ModelCache, settings: &Settings, path: &Path) -> Result<String, String> {
-    let bytes = pack_bytes(map, models, settings)?;
+    export_baked(map, models, settings, None, path)
+}
+
+/// `export` with baked lighting.
+pub fn export_baked(map: &Map, models: &mut ModelCache, settings: &Settings, bake: Option<&crate::lightmap::LmBake>, path: &Path) -> Result<String, String> {
+    let bytes = pack_bytes_baked(map, models, settings, bake)?;
     if bytes.len() as u64 > 150 * 1024 * 1024 {
         return Err(format!("the pack is {} MB; Footlong packs can be at most 150 MB (use smaller textures)", bytes.len() / 1_048_576));
     }
     crate::fsx::write_atomic(path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(format!(
-        "Exported {} ({} KB). Copy it to the headset's Android/data/com.rustltd.h3vr2/files/H3Loader/mustard folder.",
+        "Exported {} ({} KB{}). Copy it to the headset's Android/data/com.rustltd.h3vr2/files/H3Loader/mustard folder.",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("level.mustard"),
-        bytes.len() / 1024
+        bytes.len() / 1024,
+        bake.map(|b| format!(", baked lighting: {} lightmap(s)", b.atlases.len())).unwrap_or_default()
     ))
 }
 
@@ -192,6 +248,26 @@ mod tests {
     }
 
     #[test]
+    fn baked_pack_has_lightmaps_and_uv2() {
+        let map = sample();
+        let lm = crate::lightmap::LmSettings { texels_per_meter: 2.0, samples: 8, probe_spacing: 6.0, ..Default::default() };
+        let sun = crate::lighting::sun_dir(-55.0, 45.0);
+        let b = crate::lightmap::bake(&map, &mut ModelCache::default(), sun, &lm, &Default::default(), &Default::default()).unwrap();
+        let bytes = pack_bytes_baked(&map, &mut ModelCache::default(), &Settings::default(), Some(&b)).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<String> = za.file_names().map(String::from).collect();
+        assert!(names.contains(&"levels/test_yard/lightmap-0.png".to_string()), "{names:?}");
+        let mut lj = String::new();
+        za.by_name("levels/test_yard/level.json").unwrap().read_to_string(&mut lj).unwrap();
+        let lv: Value = serde_json::from_str(&lj).unwrap();
+        assert_eq!(lv["bakedLighting"]["lightmaps"][0]["file"], "lightmap-0.png");
+        let mut glb = Vec::new();
+        za.by_name("levels/test_yard/geometry.glb").unwrap().read_to_end(&mut glb).unwrap();
+        let js = String::from_utf8_lossy(&glb[20..20 + u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize]).to_string();
+        assert!(js.contains("TEXCOORD_1"));
+    }
+
+    #[test]
     fn slug_is_path_safe() {
         assert_eq!(slug("Test Yard!"), "test_yard");
         assert_eq!(slug("../../evil"), "evil");
@@ -208,6 +284,8 @@ mod tests {
         assert_eq!(lv["enemySpawns"].as_array().unwrap().len(), 1);
         assert_eq!(lv["nonSolid"].as_array().unwrap().len(), 1);
         assert!(lv["killY"].as_f64().unwrap() < -29.0);
+        assert_eq!(lv["navigation"]["bake"], true);
+        assert_eq!(lv["navigation"]["agentTypeID"], 0);
     }
 
     #[test]
