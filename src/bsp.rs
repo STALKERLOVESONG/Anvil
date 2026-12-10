@@ -927,6 +927,39 @@ impl Ctx<'_> {
     }
 }
 
+/// Brush entities Source never draws and nothing collides with: trigger volumes, particle and
+/// weather volumes, gameplay zones and visibility helpers. Kept, they turned into solid boxes
+/// hanging in the air (65 `func_dustmotes` walls in one imported level).
+fn volume_only(class: &str) -> bool {
+    class.starts_with("trigger_")
+        || matches!(
+            class,
+            "func_dustmotes"
+                | "func_dustcloud"
+                | "func_smokevolume"
+                | "func_precipitation"
+                | "func_buyzone"
+                | "func_bomb_target"
+                | "func_hostage_rescue"
+                | "func_rescue_zone"
+                | "func_no_defuse"
+                | "func_nobuild"
+                | "func_occluder"
+                | "func_viscluster"
+                | "func_areaportal"
+                | "func_areaportalwindow"
+                | "func_vehicleclip"
+                | "func_clip_vphysics"
+                | "func_respawnroom"
+                | "func_regenerate"
+                | "func_capturezone"
+                | "func_nogrenades"
+                | "env_embers"
+                | "env_bubbles"
+                | "env_wind"
+        )
+}
+
 fn num3(s: Option<&String>) -> Option<DVec3> {
     let v: Vec<f64> = s?.split_whitespace().filter_map(|x| x.parse().ok()).filter(|x: &f64| x.is_finite()).collect();
     (v.len() >= 3).then(|| DVec3::new(v[0], v[1], v[2]))
@@ -1099,7 +1132,7 @@ pub fn import_parsed(bsp: &Bsp, name: &str, content: &dyn Content, opts: &Option
         let sky = in_sky(origin + DVec3::Z * 2.0);
         // brush entities (doors, breakables, func_detail-like brushes)
         if let Some(mi) = e.get("model").and_then(|m| m.strip_prefix('*')).and_then(|m| m.parse::<usize>().ok()) {
-            if mi == 0 || mi >= bsp.models.len() || class.starts_with("trigger_") {
+            if mi == 0 || mi >= bsp.models.len() || volume_only(class) {
                 continue;
             }
             let offset = origin;
@@ -1265,4 +1298,19 @@ pub fn apply(map: &mut Map, imp: Imported) -> Vec<u64> {
         ids.push(map.add(o));
     }
     ids
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::volume_only;
+
+    #[test]
+    fn volumes_are_skipped_and_solid_entities_kept() {
+        for c in ["trigger_multiple", "func_dustmotes", "func_buyzone", "func_precipitation", "func_areaportalwindow"] {
+            assert!(volume_only(c), "{c}");
+        }
+        for c in ["func_door_rotating", "func_breakable", "func_brush", "func_illusionary", "func_wall", "func_detail"] {
+            assert!(!volume_only(c), "{c}");
+        }
+    }
 }
