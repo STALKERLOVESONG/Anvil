@@ -224,7 +224,7 @@ pub fn roblox_json(map: &Map, o: &Object, models: &mut ModelCache, settings: &Se
 pub fn blender_json(map: &Map, o: &Object, models: &mut ModelCache) -> String {
     let wm = world_mesh(o, &map.textures, models);
     let verts: Vec<[f32; 3]> = wm.pos.iter().map(|p| [p.x, -p.z, p.y]).collect();
-    let faces: Vec<[u32; 3]> = if matches!(o.kind, Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {}) { Vec::new() } else { wm.mesh.tris.clone() };
+    let faces: Vec<[u32; 3]> = if matches!(o.kind, Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }) { Vec::new() } else { wm.mesh.tris.clone() };
     let tex = map.texture(o.texture).map(|t| t.image.clone()).unwrap_or_default();
     serde_json::json!({
         "id": o.id, "name": o.name, "path": folder_names(map, o), "verts": verts, "faces": faces,

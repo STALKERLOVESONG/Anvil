@@ -284,6 +284,8 @@ pub struct AnvilApp {
     pub(crate) lm: crate::lightmap_ui::LmState,
     /// Game files window: the game from the headset, game prefabs.
     pub(crate) game: crate::game_pull::GameUi,
+    /// Footlong prefabs palette (VendOS, ATM, doors... for .mustard levels).
+    pub(crate) fl_prefabs: crate::footlong_prefabs::PaletteUi,
     pub(crate) update: crate::updater::UpdState,
     pub(crate) update_checked: bool,
     pub(crate) update_hidden: bool,
@@ -530,7 +532,7 @@ pub(crate) fn apply_scale(map: &mut Map, origs: &[Object], omin: Vec3, omax: Vec
                     }
                 }
                 Kind::Teleport { size, .. } => size[k] *= f,
-                Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} => {}
+                Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. } => {}
             }
         }
     }
@@ -643,6 +645,7 @@ impl AnvilApp {
             blend_rx: None,
             lm: Default::default(),
             game: Default::default(),
+            fl_prefabs: Default::default(),
             update: Default::default(),
             update_checked: false,
             update_hidden: false,
@@ -2266,6 +2269,9 @@ impl AnvilApp {
                 if ui.button("Settings").clicked() {
                     self.show_settings = !self.show_settings;
                 }
+                if ui.button("Footlong prefabs").on_hover_text("Place the game's own VendOS, ATMs, Tippy terminals, doors, lights... in a .mustard level (by reference: no game files are exported)").clicked() {
+                    self.fl_prefabs.open = !self.fl_prefabs.open;
+                }
                 if ui.button("Game").on_hover_text("Your H3VR2 from the headset (adb) and its prefabs: guns, items, hands").clicked() {
                     self.game.open = !self.game.open;
                 }
@@ -2698,6 +2704,9 @@ impl AnvilApp {
                     }
                     k @ (Kind::Prompt { .. } | Kind::Teleport { .. } | Kind::Target {}) => {
                         changed |= crate::entities::entity_ui(ui, k, &dests, speed);
+                    }
+                    Kind::GamePrefab { prefab, options } => {
+                        changed |= crate::footlong_prefabs::inspector_ui(ui, prefab, options);
                     }
                 }
                 ui.label("Color");
@@ -4388,6 +4397,7 @@ impl AnvilApp {
         if self.play.is_none() {
             self.settings_window(ctx);
             self.game_files_window(ctx);
+            self.footlong_prefabs_window(ctx);
             self.help_window(ctx);
             self.textures_window(ctx);
             self.plugins_window(ctx);

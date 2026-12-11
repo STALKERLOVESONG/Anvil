@@ -22,6 +22,7 @@ mod lightmap_ui;
 mod export_roblox;
 mod export_unity;
 mod faces_ui;
+mod footlong_prefabs;
 mod fsx;
 mod game_pull;
 mod gizmo;

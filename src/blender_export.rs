@@ -368,7 +368,7 @@ pub fn scene_glb_lightmapped(map: &Map, models: &mut ModelCache, k: f32, png_onl
                 d.lights.push(json!({ "type": "point", "color": [lin(o.color[0]), lin(o.color[1]), lin(o.color[2])], "intensity": brightness * 40.0, "range": range * k }));
                 node["extensions"] = json!({ "KHR_lights_punctual": { "light": d.lights.len() - 1 } });
             }
-            Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} => {} // empties
+            Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. } => {} // empties
             _ => {
                 if let Some(m) = d.mesh(o, map, models, k) {
                     node["mesh"] = json!(m);

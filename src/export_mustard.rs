@@ -16,6 +16,10 @@
 //! Everything is in glTF space: meters, Y up, right-handed. The loader turns
 //! it into Unity's left-handed space (X mirrored) itself.
 //!
+//! "prefabs" lists the Footlong prefabs placed from the palette (see
+//! `crate::footlong_prefabs`): catalog id, glTF-space position and rotation
+//! (the prefab's front is +Z) and options. No game asset goes in the pack.
+//!
 //! Player spawns are the spawn pads. Spawn pads and targets whose name or
 //! folder contains "enemy" are enemy spawn points instead.
 
@@ -81,7 +85,7 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
             Kind::Target {} if is_enemy(map, o) => {
                 enemies.push(json!({ "name": o.name, "pos": v3(o.pos * k), "forward": facing(o) }));
             }
-            Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} => {}
+            Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. } => {}
             _ => {
                 if !o.collide || matches!(o.kind, Kind::Decal { .. }) {
                     non_solid.push(o.id);
@@ -103,7 +107,8 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
         players.push(json!({ "name": "default", "pos": [mid.x, mx.y, mid.z], "forward": [0.0, 0.0, -1.0] }));
     }
     let sun = crate::lighting::sun_dir(settings.sun_azimuth, settings.sun_elevation);
-    json!({
+    let prefabs = crate::footlong_prefabs::level_json(map, k);
+    let mut level = json!({
         "formatVersion": LEVEL_FORMAT,
         "name": map.name,
         "geometry": "geometry.glb",
@@ -116,7 +121,12 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
         "bounds": { "min": v3(mn), "max": v3(mx) },
         "killY": mn.y - 30.0,
         "navigation": navigation_json(settings.footlong_navmesh, &non_solid),
-    })
+    });
+    // the game's own objects (VendOS, ATMs, doors...): references only, H3VR2Lib spawns them
+    if !prefabs.is_empty() {
+        level["prefabs"] = Value::Array(prefabs);
+    }
+    level
 }
 
 /// level.json's "navigation": H3VR2Lib builds the navmesh when the level loads,

@@ -61,7 +61,7 @@ pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: 
     let mut used_names = std::collections::HashSet::new();
 
     for o in map.objects.iter().filter(|o| !o.hidden) {
-        if matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {}) {
+        if matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }) {
             continue;
         }
         let wm = world_mesh(o, &map.textures, cache);

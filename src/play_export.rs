@@ -57,7 +57,7 @@ pub fn solid_boxes(map: &Map, models: &mut ModelCache, k: f32, props: bool) -> V
     for o in map.objects.iter().filter(|o| !o.hidden && o.collide) {
         let name = format!("anvil {} {}", o.id, o.name);
         match &o.kind {
-            Kind::Light { .. } | Kind::Decal { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::Teleport { .. } => continue,
+            Kind::Light { .. } | Kind::Decal { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::Teleport { .. } | Kind::GamePrefab { .. } => continue,
             Kind::Prop { .. } if !props => continue,
             Kind::Brush { shape: Shape::Box, size, holes, .. } if upright(o) => {
                 let pieces = if holes.is_empty() { vec![(-*size * 0.5, *size * 0.5)] } else { crate::csg::box_minus(*size, holes) };

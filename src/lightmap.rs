@@ -242,7 +242,7 @@ fn lin(c: u8) -> f32 {
 
 /// Objects that make it into the level's .glb with a mesh (the same filter as the exporter).
 fn bakeable(o: &Object) -> bool {
-    !o.hidden && !matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {})
+    !o.hidden && !matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. })
 }
 
 // ---------------------------------------------------------------------------

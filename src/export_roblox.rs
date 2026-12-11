@@ -406,6 +406,7 @@ impl Ctx<'_> {
                 }
                 out.push(Node::Part(p));
             }
+            Kind::GamePrefab { .. } => {} // Footlong only (.mustard levels)
             Kind::Target {} => {
                 let mut p = self.part(o, "Part", Vec3::ONE, o.pos, rot);
                 p.transparency = 1.0;

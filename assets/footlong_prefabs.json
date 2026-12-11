@@ -1,0 +1,1506 @@
+{
+ "schema": 1,
+ "about": "Placeable game prefabs for .mustard levels. Only references (extref ids, content GUIDs) and sizes: no game assets. Space: glTF/level space (meters, Y up, right-handed); the prefab's front is +Z. min/max = the real prefab's bounds around its pivot.",
+ "assetType": "UnityEngine.GameObject, UnityEngine.CoreModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+ "prefabs": [
+  {
+   "id": "vendo",
+   "label": "VendOS vending machine (with recycler)",
+   "category": "Machines",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/VendO",
+   "guid": "9b187e559d45dfa49b426465994f480d",
+   "asset": "VendoMK1",
+   "min": [
+    -1.038,
+    0.15,
+    -0.325
+   ],
+   "max": [
+    1.038,
+    2.023,
+    0.31
+   ],
+   "mount": "floor",
+   "color": [
+    64,
+    200,
+    255
+   ],
+   "note": "The game's VendO MK1: VendOS screen, spawn shelf, recycle chute (RecyclR) and CHIP ports. Back against a wall, front = arrow."
+  },
+  {
+   "id": "atm",
+   "label": "ATM",
+   "category": "Machines",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/ATM",
+   "guid": "312b902b117306449b7189c1a30ff8ba",
+   "asset": "ATM",
+   "min": [
+    -0.25,
+    -0.4,
+    0.0
+   ],
+   "max": [
+    0.25,
+    0.414,
+    0.2
+   ],
+   "mount": "wall",
+   "color": [
+    80,
+    220,
+    120
+   ],
+   "note": "Wall mounted: its back is at the marker, the screen faces the arrow. Centre of the screen at the marker height."
+  },
+  {
+   "id": "atm_infected",
+   "label": "ATM (infected)",
+   "category": "Machines",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/ATM_Infected",
+   "guid": "59ba6890087a81f4f99f78769050eff5",
+   "asset": "ATM_Infected",
+   "min": [
+    -0.25,
+    -0.4,
+    0.0
+   ],
+   "max": [
+    0.25,
+    0.414,
+    0.245
+   ],
+   "mount": "wall",
+   "color": [
+    120,
+    180,
+    60
+   ]
+  },
+  {
+   "id": "tippy",
+   "label": "Tippy terminal",
+   "category": "Machines",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/TippyTerminal",
+   "guid": "64d4668411bc6ef46930459c5f2069c4",
+   "asset": "TippyTerminal",
+   "min": [
+    -0.316,
+    -0.4,
+    -0.005
+   ],
+   "max": [
+    0.341,
+    0.525,
+    0.239
+   ],
+   "mount": "wall",
+   "color": [
+    255,
+    200,
+    40
+   ],
+   "note": "Wall mounted terminal. Back at the marker, faces the arrow."
+  },
+  {
+   "id": "tippy_infected",
+   "label": "Tippy terminal (infected)",
+   "category": "Machines",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/TippyTerminal_Infected",
+   "guid": "07bad2035776b25479e23949aff0b72c",
+   "asset": "TippyTerminal_Infected",
+   "min": [
+    -0.316,
+    -0.4,
+    -0.015
+   ],
+   "max": [
+    0.341,
+    0.525,
+    0.26
+   ],
+   "mount": "wall",
+   "color": [
+    200,
+    160,
+    40
+   ]
+  },
+  {
+   "id": "door_metal",
+   "label": "Door: metal",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGDoorMetal",
+   "guid": "9acfe941623aca443a90f69248638e83",
+   "asset": "PCGDoorMetal",
+   "min": [
+    -1.433,
+    -0.003,
+    -0.17
+   ],
+   "max": [
+    1.433,
+    2.533,
+    0.289
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    },
+    {
+     "key": "laserGrid",
+     "type": "bool",
+     "default": false,
+     "label": "Laser grid in the frame"
+    },
+    {
+     "key": "coinCost",
+     "type": "int",
+     "default": 0,
+     "label": "Coin lock cost (0 = none)"
+    },
+    {
+     "key": "randomize",
+     "type": "bool",
+     "default": false,
+     "label": "Game picks open/locked at random"
+    }
+   ],
+   "note": "Sliding door with its own frame, control button and nav link. Put it in a wall opening about 2.9 m wide and 2.5 m tall; the marker is the bottom middle of the frame."
+  },
+  {
+   "id": "door_metal_small_windows",
+   "label": "Door: metal, small windows",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGDoorMetalSmallWindows",
+   "guid": "07db3a9397fe2ff4c96e4396c04a2933",
+   "asset": "PCGDoorMetalSmallWindows",
+   "min": [
+    -1.433,
+    -0.003,
+    -0.17
+   ],
+   "max": [
+    1.433,
+    2.533,
+    0.289
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    },
+    {
+     "key": "laserGrid",
+     "type": "bool",
+     "default": false,
+     "label": "Laser grid in the frame"
+    },
+    {
+     "key": "coinCost",
+     "type": "int",
+     "default": 0,
+     "label": "Coin lock cost (0 = none)"
+    },
+    {
+     "key": "randomize",
+     "type": "bool",
+     "default": false,
+     "label": "Game picks open/locked at random"
+    }
+   ],
+   "note": "Sliding door with its own frame, control button and nav link. Put it in a wall opening about 2.9 m wide and 2.5 m tall; the marker is the bottom middle of the frame."
+  },
+  {
+   "id": "door_metal_big_windows",
+   "label": "Door: metal, big windows",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGDoorMetalBigWindows",
+   "guid": "ace8d4b3022c33142b5fd6aa56bf73a6",
+   "asset": "PCGDoorMetalBigWindows",
+   "min": [
+    -1.433,
+    -0.003,
+    -0.17
+   ],
+   "max": [
+    1.433,
+    2.533,
+    0.289
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    },
+    {
+     "key": "laserGrid",
+     "type": "bool",
+     "default": false,
+     "label": "Laser grid in the frame"
+    },
+    {
+     "key": "coinCost",
+     "type": "int",
+     "default": 0,
+     "label": "Coin lock cost (0 = none)"
+    },
+    {
+     "key": "randomize",
+     "type": "bool",
+     "default": false,
+     "label": "Game picks open/locked at random"
+    }
+   ],
+   "note": "Sliding door with its own frame, control button and nav link. Put it in a wall opening about 2.9 m wide and 2.5 m tall; the marker is the bottom middle of the frame."
+  },
+  {
+   "id": "door_armored",
+   "label": "Door: armored",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCGDoorArmored",
+   "guid": "7f18aee465520814fa9d4ee1ea024a84",
+   "asset": "PCGDoorMetalArmored",
+   "min": [
+    -1.433,
+    -0.003,
+    -0.17
+   ],
+   "max": [
+    1.433,
+    2.533,
+    0.289
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    },
+    {
+     "key": "laserGrid",
+     "type": "bool",
+     "default": false,
+     "label": "Laser grid in the frame"
+    },
+    {
+     "key": "coinCost",
+     "type": "int",
+     "default": 0,
+     "label": "Coin lock cost (0 = none)"
+    },
+    {
+     "key": "randomize",
+     "type": "bool",
+     "default": false,
+     "label": "Game picks open/locked at random"
+    }
+   ],
+   "note": "Sliding door with its own frame, control button and nav link. Put it in a wall opening about 2.9 m wide and 2.5 m tall; the marker is the bottom middle of the frame."
+  },
+  {
+   "id": "door_office",
+   "label": "Door: office",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCGDoorOffice",
+   "guid": "1d0556650127b2f428d7c0ad671fcb3c",
+   "asset": "PCGDoorOffice",
+   "min": [
+    -1.433,
+    -0.003,
+    -0.15
+   ],
+   "max": [
+    1.433,
+    2.533,
+    0.289
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    },
+    {
+     "key": "laserGrid",
+     "type": "bool",
+     "default": false,
+     "label": "Laser grid in the frame"
+    },
+    {
+     "key": "coinCost",
+     "type": "int",
+     "default": 0,
+     "label": "Coin lock cost (0 = none)"
+    },
+    {
+     "key": "randomize",
+     "type": "bool",
+     "default": false,
+     "label": "Game picks open/locked at random"
+    }
+   ],
+   "note": "Sliding door with its own frame, control button and nav link. Put it in a wall opening about 2.9 m wide and 2.5 m tall; the marker is the bottom middle of the frame."
+  },
+  {
+   "id": "door_bathroom",
+   "label": "Door: bathroom",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGDoorBathroom",
+   "guid": "4695c1118a51d7141877984ba04251ba",
+   "asset": "PCGDoorBathroom",
+   "min": [
+    -1.42,
+    -0.0,
+    -0.17
+   ],
+   "max": [
+    1.42,
+    2.52,
+    0.17
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    },
+    {
+     "key": "laserGrid",
+     "type": "bool",
+     "default": false,
+     "label": "Laser grid in the frame"
+    },
+    {
+     "key": "coinCost",
+     "type": "int",
+     "default": 0,
+     "label": "Coin lock cost (0 = none)"
+    },
+    {
+     "key": "randomize",
+     "type": "bool",
+     "default": false,
+     "label": "Game picks open/locked at random"
+    }
+   ],
+   "note": "Sliding door with its own frame, control button and nav link. Put it in a wall opening about 2.9 m wide and 2.5 m tall; the marker is the bottom middle of the frame."
+  },
+  {
+   "id": "door_tech",
+   "label": "Door: tech (key card)",
+   "category": "Doors",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGDoorTech",
+   "guid": "dd9e2247fc004c84aa58ad16f6c10dbe",
+   "asset": "PCGDoorTech",
+   "min": [
+    -1.6,
+    0.0,
+    -0.201
+   ],
+   "max": [
+    1.6,
+    2.7,
+    0.201
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    120,
+    40
+   ],
+   "options": [
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked (control button off)"
+    }
+   ],
+   "note": "Animated tech door with a key-card slot and its own frame (3.2 x 2.7 m). Marker = bottom middle."
+  },
+  {
+   "id": "loadout_pod",
+   "label": "Loadout pod (pneumatic station)",
+   "category": "Facility",
+   "kind": "prefab",
+   "guid": "21edf390793a80446ac4fe615ea25437",
+   "asset": "StartRoom_Bunker_Standard",
+   "sub": "GameObject/PneumaticStation",
+   "min": [
+    -0.19,
+    0.0,
+    -0.001
+   ],
+   "max": [
+    0.365,
+    6.027,
+    0.438
+   ],
+   "mount": "floor",
+   "color": [
+    180,
+    180,
+    255
+   ],
+   "note": "Taken out of the game's start room. Experimental: outside a facility run it may not deliver a loadout. The tube goes 6 m up."
+  },
+  {
+   "id": "alarm_button",
+   "label": "Security alarm button",
+   "category": "Facility",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGSecurityAlarmButton",
+   "guid": "56d3c48202645e34d9dd5c97c64da96c",
+   "asset": "SecurityAlarmButton",
+   "min": [
+    -0.093,
+    -0.161,
+    -0.0
+   ],
+   "max": [
+    0.093,
+    0.118,
+    0.07
+   ],
+   "mount": "wall",
+   "color": [
+    255,
+    60,
+    60
+   ]
+  },
+  {
+   "id": "alarm_light",
+   "label": "Security alert light",
+   "category": "Facility",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCGSecurityAlertLight",
+   "guid": "bf537137e3de40346bb65963ba4a8216",
+   "asset": "SecurityAlertLight PCG",
+   "min": [
+    -0.168,
+    -0.168,
+    -0.0
+   ],
+   "max": [
+    0.168,
+    0.168,
+    0.154
+   ],
+   "mount": "wall",
+   "color": [
+    255,
+    90,
+    40
+   ]
+  },
+  {
+   "id": "map_display",
+   "label": "Level map display",
+   "category": "Facility",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGMapDisplay",
+   "guid": "44419833f3cacc4468abd39c825dc4aa",
+   "asset": "PCGMapDisplayAlpha",
+   "min": [
+    -0.71,
+    -0.71,
+    0.001
+   ],
+   "max": [
+    0.71,
+    0.71,
+    0.081
+   ],
+   "mount": "wall",
+   "color": [
+    90,
+    160,
+    255
+   ]
+  },
+  {
+   "id": "laser_grid",
+   "label": "Laser grid emitter",
+   "category": "Facility",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGLaserEmitter",
+   "guid": "aa53841ddc5d09e4b8ae92a55a47e6b7",
+   "asset": "LaserGridEmitter",
+   "min": [
+    -0.05,
+    -0.35,
+    -0.001
+   ],
+   "max": [
+    0.05,
+    0.35,
+    0.05
+   ],
+   "mount": "wall",
+   "color": [
+    255,
+    40,
+    40
+   ]
+  },
+  {
+   "id": "laser_grid_grey",
+   "label": "Laser grid emitter (grey)",
+   "category": "Facility",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCGLaserEmitterGrey",
+   "guid": "2b651aa1ab9f7bc489ad74831a82bddd",
+   "asset": "LaserGridEmitter Gray",
+   "min": [
+    -0.05,
+    -0.35,
+    -0.001
+   ],
+   "max": [
+    0.05,
+    0.35,
+    0.05
+   ],
+   "mount": "wall",
+   "color": [
+    200,
+    60,
+    60
+   ]
+  },
+  {
+   "id": "vent",
+   "label": "Wall vent",
+   "category": "Facility",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGVent",
+   "guid": "5e033fe9a0c70ba449d10cbe7d34798c",
+   "asset": "Vent",
+   "min": [
+    -0.809,
+    -0.558,
+    0.0
+   ],
+   "max": [
+    0.809,
+    0.558,
+    0.047
+   ],
+   "mount": "wall",
+   "color": [
+    150,
+    150,
+    150
+   ]
+  },
+  {
+   "id": "light_blue",
+   "label": "Hall light (blue)",
+   "category": "Lights",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGLightBlue",
+   "guid": "ae080f7e215595946a0ad5594e76f176",
+   "asset": "PCGLightBlue",
+   "min": [
+    -0.341,
+    -0.341,
+    -0.0
+   ],
+   "max": [
+    0.341,
+    0.341,
+    0.182
+   ],
+   "mount": "wall",
+   "color": [
+    60,
+    120,
+    255
+   ]
+  },
+  {
+   "id": "light_green",
+   "label": "Hall light (green)",
+   "category": "Lights",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGLightGreen",
+   "guid": "5d34cf9537b1572459b763d557aa58fc",
+   "asset": "PCGLightGreen",
+   "min": [
+    -0.341,
+    -0.341,
+    -0.0
+   ],
+   "max": [
+    0.341,
+    0.341,
+    0.182
+   ],
+   "mount": "wall",
+   "color": [
+    60,
+    230,
+    90
+   ]
+  },
+  {
+   "id": "light_orange",
+   "label": "Hall light (orange)",
+   "category": "Lights",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCGLightOrange",
+   "guid": "0a326a138b6e53643a16579acf8e3d19",
+   "asset": "PCGLightOrange",
+   "min": [
+    -0.341,
+    -0.341,
+    -0.0
+   ],
+   "max": [
+    0.341,
+    0.341,
+    0.182
+   ],
+   "mount": "wall",
+   "color": [
+    255,
+    150,
+    40
+   ]
+  },
+  {
+   "id": "light_purple",
+   "label": "Hall light (purple)",
+   "category": "Lights",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGLightPurple",
+   "guid": "93b16aa8a3fa865458af01a23ca3faa0",
+   "asset": "PCGLightPurple",
+   "min": [
+    -0.341,
+    -0.341,
+    -0.0
+   ],
+   "max": [
+    0.341,
+    0.341,
+    0.182
+   ],
+   "mount": "wall",
+   "color": [
+    170,
+    80,
+    255
+   ]
+  },
+  {
+   "id": "light_red",
+   "label": "Hall light (red)",
+   "category": "Lights",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGLightRed",
+   "guid": "b827b9f95c7fcfa49a3fd237179f8e52",
+   "asset": "PCGLightRed",
+   "min": [
+    -0.341,
+    -0.341,
+    -0.0
+   ],
+   "max": [
+    0.341,
+    0.341,
+    0.182
+   ],
+   "mount": "wall",
+   "color": [
+    255,
+    50,
+    50
+   ]
+  },
+  {
+   "id": "light_office",
+   "label": "Office ceiling light",
+   "category": "Lights",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCGOfficeLight",
+   "guid": "b4ae4f9034a21e84d92514dac07489c7",
+   "asset": "PCGOfficeLight",
+   "min": [
+    -1.0,
+    -0.5,
+    0.005
+   ],
+   "max": [
+    1.0,
+    0.5,
+    0.005
+   ],
+   "mount": "ceiling",
+   "color": [
+    255,
+    250,
+    220
+   ],
+   "note": "Ceiling panel: point the arrow down (it lights along the arrow)."
+  },
+  {
+   "id": "crate_closed_small",
+   "label": "Closed crate Small",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/ClosedPlasticContainer_Small",
+   "guid": "075a00b383f623b4e877f722992a4c95",
+   "asset": "ClosedPlasticContainer_Small",
+   "min": [
+    -0.12,
+    -0.0,
+    -0.12
+   ],
+   "max": [
+    0.12,
+    0.08,
+    0.133
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_closed_small_wide",
+   "label": "Closed crate SmallWide",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/ClosedPlasticContainer_SmallWide",
+   "guid": "d3d5e998a9a77ba45993b311664d6590",
+   "asset": "ClosedPlasticContainer_SmallWide",
+   "min": [
+    -0.14,
+    -0.0,
+    -0.12
+   ],
+   "max": [
+    0.14,
+    0.08,
+    0.133
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_closed_medium",
+   "label": "Closed crate Medium",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/ClosedPlasticContainer_Medium",
+   "guid": "6b39877e5c5cca04ca42aeb724786c62",
+   "asset": "ClosedPlasticContainer_Medium",
+   "min": [
+    -0.12,
+    -0.0,
+    -0.12
+   ],
+   "max": [
+    0.12,
+    0.18,
+    0.133
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_closed_medium_wide",
+   "label": "Closed crate MediumWide",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/ClosedPlasticContainer_MediumWide",
+   "guid": "b7e01cb903a6c0949a35b0bc97b71c00",
+   "asset": "ClosedPlasticContainer_MediumWide",
+   "min": [
+    -0.21,
+    -0.0,
+    -0.12
+   ],
+   "max": [
+    0.21,
+    0.18,
+    0.133
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_open_small",
+   "label": "Open crate Small",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/OpenPlasticContainer_Small",
+   "guid": "12a1244c12c07b84f9836facebc95a30",
+   "asset": "OpenPlasticContainer_Small",
+   "min": [
+    -0.12,
+    0.0,
+    -0.12
+   ],
+   "max": [
+    0.12,
+    0.08,
+    0.12
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_open_medium",
+   "label": "Open crate Medium",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/OpenPlasticContainer_Medium",
+   "guid": "f0238a1c5d4452a449ae70915750d5c7",
+   "asset": "OpenPlasticContainer_Medium",
+   "min": [
+    -0.12,
+    0.0,
+    -0.12
+   ],
+   "max": [
+    0.12,
+    0.18,
+    0.12
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_open_large",
+   "label": "Open crate Large",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/OpenPlasticContainer_Large",
+   "guid": "0202521cd1762b742b9cb08a2d5ec8c1",
+   "asset": "OpenPlasticContainer_Large",
+   "min": [
+    -0.21,
+    0.0,
+    -0.21
+   ],
+   "max": [
+    0.21,
+    0.38,
+    0.21
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "crate_pile",
+   "label": "Crate pile",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/PCGCratePile_0",
+   "guid": "f8316297bb97f4742af66445547ef584",
+   "asset": "PCGCratePile_0",
+   "min": [
+    -0.5,
+    0.0,
+    -0.373
+   ],
+   "max": [
+    0.5,
+    1.305,
+    0.373
+   ],
+   "mount": "floor",
+   "color": [
+    160,
+    130,
+    90
+   ]
+  },
+  {
+   "id": "sealed_large",
+   "label": "Sealed container (large)",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/SealedContainer_Large_Orange",
+   "guid": "0c72877316cb651448c893065ad9be55",
+   "asset": "SealedContainer_Large_Orange",
+   "min": [
+    -0.21,
+    0.0,
+    -0.21
+   ],
+   "max": [
+    0.21,
+    0.38,
+    0.21
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    140,
+    40
+   ]
+  },
+  {
+   "id": "sealed_huge",
+   "label": "Sealed container (huge)",
+   "category": "Containers",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/SealedContainer_Huge_Orange",
+   "guid": "a6836393b4d041e46bf8abe7233306de",
+   "asset": "SealedContainer_Huge_Orange",
+   "min": [
+    -0.42,
+    0.0,
+    -0.42
+   ],
+   "max": [
+    0.42,
+    0.68,
+    0.42
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    120,
+    30
+   ]
+  },
+  {
+   "id": "fuel_cell",
+   "label": "Fuel cell (explodes)",
+   "category": "Destructibles",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCG_Dstr_FuelCellA",
+   "guid": "a8026b314cd86f049b6e370336e58b64",
+   "asset": "Dstr_FuelCellA",
+   "min": [
+    -0.176,
+    -0.011,
+    -0.309
+   ],
+   "max": [
+    0.171,
+    0.291,
+    0.309
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    80,
+    0
+   ]
+  },
+  {
+   "id": "jerry_can",
+   "label": "Jerry can (explodes)",
+   "category": "Destructibles",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCG_Dstr_JerryCan",
+   "guid": "c74dd3e92aa7b6d499f42a0d83b45d0c",
+   "asset": "Dstr_JerryCan",
+   "min": [
+    -0.186,
+    0.0,
+    -0.114
+   ],
+   "max": [
+    0.186,
+    0.519,
+    0.091
+   ],
+   "mount": "floor",
+   "color": [
+    220,
+    40,
+    20
+   ]
+  },
+  {
+   "id": "squarrel",
+   "label": "Squarrel (explodes)",
+   "category": "Destructibles",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCG_Dstr_Squarrel",
+   "guid": "db9b7ee368be1814f8084401949c3a43",
+   "asset": "Dstr_Squarrel",
+   "min": [
+    -0.3,
+    -0.0,
+    -0.3
+   ],
+   "max": [
+    0.3,
+    0.9,
+    0.3
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    60,
+    30
+   ]
+  },
+  {
+   "id": "fire_exaggerator",
+   "label": "Fire exaggerator",
+   "category": "Destructibles",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/PCG_Dstr_FireExaggerator",
+   "guid": "f1449f9035084a641bd6949a19195ca7",
+   "asset": "Dstr_FireExaggerator",
+   "min": [
+    -0.126,
+    0.0,
+    -0.144
+   ],
+   "max": [
+    0.154,
+    0.87,
+    0.127
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    30,
+    30
+   ]
+  },
+  {
+   "id": "barrel",
+   "label": "Metal barrel (orange)",
+   "category": "Destructibles",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/MetalBarrel_1_Orange",
+   "guid": "02c5716cd921ca844a387c8989b5bbfc",
+   "asset": "Barrel_Metal01_Orange",
+   "min": [
+    -0.285,
+    0.0,
+    -0.285
+   ],
+   "max": [
+    0.285,
+    0.88,
+    0.285
+   ],
+   "mount": "floor",
+   "color": [
+    230,
+    130,
+    40
+   ]
+  },
+  {
+   "id": "target_popsteel",
+   "label": "Pop steel target",
+   "category": "Targets",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Target_PopSteelClassic",
+   "guid": "ed0e46b4708167e4a9078a5f297b1cf9",
+   "asset": "PopSteelClassicTarget",
+   "min": [
+    -0.152,
+    0.0,
+    -0.525
+   ],
+   "max": [
+    0.152,
+    0.86,
+    0.051
+   ],
+   "mount": "floor",
+   "color": [
+    200,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "target_texas_star",
+   "label": "Texas star spinner",
+   "category": "Targets",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Item/Target_SpinnerTexasStar5",
+   "guid": "bd954ab27baac7f4099247cb9ce059c7",
+   "asset": "SpinnerTexas_5Plates",
+   "min": [
+    -0.78,
+    -0.0,
+    -0.278
+   ],
+   "max": [
+    0.79,
+    1.84,
+    0.278
+   ],
+   "mount": "floor",
+   "color": [
+    200,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "target_bullseye",
+   "label": "Standing bullseye",
+   "category": "Targets",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Target_StandingBullseye_Large",
+   "guid": "6b16d690076a7a24790b1b1a568316dc",
+   "asset": "StandingBullseye_Large",
+   "min": [
+    -0.627,
+    0.0,
+    -0.979
+   ],
+   "max": [
+    0.627,
+    1.377,
+    0.201
+   ],
+   "mount": "floor",
+   "color": [
+    240,
+    240,
+    240
+   ]
+  },
+  {
+   "id": "target_spinning",
+   "label": "Spinning target",
+   "category": "Targets",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Target_Spinning",
+   "guid": "a6fecbb7b2166ef4791ce53e5b4f1204",
+   "asset": "SpinningTarget",
+   "min": [
+    -0.152,
+    0.0,
+    -0.152
+   ],
+   "max": [
+    0.152,
+    0.474,
+    0.152
+   ],
+   "mount": "floor",
+   "color": [
+    200,
+    200,
+    200
+   ]
+  },
+  {
+   "id": "chronograph",
+   "label": "Chronograph",
+   "category": "Targets",
+   "kind": "prefab",
+   "ref": "extref://footlong.base/Chronograph",
+   "guid": "d6a2edc32f5613340aa6cdc8a137c390",
+   "asset": "Chronograph",
+   "min": [
+    -0.2,
+    -0.0,
+    -0.125
+   ],
+   "max": [
+    0.2,
+    0.535,
+    0.125
+   ],
+   "mount": "floor",
+   "color": [
+    120,
+    220,
+    255
+   ]
+  },
+  {
+   "id": "ammo_box",
+   "label": "Ammo box",
+   "category": "Spawn points",
+   "kind": "item",
+   "ref": "extref://footlong.base/Item/AmmoBox",
+   "guid": "bde990ca0bb53334fa5e7456d3a53e2b",
+   "asset": "AmmoBox",
+   "min": [
+    -0.091,
+    -0.176,
+    -0.036
+   ],
+   "max": [
+    0.06,
+    0.027,
+    0.07
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    220,
+    0
+   ],
+   "options": [
+    {
+     "key": "item",
+     "type": "string",
+     "default": "extref://footlong.base/Item/AmmoBox",
+     "label": "Item (extref)"
+    }
+   ],
+   "note": "Spawns the game's ammo box item when the level loads (in multiplayer: on the host, then synced)."
+  },
+  {
+   "id": "item_spawn",
+   "label": "Item spawn point",
+   "category": "Spawn points",
+   "kind": "item",
+   "min": [
+    -0.15,
+    0,
+    -0.15
+   ],
+   "max": [
+    0.15,
+    0.3,
+    0.15
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    230,
+    80
+   ],
+   "options": [
+    {
+     "key": "item",
+     "type": "string",
+     "default": "extref://footlong.base/AK74",
+     "label": "Item (extref)"
+    },
+    {
+     "key": "count",
+     "type": "int",
+     "default": 1,
+     "label": "How many"
+    }
+   ],
+   "note": "Spawns any game item by its extref id when the level loads."
+  },
+  {
+   "id": "loot_spawn",
+   "label": "Loot spawn point",
+   "category": "Spawn points",
+   "kind": "loot",
+   "min": [
+    -0.2,
+    0,
+    -0.2
+   ],
+   "max": [
+    0.2,
+    0.3,
+    0.2
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    180,
+    60
+   ],
+   "options": [
+    {
+     "key": "table",
+     "type": "string",
+     "default": "extref://footlong.base/LootTableTac",
+     "label": "Loot table (extref)"
+    },
+    {
+     "key": "seed",
+     "type": "int",
+     "default": 0,
+     "label": "Seed (0 = random each load)"
+    }
+   ],
+   "note": "Rolls one of the game's loot tables and spawns what it gives."
+  },
+  {
+   "id": "sosig_spawn",
+   "label": "Sosig spawn point",
+   "category": "Spawn points",
+   "kind": "sosig",
+   "min": [
+    -0.3,
+    0,
+    -0.3
+   ],
+   "max": [
+    0.3,
+    1.8,
+    0.3
+   ],
+   "mount": "floor",
+   "color": [
+    255,
+    40,
+    40
+   ],
+   "options": [
+    {
+     "key": "profile",
+     "type": "string",
+     "default": "extref://footlong.base/SosigProfile/SProfile_SoSecGuard_T1",
+     "label": "Sosig profile (extref)"
+    },
+    {
+     "key": "team",
+     "type": "enum",
+     "default": "hostile",
+     "values": [
+      "hostile",
+      "friendly",
+      "infected"
+     ],
+     "label": "Team"
+    },
+    {
+     "key": "spawnOnLoad",
+     "type": "bool",
+     "default": true,
+     "label": "Spawn when the level loads"
+    }
+   ],
+   "note": "Also listed as an enemy spawn. With spawnOnLoad the game's AI spawns a sosig here (host only in multiplayer)."
+  }
+ ]
+}

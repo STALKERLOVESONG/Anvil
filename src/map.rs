@@ -355,6 +355,13 @@ pub enum Kind {
     },
     /// An invisible point teleports can send players to.
     Target {},
+    /// A Footlong (H3VR2) game prefab placed by reference (VendOS, ATM, door...):
+    /// see `crate::footlong_prefabs`. Only exported to `.mustard` levels.
+    GamePrefab {
+        prefab: String,
+        #[serde(default)]
+        options: serde_json::Map<String, serde_json::Value>,
+    },
 }
 
 fn yes() -> bool {
@@ -457,6 +464,7 @@ impl Object {
             Kind::Prompt { .. } => "Prompt",
             Kind::Teleport { .. } => "Teleport",
             Kind::Target { .. } => "Target",
+            Kind::GamePrefab { .. } => "Footlong prefab",
         }
     }
 

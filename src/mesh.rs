@@ -492,6 +492,7 @@ pub fn local_mesh(obj: &Object, cache: &mut ModelCache) -> Arc<TriMesh> {
         Kind::Prompt { .. } => Arc::new(octahedron().scaled(Vec3::splat(0.9))),
         Kind::Teleport { size, .. } => Arc::new(unit_box().scaled(*size)),
         Kind::Target {} => Arc::new(octahedron().scaled(Vec3::splat(0.7))),
+        Kind::GamePrefab { prefab, .. } => Arc::new(crate::footlong_prefabs::marker_mesh(prefab)),
     }
 }
 
@@ -805,7 +806,7 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
         tri_tbn,
         decal,
         solid,
-        cast_shadow: !matches!(obj.kind, Kind::Light { .. } | Kind::Decal { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {}),
+        cast_shadow: !matches!(obj.kind, Kind::Light { .. } | Kind::Decal { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }),
         lods,
         lod_scale,
     }

@@ -496,6 +496,11 @@ pub fn validate_object(o: &Object) -> Result<(), String> {
             }
         }
         Kind::Target {} => {}
+        Kind::GamePrefab { prefab, options } => {
+            if prefab.len() > 256 || options.len() > 64 || serde_json::to_string(options).map(|s| s.len() > 16 * 1024).unwrap_or(true) {
+                return bad("footlong prefab");
+            }
+        }
     }
     Ok(())
 }
