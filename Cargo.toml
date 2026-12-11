@@ -20,6 +20,8 @@ rayon = "1"
 ttf-parser = "0.25"
 earcutr = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# zlib-compressed FBX arrays (already built for zip)
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [build-dependencies]
 winresource = "0.1"

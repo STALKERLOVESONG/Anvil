@@ -192,6 +192,22 @@ impl Gltf {
     }
 }
 
+/// An embedded picture of any format Anvil reads (FBX embeds TGA / BMP too).
+pub(crate) fn save_embedded_any(bytes: &[u8], model: &str, idx: u64, cache: &Path) -> String {
+    let ext = match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Tga) => "tga",
+        Ok(image::ImageFormat::Bmp) => "bmp",
+        _ => return save_embedded(bytes, model, idx, cache),
+    };
+    let h = model.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let _ = std::fs::create_dir_all(cache);
+    let p = cache.join(format!("{h:016x}_{idx}.{ext}"));
+    if !p.is_file() {
+        let _ = std::fs::write(&p, bytes);
+    }
+    p.to_string_lossy().to_string()
+}
+
 fn save_embedded(bytes: &[u8], model: &str, idx: u64, cache: &Path) -> String {
     let ext = match image::guess_format(bytes) {
         Ok(image::ImageFormat::Jpeg) => "jpg",
@@ -231,7 +247,7 @@ fn to_srgb(c: f32) -> u8 {
 
 /// A small picture of one flat color (for a material that has a color but
 /// no texture), so the model shows its real colors instead of white.
-fn color_image(c: [f32; 4], cache: &Path) -> String {
+pub(crate) fn color_image(c: [f32; 4], cache: &Path) -> String {
     let px = [to_srgb(c[0]), to_srgb(c[1]), to_srgb(c[2]), (c[3] * 255.0).round() as u8];
     let p = cache.join(format!("color_{:02x}{:02x}{:02x}{:02x}.png", px[0], px[1], px[2], px[3]));
     if !p.is_file() {
@@ -291,25 +307,26 @@ fn node_matrix(n: &Value) -> Mat4 {
     Mat4::from_scale_rotation_translation(v3("scale", 1.0), r, v3("translation", 0.0))
 }
 
-/// Loads a .glb / .gltf into one triangle mesh.
-pub fn load(path: &str) -> Result<TriMesh, String> {
-    let g = Gltf::open(path)?;
-    let cache = cache_dir();
+/// The file's materials as empty-mesh slots (plus a last "no material" slot),
+/// with each one's linear color and name.
+fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>, Vec<String>) {
     let mut m = TriMesh::default();
-    // materials -> texture slots
+    let (mut colors, mut names) = (Vec::new(), Vec::new());
     let mats = g.json["materials"].as_array().cloned().unwrap_or_default();
     for mat in &mats {
-        let tex = g.image_file(base_texture(mat), path, &cache);
+        let tex = g.image_file(base_texture(mat), path, cache);
         let color = base_color(mat);
         let white = |c: [f32; 4]| c.iter().all(|x| *x > 0.98);
         m.materials.push(match (tex.is_empty(), color) {
             // no picture: show the material's color
-            (true, Some(c)) if !white(c) => color_image(c, &cache),
+            (true, Some(c)) if !white(c) => color_image(c, cache),
             // a picture tinted by its color
-            (false, Some(c)) if !white(c) => tinted_image(&tex, c, &cache),
+            (false, Some(c)) if !white(c) => tinted_image(&tex, c, cache),
             _ => tex,
         });
-        m.material_normals.push(g.image_file(mat["normalTexture"]["index"].as_u64(), path, &cache));
+        colors.push(color.map(|c| [c[0], c[1], c[2]]).unwrap_or([0.8; 3]));
+        names.push(mat["name"].as_str().unwrap_or("").to_string());
+        m.material_normals.push(g.image_file(mat["normalTexture"]["index"].as_u64(), path, cache));
         m.material_alpha.push(match mat["alphaMode"].as_str() {
             Some("MASK") => 1,
             Some("BLEND") => 2,
@@ -317,26 +334,146 @@ pub fn load(path: &str) -> Result<TriMesh, String> {
         });
         // metal / rough: glTF's defaults are 1.0 for both when the material leaves them out
         let pbr = &mat["pbrMetallicRoughness"];
-        m.material_mr.push(g.image_file(pbr["metallicRoughnessTexture"]["index"].as_u64(), path, &cache));
+        m.material_mr.push(g.image_file(pbr["metallicRoughnessTexture"]["index"].as_u64(), path, cache));
         m.material_metal.push(pbr["metallicFactor"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
         m.material_rough.push(pbr["roughnessFactor"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
     }
-    let no_mat = m.materials.len() as u16;
     m.materials.push(String::new());
     m.material_normals.push(String::new());
     m.material_alpha.push(0);
     m.material_mr.push(String::new());
     m.material_metal.push(0.0);
     m.material_rough.push(0.85);
-    // walk the scene
+    colors.push([0.8; 3]);
+    names.push(String::new());
+    (m, colors, names)
+}
+
+/// The scene's root nodes (all nodes when the file names no scene).
+fn roots(g: &Gltf) -> Vec<usize> {
     let scene = g.json["scene"].as_u64().unwrap_or(0) as usize;
-    let mut stack: Vec<(usize, Mat4, u32)> =
-        g.json["scenes"][scene]["nodes"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|i| (i as usize, Mat4::IDENTITY, 0)).collect()).unwrap_or_default();
-    if stack.is_empty() {
-        let n = g.json["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-        stack = (0..n).map(|i| (i, Mat4::IDENTITY, 0)).collect();
+    let r: Vec<usize> = g.json["scenes"][scene]["nodes"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64()).map(|i| i as usize).collect()).unwrap_or_default();
+    if r.is_empty() {
+        (0..g.json["nodes"].as_array().map(|a| a.len()).unwrap_or(0)).collect()
+    } else {
+        r
     }
-    let mut uvs: Vec<Vec2> = Vec::new();
+}
+
+/// Appends a node's triangle primitives to `m` (positions through `xf`).
+fn add_primitives(g: &Gltf, mesh: &Value, xf: Mat4, no_mat: u16, m: &mut TriMesh, uvs: &mut Vec<Vec2>, uv2: &mut Vec<Vec2>, any_uv2: &mut bool) -> Result<(), String> {
+    let flip = xf.determinant() < 0.0;
+    for prim in mesh["primitives"].as_array().into_iter().flatten() {
+        if prim["mode"].as_u64().unwrap_or(4) != 4 {
+            continue; // only triangle lists
+        }
+        let Some(pos) = prim["attributes"]["POSITION"].as_u64().and_then(|a| g.floats(a as usize)) else { continue };
+        let uv = prim["attributes"]["TEXCOORD_0"].as_u64().and_then(|a| g.floats(a as usize));
+        let lm = prim["attributes"]["TEXCOORD_1"].as_u64().and_then(|a| g.floats(a as usize));
+        let base = m.pos.len() as u32;
+        for p in &pos {
+            m.pos.push(xf.transform_point3(Vec3::new(p[0], p[1], p[2])));
+        }
+        match &uv {
+            Some(u) if u.len() == pos.len() => uvs.extend(u.iter().map(|t| Vec2::new(t[0], t[1]))),
+            _ => uvs.extend(std::iter::repeat_n(Vec2::ZERO, pos.len())),
+        }
+        match &lm {
+            Some(u) if u.len() == pos.len() => {
+                *any_uv2 = true;
+                uv2.extend(u.iter().map(|t| Vec2::new(t[0], t[1])))
+            }
+            _ => uv2.extend(std::iter::repeat_n(Vec2::ZERO, pos.len())),
+        }
+        let idx: Vec<u32> = match prim["indices"].as_u64() {
+            Some(a) => g.indices(a as usize).ok_or("bad index data")?,
+            None => (0..pos.len() as u32).collect(),
+        };
+        let mat = prim["material"].as_u64().map(|x| x as u16).unwrap_or(no_mat);
+        for t in idx.chunks_exact(3) {
+            if t.iter().any(|i| *i as usize >= pos.len()) {
+                continue;
+            }
+            let tri = if flip { [base + t[0], base + t[2], base + t[1]] } else { [base + t[0], base + t[1], base + t[2]] };
+            m.tris.push(tri);
+            m.tri_mat.push(mat);
+        }
+        if m.tris.len() > MAX_TRIS {
+            return Err("This model has too many triangles (over 3 million)".into());
+        }
+    }
+    Ok(())
+}
+
+/// Reads a .glb / .gltf as scene parts (one per node) for map import.
+pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
+    use crate::scene_import::{Part, PartLight, Scene};
+    let g = Gltf::open(path)?;
+    let cache = cache_dir();
+    let (mats, colors, names) = read_materials(&g, path, &cache);
+    let no_mat = (mats.materials.len() - 1) as u16;
+    let lights = g.json["extensions"]["KHR_lights_punctual"]["lights"].as_array().cloned().unwrap_or_default();
+    let mut parts: Vec<Part> = Vec::new();
+    let mut stack: Vec<(usize, Mat4, Option<usize>, u32)> = roots(&g).into_iter().rev().map(|i| (i, Mat4::IDENTITY, None, 0)).collect();
+    let mut total = 0usize;
+    while let Some((ni, parent_m, parent, depth)) = stack.pop() {
+        if depth > 64 {
+            continue;
+        }
+        let node = &g.json["nodes"][ni];
+        let world = parent_m * node_matrix(node);
+        let mut part = Part { name: node["name"].as_str().unwrap_or("").to_string(), parent, world, ..Default::default() };
+        if let Some(mi) = node["mesh"].as_u64() {
+            let mut m = TriMesh { materials: mats.materials.clone(), material_normals: mats.material_normals.clone(), material_alpha: mats.material_alpha.clone(), material_mr: mats.material_mr.clone(), material_metal: mats.material_metal.clone(), material_rough: mats.material_rough.clone(), ..Default::default() };
+            let (mut uvs, mut uv2, mut any2) = (Vec::new(), Vec::new(), false);
+            add_primitives(&g, &g.json["meshes"][mi as usize], Mat4::IDENTITY, no_mat, &mut m, &mut uvs, &mut uv2, &mut any2)?;
+            total += m.tris.len();
+            if total > MAX_TRIS * 2 {
+                return Err("This file has too many triangles for a map".into());
+            }
+            if part.name.is_empty() {
+                part.name = g.json["meshes"][mi as usize]["name"].as_str().unwrap_or("").to_string();
+            }
+            if !m.tris.is_empty() {
+                m.uv = uvs;
+                if any2 {
+                    m.uv2 = uv2;
+                }
+                part.colors = colors.clone();
+                part.material_names = names.clone();
+                part.mesh = Some(m);
+            }
+        }
+        if let Some(li) = node["extensions"]["KHR_lights_punctual"]["light"].as_u64() {
+            let l = &lights.get(li as usize).cloned().unwrap_or_default();
+            if l["type"].as_str() != Some("directional") {
+                let c = l["color"].as_array().map(|a| [0, 1, 2].map(|i| a.get(i).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32)).unwrap_or([1.0; 3]);
+                // Anvil writes brightness * 40 (candela)
+                part.light = Some(PartLight { color: c, intensity: l["intensity"].as_f64().unwrap_or(40.0) as f32 / 40.0, range_m: l["range"].as_f64().map(|r| r as f32) });
+            }
+        }
+        let me = parts.len();
+        parts.push(part);
+        for c in node["children"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()).collect::<Vec<_>>().into_iter().rev() {
+            stack.push((c as usize, world, Some(me), depth + 1));
+        }
+    }
+    if parts.iter().all(|p| p.mesh.is_none() && p.light.is_none()) && parts.iter().all(|p| crate::scene_import::spawn_kind(&p.name).is_none()) {
+        return Err("No meshes in this glTF".into());
+    }
+    // glTF is meters, Y up, like Anvil's exports; Blender's glTF exporter turns an object's front (-Y) into +Z
+    Ok(Scene { parts, forward_local: Vec3::Z, missing: Vec::new(), local_fix: Mat4::IDENTITY })
+}
+
+/// Loads a .glb / .gltf into one triangle mesh.
+pub fn load(path: &str) -> Result<TriMesh, String> {
+    let g = Gltf::open(path)?;
+    let cache = cache_dir();
+    let (mut m, _, _) = read_materials(&g, path, &cache);
+    let no_mat = (m.materials.len() - 1) as u16;
+    // walk the scene
+    let mut stack: Vec<(usize, Mat4, u32)> = roots(&g).into_iter().map(|i| (i, Mat4::IDENTITY, 0)).collect();
+    let (mut uvs, mut uv2, mut any2): (Vec<Vec2>, Vec<Vec2>, bool) = (Vec::new(), Vec::new(), false);
     while let Some((ni, parent, depth)) = stack.pop() {
         if depth > 64 {
             continue;
@@ -347,38 +484,7 @@ pub fn load(path: &str) -> Result<TriMesh, String> {
             stack.push((c as usize, world, depth + 1));
         }
         let Some(mi) = node["mesh"].as_u64() else { continue };
-        for prim in g.json["meshes"][mi as usize]["primitives"].as_array().into_iter().flatten() {
-            if prim["mode"].as_u64().unwrap_or(4) != 4 {
-                continue; // only triangle lists
-            }
-            let Some(pos) = prim["attributes"]["POSITION"].as_u64().and_then(|a| g.floats(a as usize)) else { continue };
-            let uv = prim["attributes"]["TEXCOORD_0"].as_u64().and_then(|a| g.floats(a as usize));
-            let base = m.pos.len() as u32;
-            for p in &pos {
-                m.pos.push(world.transform_point3(Vec3::new(p[0], p[1], p[2])));
-            }
-            match &uv {
-                Some(u) if u.len() == pos.len() => uvs.extend(u.iter().map(|t| Vec2::new(t[0], t[1]))),
-                _ => uvs.extend(std::iter::repeat_n(Vec2::ZERO, pos.len())),
-            }
-            let idx: Vec<u32> = match prim["indices"].as_u64() {
-                Some(a) => g.indices(a as usize).ok_or("bad index data")?,
-                None => (0..pos.len() as u32).collect(),
-            };
-            let flip = world.determinant() < 0.0;
-            let mat = prim["material"].as_u64().map(|x| x as u16).unwrap_or(no_mat);
-            for t in idx.chunks_exact(3) {
-                if t.iter().any(|i| *i as usize >= pos.len()) {
-                    continue;
-                }
-                let tri = if flip { [base + t[0], base + t[2], base + t[1]] } else { [base + t[0], base + t[1], base + t[2]] };
-                m.tris.push(tri);
-                m.tri_mat.push(mat);
-            }
-            if m.tris.len() > MAX_TRIS {
-                return Err("This model has too many triangles (over 3 million)".into());
-            }
-        }
+        add_primitives(&g, &g.json["meshes"][mi as usize], world, no_mat, &mut m, &mut uvs, &mut uv2, &mut any2)?;
     }
     if m.tris.is_empty() {
         return Err("No triangle meshes in this glTF".into());

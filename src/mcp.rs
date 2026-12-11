@@ -419,6 +419,38 @@ impl Server {
                 });
                 Ok(json!({ "model": p, "bounds_at_scale_1": size, "note": "place it with add_objects kind prop, model = this path; pos is the model's origin (usually its base)" }))
             }
+            "import_map_model" => {
+                let p = std::path::PathBuf::from(s(a, "path"));
+                let ps = p.to_string_lossy().to_string();
+                if !crate::scene_import::is_scene_file(&ps) || !p.is_file() || crate::texture::is_network_path(&ps) {
+                    return Err("path must be a .fbx, .glb, .gltf or .obj file on this PC".into());
+                }
+                let opts = crate::scene_import::ImportOpts {
+                    scale: f(a, "scale", 1.0).max(0.001),
+                    apply: a.get("apply_transform").and_then(|x| x.as_bool()).unwrap_or(false),
+                    replace: a.get("replace").and_then(|x| x.as_bool()).unwrap_or(true),
+                };
+                let r = crate::scene_import::import(&mut self.map, &p, &opts, self.settings.spawn_size)?;
+                for o in &self.map.objects {
+                    if let Kind::Prop { model, .. } = &o.kind {
+                        if crate::scene_import::part_file(model).is_some() {
+                            self.models.forget(model);
+                        }
+                    }
+                }
+                Ok(json!({
+                    "summary": r.summary(),
+                    "ids": r.ids,
+                    "meshes": r.meshes,
+                    "collision_only": r.collision_only,
+                    "not_solid": r.no_collide,
+                    "player_spawns": r.player_spawns,
+                    "enemy_spawns": r.enemy_spawns,
+                    "lights": r.lights,
+                    "replaced": r.replaced,
+                    "missing_textures": r.missing_textures.iter().take(40).collect::<Vec<_>>(),
+                }))
+            }
             "import_bsp" => {
                 let p = std::path::PathBuf::from(s(a, "path"));
                 let ext_ok = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("bsp"));
@@ -601,6 +633,7 @@ fn tools() -> Value {
         { "name": "set_texture_scale", "description": "A texture's tiling (studs_per_tile: units one tile covers, default 8) and transparency (alpha: solid | cutout | see_through; imported GMod materials get theirs set already).", "inputSchema": obj(json!({ "texture_id": { "type": "integer" }, "studs_per_tile": { "type": "number" }, "alpha": { "type": "string", "enum": ["solid", "cutout", "see_through"] } }), &["texture_id"]) },
         { "name": "add_texture_file", "description": "Add an image file on this PC as a texture.", "inputSchema": obj(json!({ "path": { "type": "string" }, "name": { "type": "string" } }), &["path"]) },
         { "name": "import_model", "description": "Convert a mounted .mdl (from search_content) into a textured OBJ and return its path (and size) for add_objects kind prop.", "inputSchema": obj(json!({ "model": { "type": "string" }, "scale": { "type": "number" } }), &["model"]) },
+        { "name": "import_map_model", "description": "Import a whole level modelled in Blender (or anything else) from .fbx, .glb/.gltf or .obj into the open map: every mesh object becomes a prop with its own materials, textures and UVs (UV1 = lightmap UVs), Y up, real size (1 stud = 0.28 m; scale multiplies). Names: *_col / UCX_* = collision only, *_nocol = no collision, *_spawn_player / *_spawn_enemy = spawns (facing the empty's -Y in Blender). Objects with children become folders, all under a folder named after the file. Importing the same file again replaces the last import (replace: false to keep it). apply_transform: bake rotation/scale into the meshes.", "inputSchema": obj(json!({ "path": { "type": "string" }, "scale": { "type": "number" }, "apply_transform": { "type": "boolean" }, "replace": { "type": "boolean" } }), &["path"]) },
         { "name": "import_bsp", "description": "Import a Source engine map (.bsp from Garry's Mod / Half-Life 2) into the open map: brushes become editable meshes with their textures, plus terrain, props, lights and spawns, under one folder named after the map.", "inputSchema": obj(json!({ "path": { "type": "string" }, "scale": { "type": "number" }, "props": { "type": "boolean" } }), &["path"]) },
         { "name": "model_bounds", "description": "A model file's size (at scale 1).", "inputSchema": obj(json!({ "model": { "type": "string" } }), &["model"]) },
         { "name": "render", "description": "Render the map from eye [x,y,z] looking at target [x,y,z] (Anvil's 3D view, lit) and return the picture.", "inputSchema": obj(json!({ "eye": xyz, "target": xyz, "width": { "type": "number" }, "height": { "type": "number" }, "fov": { "type": "number" }, "lighting": { "type": "integer", "description": "0 flat .. 4 best" }, "enhanced": { "type": "boolean", "description": "Baked lighting and post-processing, as the playtest shows (bakes first)" } }), &["eye", "target"]) },

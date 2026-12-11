@@ -359,6 +359,7 @@ pub struct AnvilApp {
     /// Transparency of each prop model's materials (None = can't be set), cached.
     pub(crate) prop_alpha: std::collections::HashMap<String, Option<u8>>,
     pub(crate) bsp_report: Option<crate::bsp_ui::BspReport>,
+    pub(crate) scene_import: crate::scene_import_ui::SceneImportUi,
     pub(crate) content_search: String,
     pub(crate) content_tab_models: bool,
     pub(crate) content_filtered: Vec<String>,
@@ -700,6 +701,7 @@ impl AnvilApp {
             bsp_pick: None,
             prop_alpha: Default::default(),
             bsp_report: None,
+            scene_import: Default::default(),
             content_search: String::new(),
             content_tab_models: true,
             content_filtered: Vec::new(),
@@ -2044,6 +2046,14 @@ impl AnvilApp {
                     {
                         ui.close_menu();
                         self.import_bsp_dialog();
+                    }
+                    if ui
+                        .button("Import map model (FBX, glTF, OBJ)…")
+                        .on_hover_text("A level modelled in Blender: every object comes in with its materials, textures and UVs, Y up, in real size. *_col / UCX_* = collision only, *_nocol = no collision, *_spawn_player / *_spawn_enemy empties = spawns")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.import_scene_dialog();
                     }
                     ui.separator();
                     if ui.button("Export…").clicked() {
@@ -4389,6 +4399,7 @@ impl AnvilApp {
             self.update_banner(ctx);
             self.restore_banner(ctx);
             self.bsp_report_window(ctx);
+            self.scene_import_window(ctx);
             self.status_bar(ctx);
             self.library_panel(ctx);
             self.right_panel(ctx);

@@ -54,6 +54,9 @@ struct Doc {
     png_only: bool,
     /// Lightmap UVs per object id, per triangle (written as TEXCOORD_1).
     lightmap_uv: Option<std::sync::Arc<HashMap<u64, Vec<[Vec2; 3]>>>>,
+    /// Collision-only objects (Footlong levels): their mesh is written with a
+    /// fully see-through material, so a loader that draws everything shows nothing.
+    invisible: std::collections::HashSet<u64>,
 }
 
 impl Doc {
@@ -245,6 +248,7 @@ impl Doc {
             }
             let alpha = wm.alpha;
             let mat = match tex {
+                _ if self.invisible.contains(&o.id) => self.material([255, 255, 255], 0.0, None, false),
                 Some(t) => {
                     let t = t.clone();
                     self.material_tex(&t, alpha, decal)
@@ -300,7 +304,7 @@ pub(crate) fn smooth_normals(tris: &[[u32; 3]], pos: &[Vec3]) -> Vec<[Vec3; 3]> 
 
 /// Anvil's grayscale roughness + metalness pictures as one glTF metal/rough
 /// picture (G = roughness, B = metal). A missing one is the constant `rough` / `metal`.
-fn pack_metal_rough(rough: &str, metal: &str, rough_f: f32, metal_f: f32) -> Option<Vec<u8>> {
+pub(crate) fn pack_metal_rough(rough: &str, metal: &str, rough_f: f32, metal_f: f32) -> Option<Vec<u8>> {
     let load = |p: &str| (!p.trim().is_empty()).then(|| crate::texture::open_image(p)).flatten().map(|i| i.to_luma8());
     let (r, m) = (load(rough), load(metal));
     let (w, h) = match (&r, &m) {
@@ -343,12 +347,20 @@ pub fn scene_glb(map: &Map, models: &mut ModelCache, k: f32) -> Vec<u8> {
 
 /// `scene_glb`, optionally with every picture as PNG.
 pub fn scene_glb_with(map: &Map, models: &mut ModelCache, k: f32, png_only: bool) -> Vec<u8> {
-    scene_glb_lightmapped(map, models, k, png_only, None)
+    scene_glb_lightmapped(map, models, k, png_only, None, &Default::default())
 }
 
 /// `scene_glb_with`, plus lightmap UVs (TEXCOORD_1) for the objects in `lightmap_uv`.
-pub fn scene_glb_lightmapped(map: &Map, models: &mut ModelCache, k: f32, png_only: bool, lightmap_uv: Option<std::sync::Arc<HashMap<u64, Vec<[Vec2; 3]>>>>) -> Vec<u8> {
-    let mut d = Doc { png_only, lightmap_uv, ..Default::default() };
+/// `invisible`: collision-only objects, written with a fully see-through material.
+pub fn scene_glb_lightmapped(
+    map: &Map,
+    models: &mut ModelCache,
+    k: f32,
+    png_only: bool,
+    lightmap_uv: Option<std::sync::Arc<HashMap<u64, Vec<[Vec2; 3]>>>>,
+    invisible: &std::collections::HashSet<u64>,
+) -> Vec<u8> {
+    let mut d = Doc { png_only, lightmap_uv, invisible: invisible.clone(), ..Default::default() };
     let mut nodes: Vec<Value> = Vec::new();
     let mut children_of: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
     for o in map.objects.iter().filter(|o| !o.hidden) {
