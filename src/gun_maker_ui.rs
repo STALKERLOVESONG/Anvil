@@ -3,6 +3,7 @@
 use crate::app::AnvilApp;
 use crate::gun_maker::{self, HandPose, Point, Role, TEMPLATES};
 use crate::gun_ref::{self, Fetch};
+use crate::maker_ref::{self, Issue, RefAct, Step};
 use crate::map::{Kind, Material, Object};
 use eframe::egui::{self, RichText};
 use glam::Vec3;
@@ -18,7 +19,7 @@ enum Act {
     SetRest(Role),
     Capture(Role),
     Fit,
-    Fetch,
+    Ref(RefAct),
 }
 
 impl AnvilApp {
@@ -64,7 +65,9 @@ impl AnvilApp {
             }
         }
         let sel: Vec<u64> = self.selection.clone();
+        gun_ref::ensure_setup();
         gun_ref::fetch_missing(&spec);
+        maker_ref::clear_hover_pose();
         let mut prefs = gun_ref::prefs();
         let prefs_before = prefs.clone();
         let fetch = gun_ref::fetch_state();
@@ -74,6 +77,14 @@ impl AnvilApp {
 
         egui::Window::new("Gun Maker").id(egui::Id::new("gun_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 160.0).show(ui, |ui| {
+                // ---- what to do, in order
+                let issues = gun_issues(&self.map, &before);
+                egui::CollapsingHeader::new(RichText::new("Steps: your first gun").strong()).id_salt("gun_steps").default_open(true).show(ui, |ui| {
+                    if let Some(id) = maker_ref::checklist_ui(ui, &gun_steps(&self.map, &before, &issues)) {
+                        act = Some(Act::Select(vec![id]));
+                    }
+                });
+                ui.separator();
                 // ---- the gun
                 egui::Grid::new("gun_info").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     ui.label("Name");
@@ -100,41 +111,24 @@ impl AnvilApp {
                 ui.label(RichText::new("1 stud = 1 cm. Muzzle along +Z, Y up. Arrows: point = forward, fin = up. Tip: grid 0.5 for 5 mm steps.").weak().small());
                 ui.separator();
 
-                // ---- the real game gun, from the player's own game files
+                // ---- the real game guns and hands, from the player's own game files
                 egui::CollapsingHeader::new("Game reference (your game files)").default_open(true).show(ui, |ui| {
-                    let have_gun = gun_ref::info(&spec.base).is_some();
-                    let have_mag = gun_ref::info(&spec.magazine_base).is_some();
-                    ui.horizontal(|ui| {
-                        ui.add_enabled(have_gun, egui::Checkbox::new(&mut prefs.show_gun, "Game gun"));
-                        ui.add_enabled(have_mag, egui::Checkbox::new(&mut prefs.show_mag, "Game magazine"));
-                        ui.checkbox(&mut prefs.show_hands, "Hands").on_hover_text("A grip's hand shows while that grip point is selected");
-                    });
-                    ui.add(egui::Slider::new(&mut prefs.gun_alpha, 0.1..=1.0).text("see-through ↔ solid"));
-                    match &fetch {
-                        Fetch::Running(w) => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(format!("Reading {w} from your game files…"));
+                    if let Some(a) = maker_ref::reference_ui(ui, &mut prefs, &before.base, true) {
+                        act = Some(match a {
+                            RefAct::LineUp => Act::Fit,
+                            a => Act::Ref(a),
+                        });
+                    }
+                    if let Some(info) = gun_ref::info(prefs.reference_or(&before.base)) {
+                        if !info.mounts.is_empty() {
+                            egui::CollapsingHeader::new(format!("Its mounts ({}): rail points 1-4 move these", info.mounts.len())).id_salt("ref_mounts").show(ui, |ui| {
+                                for (i, m) in info.mounts.iter().enumerate() {
+                                    let kind = m.kind.rsplit('/').next().unwrap_or("");
+                                    ui.label(RichText::new(format!("{}. {} ({kind}{})", i + 1, m.name.trim_start_matches('_'), if m.length > 0.0 { format!(", {:.0} cm", m.length * 100.0) } else { String::new() })).small());
+                                }
                             });
                         }
-                        Fetch::Failed(e) => {
-                            ui.colored_label(egui::Color32::from_rgb(230, 120, 90), e);
-                        }
-                        Fetch::Done(m) => {
-                            ui.label(RichText::new(m).weak().small());
-                        }
-                        _ => {}
                     }
-                    ui.horizontal(|ui| {
-                        if ui.button(if have_gun { "Reload from game files" } else { "Get from my game files" }).on_hover_text("Reads the base gun and magazine (meshes, grab points, hand poses) from your own footlong.base.hdog into a cache on this PC. Never put in packs.").clicked() {
-                            act = Some(Act::Fetch);
-                        }
-                        if ui.add_enabled(have_gun, egui::Button::new("Line up with the game gun")).on_hover_text("Moves everything so your main grip is where the game's is, and puts the grips and the seated magazine where the game gun has them (Ctrl+Z undoes it).").clicked() {
-                            act = Some(Act::Fit);
-                        }
-                    });
-                    ui.label(RichText::new("The game gun, its magazine and the hands are only shown here: they're never saved in your map or exported.").weak().small());
-                    egui::CollapsingHeader::new("Game files").default_open(gun_ref::config().pack.is_empty()).show(ui, |ui| game_files_ui(ui));
                 });
                 ui.separator();
 
@@ -142,7 +136,12 @@ impl AnvilApp {
                 let first = sel.first().copied();
                 let point = first.and_then(|id| spec.point_of(id));
                 if let (Some(id), Some(p)) = (first, point) {
-                    ui.strong(format!("Point: {}", p.label()));
+                    ui.horizontal(|ui| {
+                        let c = p.color();
+                        ui.label(RichText::new(format!(" {} ", p.icon())).monospace().strong().color(egui::Color32::BLACK).background_color(egui::Color32::from_rgb(c[0], c[1], c[2])));
+                        ui.strong(p.label());
+                    });
+                    ui.label(RichText::new(p.help()).weak());
                     if p.is_grip() {
                         if spec.points.iter().any(|t| t.object == id) {
                             let mut pose = spec.points.iter().find(|t| t.object == id).and_then(|t| t.pose.clone()).unwrap_or_default();
@@ -152,8 +151,6 @@ impl AnvilApp {
                                 tag.pose = Some(pose);
                             }
                         }
-                    } else {
-                        ui.label(RichText::new(point_help(p)).weak());
                     }
                 } else if !sel.is_empty() {
                     let cur = first.and_then(|id| spec.role_of(id));
@@ -196,7 +193,7 @@ impl AnvilApp {
                         }
                     }
                 } else {
-                    ui.label(RichText::new("Select a part to give it a role, or a point to set it up.").weak());
+                    ui.label(RichText::new("Select a part to give it a role, or a point to set it up. Hover a point's label in the 3D view to see what it does.").weak());
                 }
                 ui.separator();
 
@@ -221,10 +218,14 @@ impl AnvilApp {
 
                 // ---- points
                 egui::CollapsingHeader::new("Points").default_open(true).show(ui, |ui| {
+                    ui.label(RichText::new("Each point is a coloured arrow in the views: the point = forward, the fin = up. Hover a name for what it does.").weak().small());
                     for p in Point::ALL {
                         let have = spec.point_object(&self.map, p);
                         ui.horizontal(|ui| {
-                            ui.label(if have.is_some() { RichText::new(p.label()) } else { RichText::new(p.label()).weak() });
+                            let c = p.color();
+                            let c = if have.is_some() { egui::Color32::from_rgb(c[0], c[1], c[2]) } else { egui::Color32::from_gray(70) };
+                            ui.label(RichText::new(format!(" {} ", p.icon())).monospace().small().color(egui::Color32::BLACK).background_color(c));
+                            ui.label(if have.is_some() { RichText::new(p.label()) } else { RichText::new(p.label()).weak() }).on_hover_text(p.help());
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match have {
                                 Some(id) => {
                                     if ui.small_button("Select").clicked() {
@@ -280,9 +281,16 @@ impl AnvilApp {
                 });
                 ui.separator();
 
+                egui::CollapsingHeader::new("Checks before export").default_open(true).show(ui, |ui| {
+                    maker_ref::issues_ui(ui, &issues);
+                });
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("Export gun (.mustard)…").strong()).clicked() {
-                        act = Some(Act::Export);
+                        if issues.iter().any(|i| i.error) {
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("gun_confirm_export"), true));
+                        } else {
+                            act = Some(Act::Export);
+                        }
                     }
                     ui.menu_button("New gun window", |ui| {
                         for (k, l) in TEMPLATES {
@@ -296,7 +304,23 @@ impl AnvilApp {
             });
         });
 
-        if prefs.show_gun != prefs_before.show_gun || prefs.show_mag != prefs_before.show_mag || prefs.show_hands != prefs_before.show_hands || prefs.gun_alpha != prefs_before.gun_alpha || prefs.preview != prefs_before.preview {
+        if ctx.data(|d| d.get_temp::<bool>(egui::Id::new("gun_confirm_export")).unwrap_or(false)) {
+            if let Some(go) = maker_ref::confirm_export_ui(ctx, "gun_confirm_window", &gun_issues(&self.map, &before)) {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("gun_confirm_export"), false));
+                if go {
+                    act = Some(Act::Export);
+                }
+            }
+        }
+        if prefs.show_gun != prefs_before.show_gun
+            || prefs.show_mag != prefs_before.show_mag
+            || prefs.show_hands != prefs_before.show_hands
+            || prefs.gun_alpha != prefs_before.gun_alpha
+            || prefs.preview != prefs_before.preview
+            || prefs.reference != prefs_before.reference
+            || prefs.glove != prefs_before.glove
+            || prefs.labels != prefs_before.labels
+        {
             gun_ref::set_prefs(prefs);
         }
         if spec != before {
@@ -319,12 +343,21 @@ impl AnvilApp {
             Some(Act::SetRest(r)) => self.gun_edit(|m| gun_maker::set_rest(m, r)),
             Some(Act::Capture(r)) => self.gun_edit(|m| gun_maker::capture_moved(m, r)),
             Some(Act::Fit) => self.gun_edit(gun_ref::fit_to_game),
-            Some(Act::Fetch) => {
-                if let Some(s) = &self.map.gun {
-                    let refs: Vec<String> = [&s.base, &s.magazine_base].into_iter().filter(|r| r.contains("://")).cloned().collect();
-                    gun_ref::fetch(refs, Vec::new());
+            Some(Act::Ref(RefAct::Fetch(refs))) => gun_ref::fetch(refs, Vec::new()),
+            Some(Act::Ref(RefAct::Setup)) => gun_ref::fetch_setup(),
+            Some(Act::Ref(RefAct::StartFromLayout)) => self.gun_edit(gun_ref::start_from_layout),
+            Some(Act::Ref(RefAct::UseAsBase(r))) => {
+                self.push_undo();
+                if let Some(g) = self.map.gun.as_mut() {
+                    g.base = r.clone();
                 }
+                let mut p = gun_ref::prefs();
+                p.reference.clear();
+                gun_ref::set_prefs(p);
+                self.dirty = true;
+                self.status = format!("Base gun is now {}: yours works like it in the game.", gun_ref::short(&r));
             }
+            Some(Act::Ref(RefAct::LineUp)) => self.gun_edit(gun_ref::fit_to_game),
             None => {}
         }
     }
@@ -415,36 +448,14 @@ impl AnvilApp {
 }
 
 fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
+    ui.label("Hand pose (the game's own; hover one to preview it on the hand):");
+    maker_ref::pose_picker_ui(ui, &mut pose.base, using.clone(), "The base gun's");
     egui::Grid::new("hand_pose").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-        ui.label("Start from");
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut pose.base).desired_width(150.0).hint_text("the base gun's")).on_hover_text("Empty = the base gun's own pose for this grip. Or a game hand pose's name.");
-            ui.menu_button("Pick…", |ui| {
-                let names = gun_ref::pose_names();
-                if names.is_empty() {
-                    ui.label("Get the game reference first (Game reference above).");
-                }
-                let q = pose.base.to_ascii_lowercase();
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                    if ui.button("(the base gun's own)").clicked() {
-                        pose.base.clear();
-                        ui.close_menu();
-                    }
-                    for n in names.iter().filter(|n| q.is_empty() || n.to_ascii_lowercase().contains(&q)).take(200) {
-                        if ui.button(n).clicked() {
-                            pose.base = n.clone();
-                            ui.close_menu();
-                        }
-                    }
-                });
-            });
-        });
-        ui.end_row();
-        ui.label("");
+        ui.label("Showing");
         ui.label(RichText::new(match &using {
-            Some(n) => format!("Showing the game's \"{n}\" pose"),
-            None if pose.base.trim().is_empty() => "No game pose yet: get the game reference above".to_string(),
-            None => "Getting that pose from your game files…".to_string(),
+            Some(n) => format!("the game's \"{n}\" pose"),
+            None if pose.base.trim().is_empty() => "no game pose yet: read your game files (Game reference)".to_string(),
+            None => "reading that pose from your game files…".to_string(),
         }).weak().small());
         ui.end_row();
         ui.label("Hands");
@@ -456,7 +467,7 @@ fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
         ui.end_row();
         for (i, f) in FINGERS.iter().enumerate() {
             ui.label(*f);
-            ui.add(egui::Slider::new(&mut pose.curl[i], -1.0..=1.0).text("open ↔ fist"));
+            ui.add(egui::Slider::new(&mut pose.curl[i], -1.0..=1.0).text("open ↔ fist")).on_hover_text("On top of the game pose: 0 = as the pose has it");
             ui.end_row();
         }
     });
@@ -504,17 +515,93 @@ pub(crate) fn game_files_ui(ui: &mut egui::Ui) {
     }
 }
 
-fn point_help(p: Point) -> &'static str {
-    match p {
-        Point::Muzzle => "Bullets and the flash leave here, along the arrow.",
-        Point::EjectPort => "Spent casings fly out along the arrow.",
-        Point::SightRear | Point::SightFront => "The aiming line runs from the rear sight through the front sight.",
-        Point::StockEnd => "Where the stock meets the shoulder.",
-        Point::MagSeated => "Where the magazine sits when it's in (its pivot). Line the magazine part up with it.",
-        Point::MagStart => "Where the magazine starts sliding in: it moves from here to the seated point as it's inserted.",
-        Point::MagEject => "Where a dropped magazine slides out to before it falls free.",
-        Point::SlideBack | Point::BoltBack | Point::ChargingBack => "The other end of the travel: how far it goes back.",
-        Point::TriggerPulled | Point::HammerCocked | Point::SafetyOn | Point::SelectorAuto => "The part's pose at the other end: turn (or move) this arrow.",
-        _ => "The part's pivot at rest: the part turns or slides around this point.",
+
+/// The first-gun checklist, ticked from the map as it is.
+fn gun_steps(map: &crate::map::Map, spec: &gun_maker::GunSpec, issues: &[Issue]) -> Vec<Step> {
+    let pt = |p: Point| spec.point_object(map, p);
+    let has_mag = spec.parts.iter().any(|t| t.role == Role::Magazine) || !spec.magazine_base.trim().is_empty();
+    let imported = spec.parts.iter().any(|t| map.get(t.object).is_some_and(|o| matches!(&o.kind, Kind::Prop { model, .. } if !gun_ref::is_game_asset(model))));
+    let moving: Vec<Role> = Role::ALL.into_iter().filter(|r| r.motion().is_some() && *r != Role::Magazine && spec.parts.iter().any(|t| t.role == *r)).collect();
+    let moves_set = moving.iter().all(|r| {
+        let (a, b) = r.motion().unwrap();
+        match (pt(a).and_then(|i| map.get(i)), pt(b).and_then(|i| map.get(i))) {
+            (Some(x), Some(y)) => (x.pos - y.pos).length() > 0.05 || x.rotation().angle_between(y.rotation()) > 0.02,
+            _ => false,
+        }
+    });
+    vec![
+        Step::new("Show Anvil your game files", gun_ref::is_set_up(), "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real guns, gloves and hand poses from it (on this PC only)."),
+        Step::new("Pick the base gun", !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(), "The game gun yours works like (action, ammo, sounds). Pick it as the Reference, then \"Use as base gun\". It shows see-through to size your model against."),
+        Step::new("Bring in your model", imported, "Parts > Frame > Import model… (a .glb/.obj in meters). Moving pieces (slide, trigger, magazine) go in as their own parts. Then hide or delete the grey blockout."),
+        Step::new("Main grip: where your hand holds", pt(Point::GripMain).is_some(), "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your grip. \"Start from this gun's layout\" puts it where the game gun has it.").selects(pt(Point::GripMain)),
+        Step::new("Magazine well: seated and start", !has_mag || (pt(Point::MagSeated).is_some() && pt(Point::MagStart).is_some()), "MW points: where the magazine sits when it's in, and where it starts sliding in.").selects(pt(Point::MagSeated)),
+        Step::new("Muzzle: where bullets come out", pt(Point::Muzzle).is_some(), "The MZ arrow at the end of the barrel, pointing forward (+Z).").selects(pt(Point::Muzzle)),
+        Step::new("Ejection port", pt(Point::EjectPort).is_some(), "The EJ arrow where casings fly out, pointing the way they go.").selects(pt(Point::EjectPort)).optional(),
+        Step::new("Support grip (other hand)", pt(Point::GripSupport).is_some(), "The G2 point on the handguard / foregrip / pump. Select it to see the hand.").selects(pt(Point::GripSupport)).optional(),
+        Step::new("Moving parts: slide, bolt, trigger travel", !moving.is_empty() && moves_set, "Moving parts section: Set rest, move the part to its other end, Capture.").optional(),
+        Step::new("Rails, sights, stock, sling", [Point::Mount0, Point::SightFront, Point::StockEnd, Point::Sling].iter().any(|p| pt(*p).is_some()), "RL points move the base gun's rails (scopes, lights); RS/FS sights, ST stock and SG sling are saved for reference.").optional(),
+        Step::new("Export the gun", !issues.iter().any(|i| i.error), "Fix the red checks below, then Export gun (.mustard) and copy it to the game's mustard folder."),
+    ]
+}
+
+/// What's missing or wrong before export.
+pub(crate) fn gun_issues(map: &crate::map::Map, spec: &gun_maker::GunSpec) -> Vec<Issue> {
+    let mut out = Vec::new();
+    let pt = |p: Point| spec.point_object(map, p).and_then(|i| map.get(i));
+    if crate::export_mustard::slug(&spec.id).is_empty() {
+        out.push(Issue::error("Give the gun an Id (lowercase, e.g. golden_glock)."));
     }
+    if spec.display_name.trim().is_empty() {
+        out.push(Issue::error("Give the gun a Name."));
+    }
+    if spec.base.trim().is_empty() {
+        out.push(Issue::error("Pick a base gun: yours works like it in the game."));
+    } else if spec.base.contains("://") && !gun_ref::prefabs().is_empty() && !gun_ref::prefabs().iter().any(|p| p.key == spec.base.trim()) {
+        out.push(Issue::warn(format!("The base gun {} isn't in your game's item list.", gun_ref::short(&spec.base))));
+    }
+    if spec.parts.is_empty() {
+        out.push(Issue::error("No parts: import your model and give its pieces roles (Frame, Slide...)."));
+    } else if !spec.parts.iter().any(|t| t.role == Role::Frame) {
+        out.push(Issue::warn("No Frame part: the frame is what the rest hangs on."));
+    }
+    if pt(Point::GripMain).is_none() {
+        out.push(Issue::error("Add the main grip point (G1): without it the gun can't be held right."));
+    }
+    match pt(Point::Muzzle) {
+        None => out.push(Issue::error("Add the muzzle point (MZ): bullets come out there.")),
+        Some(o) if (o.rotation() * glam::Vec3::Z).z < 0.5 => out.push(Issue::warn("The muzzle arrow doesn't point forward (+Z): bullets go where it points.")),
+        _ => {}
+    }
+    let mag_parts = spec.parts.iter().any(|t| t.role == Role::Magazine);
+    if (mag_parts || !spec.magazine_base.trim().is_empty()) && (pt(Point::MagSeated).is_none() || pt(Point::MagStart).is_none()) {
+        out.push(Issue::error("Add the magazine well points (MW seated and start) so magazines go in."));
+    }
+    if mag_parts && spec.magazine_base.trim().is_empty() {
+        out.push(Issue::warn("You have Magazine parts but no Base magazine: they won't be used."));
+    }
+    if pt(Point::EjectPort).is_none() {
+        out.push(Issue::warn("No ejection port (EJ): casings come out where the base gun's do."));
+    }
+    for r in Role::ALL.into_iter().filter(|r| *r != Role::Magazine) {
+        let Some((a, b)) = r.motion() else { continue };
+        if !spec.parts.iter().any(|t| t.role == r) {
+            continue;
+        }
+        match (pt(a), pt(b)) {
+            (Some(x), Some(y)) => {
+                if (x.pos - y.pos).length() < 0.05 && x.rotation().angle_between(y.rotation()) < 0.02 {
+                    out.push(Issue::warn(format!("The {} doesn't move yet: Set rest, move it, Capture.", r.label())));
+                }
+            }
+            _ => out.push(Issue::error(format!("The {} needs its two points ({} and {}).", r.label(), a.label(), b.label()))),
+        }
+    }
+    if let Some(info) = gun_ref::info(&spec.base) {
+        for (i, p) in [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3].into_iter().enumerate() {
+            if pt(p).is_some() && i >= info.mounts.len() {
+                out.push(Issue::warn(format!("{}: the base gun has only {} mounts.", p.label(), info.mounts.len())));
+            }
+        }
+    }
+    out
 }

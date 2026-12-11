@@ -7,3 +7,4 @@ plugin_secrets.json
 /.cargo/config.toml
 # reference screenshot of another app, not ours to publish
 /assets/title_reference.png
+__pycache__/

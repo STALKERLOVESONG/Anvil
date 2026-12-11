@@ -31,6 +31,7 @@ mod gltf;
 mod gun_maker;
 mod gun_maker_ui;
 mod gun_ref;
+mod maker_ref;
 mod item_maker;
 mod item_maker_ui;
 mod hiding;
