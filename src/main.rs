@@ -65,6 +65,7 @@ mod scene_import_ui;
 mod secure;
 mod settings;
 mod source;
+mod sosig_picker;
 mod stairs;
 mod team;
 mod team_ui;

@@ -247,7 +247,16 @@ pub(crate) fn inspector_ui(ui: &mut egui::Ui, prefab: &mut String, options: &mut
         ui.label(RichText::new(&d.note).small().weak());
         ui.end_row();
     }
+    // sosig spawns: pick the sosig by name, plain side and behaviour menus (sosig_picker)
+    let sosig = d.id == "sosig_spawn";
+    if sosig {
+        ch |= crate::sosig_picker::sosig_rows(ui, options);
+    }
+    let behaviour = options.get("behaviour").and_then(|v| v.as_str()).unwrap_or("default").to_string();
     for o in &d.options {
+        if sosig && crate::sosig_picker::hide_generic(&o.key, &behaviour) {
+            continue;
+        }
         ui.label(if o.label.is_empty() { &o.key } else { &o.label });
         let v = options.entry(o.key.clone()).or_insert_with(|| o.default.clone());
         match o.kind.as_str() {
