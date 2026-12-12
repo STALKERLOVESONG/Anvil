@@ -180,9 +180,30 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache, settings: &Settings) -> Re
 
 /// `pack_bytes` with baked lighting.
 pub fn pack_bytes_baked(map: &Map, models: &mut ModelCache, settings: &Settings, bake: Option<&crate::lightmap::LmBake>) -> Result<Vec<u8>, String> {
+    pack_bytes_for_file(map, models, settings, bake, None)
+}
+
+/// The pack's id and folder name: the export file's name when there is one (`dm_crossfire.mustard` ->
+/// `anvil.dm_crossfire`), else the map's name. Every map exported before it was saved used to be
+/// `anvil.untitled`, and packs with the same id hide each other in the game.
+pub fn pack_slug(map_name: &str, file_stem: Option<&str>) -> String {
+    match file_stem.map(slug) {
+        Some(s) if s != "level" => s,
+        _ => slug(map_name),
+    }
+}
+
+/// `pack_bytes_baked`, named after the file it is written to (see `pack_slug`).
+pub fn pack_bytes_for_file(map: &Map, models: &mut ModelCache, settings: &Settings, bake: Option<&crate::lightmap::LmBake>, file_stem: Option<&str>) -> Result<Vec<u8>, String> {
     let map = &*crate::gun_ref::without_game_assets(map); // game models stay on this PC
     let k = METERS_PER_STUD;
-    let slug = slug(&map.name);
+    let slug = pack_slug(&map.name, file_stem);
+    // an unsaved map's name is "untitled": show the file's name in the game instead
+    let display_name = if map.name.trim().is_empty() || map.name.trim().eq_ignore_ascii_case("untitled") {
+        file_stem.map(str::to_string).unwrap_or_else(|| map.name.clone())
+    } else {
+        map.name.clone()
+    };
     let mut level = level_json(map, models, settings, k);
     let glb = crate::blender_export::scene_glb_lightmapped(map, models, k, true, bake.map(|b| std::sync::Arc::new(b.uv_map())), &collision_only_ids(map));
     let mut extra: Vec<(String, Vec<u8>)> = Vec::new();
@@ -203,7 +224,7 @@ pub fn pack_bytes_baked(map: &Map, models: &mut ModelCache, settings: &Settings,
         "formatVersion": 1,
         "type": "level",
         "id": format!("anvil.{slug}"),
-        "name": map.name,
+        "name": display_name,
         "version": "1.0.0",
         "generator": format!("Anvil {}", env!("CARGO_PKG_VERSION")),
         "levels": [format!("levels/{slug}/level.json")],
@@ -231,7 +252,8 @@ pub fn export(map: &Map, models: &mut ModelCache, settings: &Settings, path: &Pa
 
 /// `export` with baked lighting.
 pub fn export_baked(map: &Map, models: &mut ModelCache, settings: &Settings, bake: Option<&crate::lightmap::LmBake>, path: &Path) -> Result<String, String> {
-    let bytes = pack_bytes_baked(map, models, settings, bake)?;
+    let stem = path.file_stem().and_then(|n| n.to_str());
+    let bytes = pack_bytes_for_file(map, models, settings, bake, stem)?;
     if bytes.len() as u64 > 150 * 1024 * 1024 {
         return Err(format!("the pack is {} MB; Footlong packs can be at most 150 MB (use smaller textures)", bytes.len() / 1_048_576));
     }
@@ -295,6 +317,25 @@ mod tests {
         za.by_name("levels/test_yard/geometry.glb").unwrap().read_to_end(&mut glb).unwrap();
         let js = String::from_utf8_lossy(&glb[20..20 + u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize]).to_string();
         assert!(js.contains("TEXCOORD_1"));
+    }
+
+    #[test]
+    fn pack_id_comes_from_the_file_name() {
+        assert_eq!(pack_slug("untitled", Some("8jzi1r")), "8jzi1r");
+        assert_eq!(pack_slug("Dm Crossfire", Some("dm_crossfire")), "dm_crossfire");
+        assert_eq!(pack_slug("untitled", Some("My Map (2)")), "my_map__2");
+        assert_eq!(pack_slug("Test Yard!", None), "test_yard");
+        assert_eq!(pack_slug("Test Yard!", Some("!!!")), "test_yard"); // a file name with nothing usable
+        let mut m = sample();
+        m.name = "untitled".into();
+        let bytes = pack_bytes_for_file(&m, &mut ModelCache::default(), &Settings::default(), None, Some("cumbine")).unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut s = String::new();
+        z.by_name("manifest.json").unwrap().read_to_string(&mut s).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v["id"], "anvil.cumbine");
+        assert_eq!(v["name"], "cumbine");
+        assert!(z.by_name("levels/cumbine/level.json").is_ok());
     }
 
     #[test]
