@@ -329,7 +329,8 @@ pub struct Config {
 /// Desktop\game\obb\footlong.base.hdog, Python from its default install folder.
 pub fn config() -> Config {
     let mut c: Config = std::fs::read_to_string(cache_dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    if c.pack.trim().is_empty() {
+    // empty, or the file was moved away since it was picked: look in the usual places again
+    if c.pack.trim().is_empty() || !std::path::Path::new(c.pack.trim()).is_file() {
         if let Some(p) = default_pack() {
             c.pack = p;
         }
@@ -344,7 +345,12 @@ pub fn config() -> Config {
 pub fn default_pack() -> Option<String> {
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
-    [home.join("Desktop").join("game").join("obb").join("footlong.base.hdog"), local.join("Anvil").join("game").join("footlong.base.hdog")]
+    [
+        home.join("Desktop").join("game").join("obb").join("footlong.base.hdog"),
+        // FootlongMods keeps a git-ignored copy of the game files here
+        home.join("source").join("repos").join("FootlongMods").join("refs").join("game").join("obb").join("footlong.base.hdog"),
+        local.join("Anvil").join("game").join("footlong.base.hdog"),
+    ]
         .into_iter()
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().to_string())
