@@ -5,6 +5,7 @@ use crate::gun_maker::HandPose;
 use crate::gun_ref;
 use crate::maker_ref::{self, Issue, RefAct, Step};
 use crate::item_maker::{self, Category, Point, PocketSize, Role, TEMPLATES};
+use crate::map::Map;
 use crate::map::{Kind, Material, Object};
 use eframe::egui::{self, RichText};
 use glam::Vec3;
@@ -16,7 +17,7 @@ enum Act {
     AddPoint(Point),
     Import(Role),
     Export,
-    NewWindow(&'static str),
+    NewWindow(String),
     Ref(RefAct),
 }
 
@@ -61,6 +62,17 @@ impl AnvilApp {
         if matches!(gun_ref::fetch_state(), gun_ref::Fetch::Running(_)) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // a new item: its grips go where the game has them as soon as the game data is read
+        if spec.layout_pending && gun_ref::info(&spec.base).is_some_and(|i| i.format >= gun_ref::INFO_FORMAT) {
+            let mut m = self.map.clone();
+            if let Ok(msg) = item_maker::start_from_layout(&mut m) {
+                self.map = m;
+                self.scene_cache.clear();
+                self.status = msg;
+                return;
+            }
+        }
+        let info = gun_ref::info(&spec.base);
 
         egui::Window::new("Item Maker").id(egui::Id::new("item_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 160.0).show(ui, |ui| {
@@ -99,9 +111,12 @@ impl AnvilApp {
                     ui.add(egui::DragValue::new(&mut spec.mass).range(0.0..=50.0).speed(0.01)).on_hover_text("0 = the base item's");
                     ui.end_row();
                 });
-                ui.checkbox(&mut spec.hide_base, "Hide the base item's model (show only yours)");
-                ui.checkbox(&mut spec.replace_colliders, "Use only my parts' collision (turn off the base item's)")
-                    .on_hover_text("Untick if the base item's hits (a blade's cut, a hammer's smack) stop working with your shape");
+                crate::gun_settings_ui::reskin_ui(ui, &mut spec.mode, &mut spec.hide_base, &mut spec.skins, info.as_deref());
+                if !spec.is_reskin() {
+                    ui.checkbox(&mut spec.hide_base, "Hide the base item's model in the game (show only yours)");
+                    ui.checkbox(&mut spec.replace_colliders, "Use only my parts' collision (turn off the base item's)")
+                        .on_hover_text("Untick if the base item's hits (a blade's cut, a hammer's smack) stop working with your shape");
+                }
                 ui.label(RichText::new("1 stud = 1 cm, Y up, the business end (blade tip, head) along +Z. Arrows: point = forward, fin = up.").weak().small());
                 ui.separator();
 
@@ -272,8 +287,17 @@ impl AnvilApp {
                         for (k, l) in TEMPLATES {
                             if ui.button(l).clicked() {
                                 ui.close_menu();
-                                act = Some(Act::NewWindow(k));
+                                act = Some(Act::NewWindow(k.to_string()));
                             }
+                        }
+                        ui.separator();
+                        for (title, prefix) in [("Any game item…", ""), ("Reskin a game item…", "reskin:")] {
+                            ui.menu_button(title, |ui| {
+                                if let Some(r) = crate::gun_settings_ui::prefab_menu(ui, "Items") {
+                                    ui.close_menu();
+                                    act = Some(Act::NewWindow(format!("{prefix}{r}")));
+                                }
+                            });
                         }
                     });
                 });
@@ -307,7 +331,20 @@ impl AnvilApp {
             Some(Act::AddPoint(p)) => self.add_item_point(p),
             Some(Act::Import(r)) => self.import_item_model(r),
             Some(Act::Export) => self.export_item(),
-            Some(Act::NewWindow(t)) => self.open_item_window(ctx, t),
+            Some(Act::NewWindow(t)) => self.open_item_window(ctx, &t),
+            Some(Act::Ref(RefAct::StartFromLayout)) => {
+                let mut m: Map = self.map.clone();
+                match item_maker::start_from_layout(&mut m) {
+                    Ok(msg) => {
+                        self.push_undo();
+                        self.map = m;
+                        self.dirty = true;
+                        self.scene_cache.clear();
+                        self.status = msg;
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
             Some(Act::Ref(RefAct::Fetch(refs))) => gun_ref::fetch(refs, Vec::new()),
             Some(Act::Ref(RefAct::Setup)) => gun_ref::fetch_setup(),
             Some(Act::Ref(RefAct::UseAsBase(r))) => {
@@ -403,7 +440,11 @@ fn item_steps(map: &crate::map::Map, spec: &item_maker::ItemSpec, issues: &[Issu
     vec![
         Step::new("Show Anvil your game files", gun_ref::is_set_up(), "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real items, gloves and hand poses from it (on this PC only)."),
         Step::new("Pick the base item", !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(), "The game item yours works like (how it cuts, hits, sounds). Pick it as the Reference, then \"Use as base item\". It shows see-through to size your model against."),
-        Step::new("Bring in your model", imported, "Parts > Handle / Head / Body > Import model… (a .glb/.obj in meters). Then hide or delete the grey blockout."),
+        if spec.is_reskin() {
+            Step::new("Paint your textures", !spec.skins.is_empty(), "Reskin: pick each piece's colour texture (your own PNG, painted on the game model's UVs).")
+        } else {
+            Step::new("Bring in your model", imported, "Parts > Handle / Head / Body > Import model… (a .glb/.obj in meters), lined up on the game's model.")
+        },
         Step::new("Main grip: where the hand holds", pt(Point::GripMain).is_some(), "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your handle.").selects(pt(Point::GripMain)),
         Step::new("Pocket size", !spec.storage.from_base || !spec.base.trim().is_empty(), "Inventory: which pockets and slots it fits."),
         Step::new("Second grip (two hands)", pt(Point::GripSupport).is_some(), "The G2 point for the other hand.").selects(pt(Point::GripSupport)).optional(),
@@ -426,8 +467,15 @@ pub(crate) fn item_issues(map: &crate::map::Map, spec: &item_maker::ItemSpec) ->
     } else if spec.base.contains("://") && !gun_ref::prefabs().is_empty() && !gun_ref::prefabs().iter().any(|p| p.key == spec.base.trim()) {
         out.push(Issue::warn(format!("The base item {} isn't in your game's item list.", gun_ref::short(&spec.base))));
     }
-    if spec.parts.is_empty() {
-        out.push(Issue::error("No parts: import your model and give its pieces roles (Handle, Head...)."));
+    if spec.parts.is_empty() && !spec.is_reskin() {
+        out.push(Issue::error("No parts: import your model and give its pieces roles (Handle, Head...), or make it a reskin."));
+    }
+    for k in &spec.skins {
+        for f in [&k.texture, &k.normal] {
+            if gun_ref::is_game_asset(f) {
+                out.push(Issue::error(format!("{f} is the game's own file: packs carry only your own work.")));
+            }
+        }
     }
     if spec.point_object(map, Point::GripMain).is_none() {
         out.push(Issue::error("Add the main grip point (G1): without it the item can't be held right."));

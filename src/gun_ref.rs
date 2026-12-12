@@ -94,6 +94,13 @@ pub struct RefGrip {
     pub rot: [f32; 4],
     #[serde(default)]
     pub pose: Option<String>,
+    /// false: a grab point the prefab has switched off (not used by the game as it spawns).
+    #[serde(default = "yes")]
+    pub active: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[allow(dead_code)] // mirrors the extractor's JSON
@@ -117,6 +124,70 @@ pub struct Mount {
     pub kind: String,
     #[serde(default)]
     pub length: f32,
+    /// The game's AttachmentShape (0 rail, 1 plate, 2 thread...).
+    #[serde(default)]
+    pub shape: i32,
+    /// The mount's object under the item root.
+    #[serde(default)]
+    pub path: String,
+}
+
+/// One drawn renderer of the game item and its material slots: what a reskin paints.
+#[allow(dead_code)] // mirrors the extractor's JSON
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct RefRenderer {
+    /// Path under the item root (what H3VR2Lib finds it by).
+    pub path: String,
+    pub name: String,
+    #[serde(default)]
+    pub slots: Vec<RefSlot>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct RefSlot {
+    #[serde(default)]
+    pub material: String,
+    /// The game's own colour texture as a PNG in this PC's cache (reference only: never exported).
+    #[serde(default)]
+    pub texture: Option<String>,
+}
+
+/// An attachment's attach point as the game has it.
+#[allow(dead_code)] // mirrors the extractor's JSON
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct RefAttach {
+    pub pos: [f32; 3],
+    pub rot: [f32; 4],
+    #[serde(default)]
+    pub shape: i32,
+    /// MountTypeDef ids it fits.
+    #[serde(default)]
+    pub mounts: Vec<String>,
+}
+
+/// The base item's own settings and sounds (shown next to each Gun Maker setting as "game: ...").
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RefSettings {
+    pub class: String,
+    /// Sound slot -> the game's AudioProfile id.
+    pub audio: HashMap<String, String>,
+    pub rounds: Vec<String>,
+    pub magazines: Vec<String>,
+    pub capacity: Option<i32>,
+    pub barrel_length: Option<f32>,
+    pub inaccuracy: Option<f32>,
+    pub can_be_suppressed: Option<bool>,
+    pub cycle_length: Option<f32>,
+    pub bolt_mass: Option<f32>,
+    pub spring: Option<f32>,
+    pub double_action: Option<bool>,
+    pub hammer_drop_time: Option<f32>,
+    pub fire_modes: Vec<String>,
+    pub burst_shots: Option<u32>,
+    pub recoil: Option<f32>,
+    pub attach: Vec<RefAttach>,
+    pub attachment_type: Option<i32>,
 }
 
 #[allow(dead_code)] // mirrors the extractor's JSON
@@ -159,6 +230,87 @@ pub struct RefInfo {
     pub mass_kg: f32,
     #[serde(default)]
     pub bounds: Option<RefBounds>,
+    /// 2 = root-relative, points from the components' own transforms (older caches are read again).
+    #[serde(default)]
+    pub format: u32,
+    /// A pistol slide that is its own handle (vs a rifle's bolt carrier worked by a charging handle).
+    #[serde(default)]
+    pub slide_is_handle: bool,
+    #[serde(default)]
+    pub paths: HashMap<String, String>,
+    #[serde(default)]
+    pub settings: RefSettings,
+    #[serde(default)]
+    pub renderers: Vec<RefRenderer>,
+}
+
+/// What the extractor writes now; older cache files are fetched again.
+pub const INFO_FORMAT: u32 = 2;
+
+/// The game's lists the settings pick from (ids): sound profiles by slot, round types, magazine types, mount types.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Defs {
+    pub shot: Vec<String>,
+    pub bolt: Vec<String>,
+    pub magazine: Vec<String>,
+    pub chamber: Vec<String>,
+    pub trigger: Vec<String>,
+    pub hammer: Vec<String>,
+    pub selector: Vec<String>,
+    pub charging: Vec<String>,
+    #[serde(rename = "magRelease")]
+    pub mag_release: Vec<String>,
+    pub attachment: Vec<String>,
+    pub rounds: Vec<String>,
+    pub containers: Vec<String>,
+    pub mounts: Vec<String>,
+}
+
+impl Defs {
+    /// The list for a sound slot ("shot", "bolt"...); "suppressed" picks from the shot profiles.
+    pub fn sounds(&self, slot: &str) -> &[String] {
+        match slot {
+            "shot" | "suppressed" => &self.shot,
+            "bolt" => &self.bolt,
+            "magazine" => &self.magazine,
+            "chamber" => &self.chamber,
+            "trigger" => &self.trigger,
+            "hammer" => &self.hammer,
+            "selector" => &self.selector,
+            "charging" => &self.charging,
+            "magRelease" => &self.mag_release,
+            _ => &[],
+        }
+    }
+}
+
+/// The game's lists (defs.json, written with the prefab list).
+pub fn defs() -> Arc<Defs> {
+    static DEFS: Mutex<Option<(Option<std::time::SystemTime>, Arc<Defs>)>> = Mutex::new(None);
+    let f = cache_dir().join("defs.json");
+    let stamp = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+    let mut g = DEFS.lock().unwrap();
+    if let Some((s, d)) = g.as_ref() {
+        if *s == stamp {
+            return d.clone();
+        }
+    }
+    let d: Arc<Defs> = Arc::new(std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    *g = Some((stamp, d.clone()));
+    d
+}
+
+/// True when this item's cache file is missing or from an older extractor.
+pub fn needs_fetch(r: &str) -> bool {
+    let s = short(r);
+    if s.is_empty() || !r.contains("://") {
+        return false;
+    }
+    match std::fs::read_to_string(cache_dir().join(format!("{s}.json"))) {
+        Ok(t) => serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|v| v.get("format").and_then(|f| f.as_u64())).unwrap_or(0) < INFO_FORMAT as u64,
+        Err(_) => true,
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -474,6 +626,9 @@ fn fetch_with(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, list:
         if !cache_dir().join("pose_names.json").is_file() {
             cmd.arg("--list-poses");
         }
+        if !cache_dir().join("defs.json").is_file() {
+            cmd.arg("--list-defs");
+        }
         let out = crate::fsx::no_window(&mut cmd).stdin(std::process::Stdio::null()).output();
         let state = match out {
             Ok(o) if o.status.success() => Fetch::Done(format!("Got {what} from your game files")),
@@ -493,8 +648,7 @@ pub fn fetch_missing(spec: &GunSpec) {
     let mut want = Vec::new();
     let reference = prefs().reference;
     for r in [&spec.base, &spec.magazine_base, &reference] {
-        let s = short(r);
-        if !s.is_empty() && r.contains("://") && !cache_dir().join(format!("{s}.json")).is_file() {
+        if needs_fetch(r) {
             want.push(r.trim().to_string());
         }
     }
@@ -512,10 +666,7 @@ pub fn fetch_missing(spec: &GunSpec) {
 
 /// Fetches these items (extref://...) and poses if they aren't cached, each at most once per session.
 pub fn fetch_missing_refs(mut want: Vec<String>, mut poses: Vec<String>) {
-    want.retain(|r| {
-        let s = short(r);
-        !s.is_empty() && r.contains("://") && !cache_dir().join(format!("{s}.json")).is_file()
-    });
+    want.retain(|r| needs_fetch(r));
     if matches!(fetch_state(), Fetch::Running(_)) {
         return;
     }
@@ -601,13 +752,14 @@ pub fn hand_bones(p: &PoseData, curl: [f32; 5], left: bool) -> (Vec<(Vec3, Quat)
 
 /// Which of the base gun's grab points a grip point stands for.
 pub fn base_grip<'a>(info: &'a RefInfo, p: Point) -> Option<&'a RefGrip> {
-    let find = |keys: &[&str]| info.grips.iter().find(|g| keys.iter().any(|k| g.name.to_ascii_lowercase().contains(k)));
+    let find = |keys: &[&str]| info.grips.iter().filter(|g| g.active).find(|g| keys.iter().any(|k| g.name.to_ascii_lowercase().contains(k)));
     match p {
         Point::GripMain => find(&["maingrip", "maingrab", "main"]),
         Point::GripSupport => find(&["offhand", "handguard", "fore", "pump", "support"]).or_else(|| find(&["magwell"])),
         Point::GripSlide => find(&["slidegrab_rearpalm", "slide", "charginghandle", "chargin", "bolt"]),
         _ => None,
     }
+    .or_else(|| info.grips.iter().find(|g| g.active))
     .or_else(|| info.grips.first())
 }
 
@@ -913,87 +1065,127 @@ pub fn fit_to_game(map: &mut crate::map::Map) -> Result<String, String> {
 }
 
 
-/// "Start from this gun's layout": puts (or adds) every point the reference gun has where the game has
-/// it: grips (with the game's poses), muzzle, ejection port, stock, magazine well and travel, charging
-/// handle travel and the attachment mounts. Your parts don't move. Returns what was placed.
+/// One point the game has: where it goes (map units: cm, glTF axes) and, for a grip, the game's hand pose.
+#[derive(Clone, Debug)]
+pub struct LayoutPoint {
+    pub point: Point,
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub pose: Option<String>,
+}
+
+/// Every point the game's prefab has, read from its own components (grab points, barrel muzzle, chamber /
+/// ejection, magazine well, slide or bolt travel, trigger, hammer, selector, catches, sling, mounts). Pure:
+/// nothing is estimated, a point the prefab doesn't have is left out. `with_mounts`: copy the rails / threads
+/// (only right for the base gun itself, since mount_N is numbered by its own mounts).
+pub fn layout_points(info: &RefInfo, with_mounts: bool) -> Vec<LayoutPoint> {
+    let m = |p: [f32; 3]| Vec3::from(p) * 100.0;
+    let q = |r: [f32; 4]| Quat::from_array(r).normalize();
+    let mut out: Vec<LayoutPoint> = Vec::new();
+    let mut put = |point: Point, pos: Vec3, rot: Quat, pose: Option<String>| {
+        if !out.iter().any(|l| l.point == point) {
+            out.push(LayoutPoint { point, pos, rot, pose });
+        }
+    };
+    let main = base_grip(info, Point::GripMain);
+    for p in [Point::GripMain, Point::GripSupport, Point::GripSlide] {
+        let Some(g) = base_grip(info, p) else { continue };
+        if p != Point::GripMain && main.is_some_and(|mg| std::ptr::eq(g, mg)) {
+            continue; // no grab point of that kind: base_grip fell back to the main one
+        }
+        put(p, m(g.pos), q(g.rot), g.pose.clone());
+    }
+    let pt = |k: &str| info.points.get(k).map(|x| (m(x.pos), q(x.rot)));
+    let mut add = |point: Point, k: &str| {
+        if let Some((pos, rot)) = pt(k) {
+            put(point, pos, rot, None);
+        }
+    };
+    add(Point::Muzzle, "muzzle");
+    add(Point::EjectPort, "eject");
+    add(Point::StockEnd, "stock");
+    add(Point::Sling, "sling");
+    // the slide of a pistol is its own handle; a rifle's bolt carrier is worked by the charging handle
+    if info.slide_is_handle {
+        add(Point::SlideRest, "slide_rest");
+        add(Point::SlideBack, "slide_back");
+    } else {
+        add(Point::BoltRest, "bolt_carrier_rest");
+        add(Point::BoltBack, "bolt_carrier_back");
+        add(Point::BoltRest, "slide_rest");
+        add(Point::BoltBack, "slide_back");
+    }
+    add(Point::TriggerRest, "trigger_rest");
+    add(Point::TriggerPulled, "trigger_moved");
+    add(Point::HammerRest, "hammer_rest");
+    add(Point::HammerCocked, "hammer_moved");
+    add(Point::SelectorSafe, "selector_first");
+    add(Point::SelectorAuto, "selector_last");
+    add(Point::SafetyOff, "safety");
+    add(Point::MagRelease, "mag_release");
+    add(Point::BoltCatch, "bolt_catch");
+    add(Point::AttachPoint, "attach_point");
+    if !info.points.contains_key("eject") {
+        if let Some((pos, _)) = pt("chamber") {
+            // no ejection transform: the chamber, casings leaving to the right (glTF -X is the gun's right)
+            put(Point::EjectPort, pos, Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2), None);
+        }
+    }
+    if let Some(mw) = &info.magwell {
+        let seat = m(mw.pos);
+        let dir = Vec3::from(mw.dir).normalize_or(Vec3::Y);
+        let dist = if mw.distance > 0.0 { mw.distance * 100.0 } else { 6.0 };
+        put(Point::MagSeated, seat, q(mw.rot), None);
+        put(Point::MagStart, seat - dir * dist, q(mw.rot), None);
+        put(Point::MagEject, seat - dir * (dist + 10.0), q(mw.rot), None);
+    }
+    if let Some(c) = info.charging.as_ref().filter(|c| !info.slide_is_handle && (Vec3::from(c.back) - Vec3::from(c.pos)).length() > 1e-4) {
+        // a rifle's charging handle (a pistol's slide is its own handle: its travel is the slide's)
+        put(Point::ChargingRest, m(c.pos), q(c.rot), None);
+        put(Point::ChargingBack, m(c.back), q(c.rot), None);
+    }
+    if with_mounts {
+        for (mt, p) in info.mounts.iter().zip(Point::MOUNTS) {
+            put(p, m(mt.pos), q(mt.rot), None);
+        }
+    }
+    out
+}
+
+/// "Start from this gun's layout": puts (or adds) every point the reference gun has where the game has it
+/// (see [`layout_points`]). Your parts don't move. Returns what was placed.
 pub fn start_from_layout(map: &mut crate::map::Map) -> Result<String, String> {
     let mut spec: GunSpec = map.gun.clone().ok_or("not a gun")?;
     let pr = prefs();
     let reference = pr.reference_or(&spec.base).to_string();
     let info = info(&reference).ok_or("Load that gun from your game files first")?;
     let same_as_base = short(&reference) == short(&spec.base);
-    let m = |p: [f32; 3]| Vec3::from(p) * 100.0;
-    let q = |r: [f32; 4]| Quat::from_array(r).normalize();
-    let mut placed: Vec<&str> = Vec::new();
-    let mut put = |map: &mut crate::map::Map, spec: &mut GunSpec, p: Point, pos: Vec3, rot: Quat| {
-        match spec.point_object(map, p) {
+    let pts = layout_points(&info, same_as_base);
+    for l in &pts {
+        match spec.point_object(map, l.point) {
             Some(id) => {
                 if let Some(o) = map.get_mut(id) {
-                    o.pos = pos;
-                    o.set_rotation(rot);
+                    o.pos = l.pos;
+                    o.set_rotation(l.rot);
                 }
             }
             None => {
-                crate::gun_maker::add_point(map, spec, p, pos, rot);
+                crate::gun_maker::add_point(map, &mut spec, l.point, l.pos, l.rot);
             }
         }
-        placed.push(p.label());
-    };
-    for p in [Point::GripMain, Point::GripSupport, Point::GripSlide] {
-        let Some(g) = base_grip(&info, p) else { continue };
-        if p != Point::GripMain && std::ptr::eq(g, base_grip(&info, Point::GripMain).unwrap_or(g)) && info.grips.len() > 1 {
-            continue; // no grab point of that kind: base_grip fell back to the first one
-        }
-        put(map, &mut spec, p, m(g.pos), q(g.rot));
-        // the game's pose for it, by name, when it isn't the base gun's own
-        if let (Some(pose), Some(id)) = (g.pose.clone(), spec.point_object(map, p)) {
+        if let (Some(pose), Some(id)) = (l.pose.clone(), spec.point_object(map, l.point)) {
             if let Some(t) = spec.points.iter_mut().find(|t| t.object == id) {
                 let hp = t.pose.get_or_insert_with(HandPose::default);
+                // the base gun's own pose needs no name; another gun's is used by name
                 hp.base = if same_as_base { String::new() } else { pose };
             }
         }
     }
-    if let Some(x) = info.points.get("muzzle") {
-        put(map, &mut spec, Point::Muzzle, m(x.pos), q(x.rot));
-    }
-    if let Some(x) = info.points.get("eject").or_else(|| info.points.get("chamber")) {
-        // the chamber faces forward; casings leave to the right (glTF -X is the gun's right)
-        let rot = if info.points.contains_key("eject") { q(x.rot) } else { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) };
-        put(map, &mut spec, Point::EjectPort, m(x.pos), rot);
-    }
-    if let Some(x) = info.points.get("stock") {
-        put(map, &mut spec, Point::StockEnd, m(x.pos), q(x.rot));
-    }
-    if let Some(mw) = &info.magwell {
-        let seat = m(mw.pos);
-        let dir = Vec3::from(mw.dir).normalize_or(Vec3::Y);
-        let dist = if mw.distance > 0.0 { mw.distance * 100.0 } else { 6.0 };
-        put(map, &mut spec, Point::MagSeated, seat, q(mw.rot));
-        put(map, &mut spec, Point::MagStart, seat - dir * dist, q(mw.rot));
-        put(map, &mut spec, Point::MagEject, seat - dir * (dist + 10.0), q(mw.rot));
-    }
-    if let Some(c) = &info.charging {
-        put(map, &mut spec, Point::ChargingRest, m(c.pos), q(c.rot));
-        put(map, &mut spec, Point::ChargingBack, m(c.back), q(c.rot));
-    }
-    if info.bolt_travel > 0.0 {
-        // keep where your slide / bolt pivots are; set how far back they go
-        for (a, b) in [(Point::SlideRest, Point::SlideBack), (Point::BoltRest, Point::BoltBack)] {
-            if let Some(rest) = spec.point_object(map, a).and_then(|id| map.get(id)).map(|o| (o.pos, o.rotation())) {
-                put(map, &mut spec, b, rest.0 - Vec3::Z * info.bolt_travel * 100.0, rest.1);
-            }
-        }
-    }
-    let mounts = [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3];
-    if same_as_base {
-        for (mt, p) in info.mounts.iter().zip(mounts) {
-            put(map, &mut spec, p, m(mt.pos), q(mt.rot));
-        }
-    }
-    let n = placed.len();
+    spec.layout_pending = false;
+    let n = pts.len();
     map.gun = Some(spec);
     let note = if !same_as_base && !info.mounts.is_empty() { " Rails are numbered by the base gun's mounts, so they weren't copied from a different gun." } else { "" };
-    Ok(format!("Started from the game's {} layout: {n} points placed (your parts didn't move; Ctrl+Z undoes it).{note}", info.name))
+    Ok(format!("Started from the game's {} layout: {n} points placed where the game has them (your parts didn't move; Ctrl+Z undoes it).{note}", info.name))
 }
 
 #[cfg(test)]
@@ -1046,76 +1238,52 @@ mod tests {
         assert!((b.0 - (rest.0 + Quat::from_rotation_x(-0.35) * (part.0 - rest.0))).length() < 1e-5);
     }
 
-    /// Renders the Glock template lined up with the game's G17 (needs the local game reference cache).
-    /// `cargo test --release render_gun_reference -- --ignored`; pictures go to %TEMP%nvil_gunref_*.png.
+    /// The game's own G17 and M4 (from this PC's cache, read from the player's game files) with every point
+    /// the Gun Maker puts on them, checked to sit on the mesh and rendered to look at.
+    /// `cargo test --release render_game_guns -- --ignored --nocapture`; pictures go to %TEMP%\anvil_gm_*.png.
     #[test]
     #[ignore]
-    fn render_gun_reference() {
+    fn render_game_guns() {
         use crate::view3d::{Camera, RenderOpts, Renderer};
-        let mut map = crate::gun_maker::template_map("glock19");
-        if info(&map.gun.as_ref().unwrap().base).is_none() {
-            return;
-        }
-        let r = fit_to_game(&mut map).unwrap();
-        println!("{r}");
-        let mut models = ModelCache::default();
-        let mut scene = crate::mesh::build_scene(&map, &mut models);
-        let grips: Vec<u64> = map.gun.as_ref().unwrap().points.iter().filter(|t| t.point.is_grip()).map(|t| t.object).collect();
-        scene.extend(overlays(&map, &mut models, &grips));
-        let mut tex = crate::texture::TexCache::default();
-        for (name, eye) in [("side", Vec3::new(-45.0, 0.0, 4.0)), ("front3q", Vec3::new(-28.0, 14.0, 34.0)), ("back3q", Vec3::new(26.0, 12.0, -30.0))] {
-            let ctx = eframe::egui::Context::default();
-            let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(900.0, 600.0));
-            let cam = Camera::looking_at(eye, Vec3::new(0.0, -3.0, 4.0));
-            let lighting = crate::lighting::preset(2, crate::lighting::sun_dir(40.0, 50.0), false, 1000.0, true);
-            let opts = RenderOpts { fov: 50.0, grid: 1.0, plane_y: -20.0, show_grid: false, outlines: false, bg: [140, 170, 210], scale: 1.0, filter: true, lighting };
-            let mut rr = Renderer::default();
-            rr.render(&ctx, rect, &cam, &opts, &scene, &[], &std::collections::HashMap::new(), &mut tex);
-            let (pw, ph, _) = rr.pixels();
-            let px = rr.finished_pixels(None);
-            let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px).unwrap();
-            img.save(std::env::temp_dir().join(format!("anvil_gunref_{name}.png"))).unwrap();
-        }
-    }
-
-    /// The M4 template after "Start from this gun's layout", gloves on every grip (needs the local cache).
-    /// `cargo test --release render_m4_layout -- --ignored`; pictures go to %TEMP%\anvil_m4_*.png.
-    #[test]
-    #[ignore]
-    fn render_m4_layout() {
-        use crate::view3d::{Camera, RenderOpts, Renderer};
-        let mut map = crate::gun_maker::template_map("m4");
-        if info(&map.gun.as_ref().unwrap().base).is_none() {
-            return;
-        }
-        println!("{}", start_from_layout(&mut map).unwrap());
-        let spec = map.gun.clone().unwrap();
-        for t in &spec.points {
-            if let Some(o) = map.get(t.object) {
-                println!("{:<14} {:?}", t.point.key(), o.pos);
+        for (base, tag) in [("extref://footlong.base/G17Gen3", "g17"), ("extref://footlong.base/M4A1", "m4")] {
+            let Some(inf) = info(base).filter(|i| i.format >= INFO_FORMAT) else {
+                println!("{base}: not in the cache (format 2); read it first");
+                continue;
+            };
+            let mut map = crate::gun_maker::new_gun(base, "gun", false);
+            if map.gun.as_ref().unwrap().layout_pending {
+                start_from_layout(&mut map).unwrap();
             }
-        }
-        for i in crate::gun_maker_ui::gun_issues(&map, &spec) {
-            println!("{} {}", if i.error { "ERROR" } else { "warn " }, i.text);
-        }
-        let mut models = ModelCache::default();
-        let mut scene = crate::mesh::build_scene(&map, &mut models);
-        let grips: Vec<u64> = spec.points.iter().filter(|t| t.point.is_grip()).map(|t| t.object).collect();
-        scene.extend(overlays(&map, &mut models, &grips));
-        assert!(scene.len() > 3);
-        let mut tex = crate::texture::TexCache::default();
-        for (name, eye, at) in [("side", Vec3::new(-80.0, 5.0, 0.0), Vec3::new(0.0, -3.0, 0.0)), ("3q", Vec3::new(-50.0, 25.0, 55.0), Vec3::new(0.0, -3.0, 0.0))] {
-            let ctx = eframe::egui::Context::default();
-            let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(900.0, 600.0));
-            let cam = Camera::looking_at(eye, at);
-            let lighting = crate::lighting::preset(2, crate::lighting::sun_dir(40.0, 50.0), false, 1000.0, true);
-            let opts = RenderOpts { fov: 50.0, grid: 1.0, plane_y: -40.0, show_grid: false, outlines: false, bg: [140, 170, 210], scale: 1.0, filter: true, lighting };
-            let mut rr = Renderer::default();
-            rr.render(&ctx, rect, &cam, &opts, &scene, &[], &std::collections::HashMap::new(), &mut tex);
-            let (pw, ph, _) = rr.pixels();
-            let px = rr.finished_pixels(None);
-            let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px).unwrap();
-            img.save(std::env::temp_dir().join(format!("anvil_m4_{name}.png"))).unwrap();
+            let spec = map.gun.clone().unwrap();
+            let b = inf.bounds.clone().expect("bounds");
+            let (c, h) = (Vec3::from(b.center) * 100.0, Vec3::from(b.size) * 50.0 + Vec3::splat(0.6));
+            for t in &spec.points {
+                let o = map.get(t.object).unwrap();
+                let d = (o.pos - c).abs();
+                let inside = d.x <= h.x && d.y <= h.y && d.z <= h.z;
+                println!("{tag} {:<14} {:>7.2} {:>7.2} {:>7.2} {}", t.point.key(), o.pos.x, o.pos.y, o.pos.z, if inside { "" } else { "OUTSIDE" });
+                assert!(inside || matches!(t.point, Point::MagStart | Point::MagEject | Point::ChargingBack), "{tag}: {} is off the mesh", t.point.key());
+            }
+            let mut models = ModelCache::default();
+            let mut scene = crate::mesh::build_scene(&map, &mut models);
+            let grips: Vec<u64> = spec.points.iter().filter(|t| t.point.is_grip()).map(|t| t.object).collect();
+            scene.extend(overlays(&map, &mut models, &grips));
+            let mut tex = crate::texture::TexCache::default();
+            let len = b.size[2] * 100.0;
+            let at = c;
+            for (name, eye) in [("side", at + Vec3::new(-len * 1.6, 0.0, 0.0)), ("3q", at + Vec3::new(-len * 0.9, len * 0.5, len * 0.9))] {
+                let ctx = eframe::egui::Context::default();
+                let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(1000.0, 650.0));
+                let cam = Camera::looking_at(eye, at);
+                let lighting = crate::lighting::preset(2, crate::lighting::sun_dir(40.0, 50.0), false, 1000.0, true);
+                let opts = RenderOpts { fov: 50.0, grid: 1.0, plane_y: -60.0, show_grid: false, outlines: false, bg: [140, 170, 210], scale: 1.0, filter: true, lighting };
+                let mut rr = Renderer::default();
+                rr.render(&ctx, rect, &cam, &opts, &scene, &[], &std::collections::HashMap::new(), &mut tex);
+                let (pw, ph, _) = rr.pixels();
+                let px = rr.finished_pixels(None);
+                let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px).unwrap();
+                img.save(std::env::temp_dir().join(format!("anvil_gm_{tag}_{name}.png"))).unwrap();
+            }
         }
     }
 
@@ -1123,6 +1291,124 @@ mod tests {
     fn overlay_ids_are_not_map_ids() {
         assert!(is_overlay(OVERLAY_ID + 3));
         assert!(!is_overlay(12345));
+    }
+}
+
+/// Game data as the extractor writes it, from the player's own G17 (positions copied from a real extraction,
+/// metres, glTF axes) so tests run without the game files.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    pub fn g17() -> RefInfo {
+        let x = |p: [f32; 3]| serde_json::json!({ "pos": p, "rot": [0.0, 0.0, 0.0, 1.0] });
+        serde_json::from_value(serde_json::json!({
+            "name": "G17Gen3", "model": "G17Gen3.glb", "format": 2, "firearm": true, "slide_is_handle": true, "bolt_travel": 0.04675,
+            "grips": [
+                { "name": "_MainGrip", "path": "_MainGrip", "pos": [0.0, -0.0586, 0.0365], "rot": [0.2079, 0.0, 0.0, 0.9781], "pose": "GFullSize_MainGrip" },
+                { "name": "_OffhandGrip", "path": "_OffhandGrip", "pos": [0.0, -0.0586, 0.0365], "rot": [0.2079, 0.0, 0.0, 0.9781], "pose": "GFullSize_Offhand" },
+                { "name": "_SlideGrab_RearPalm", "path": "_SlideGrab_RearPalm", "pos": [0.0, 0.0108, 0.0446], "rot": [0.0, 0.0, 0.0, 1.0], "pose": "GPistol_Slide_RearPalm" },
+                { "name": "_Hidden", "path": "_Hidden", "pos": [0.0, 0.5, 0.5], "rot": [0.0, 0.0, 0.0, 1.0], "active": false }
+            ],
+            "points": {
+                "muzzle": x([0.0, 0.0115, 0.18]), "chamber": x([0.0, 0.0115, 0.072]), "eject": x([0.0, 0.0115, 0.072]),
+                "slide_rest": x([0.0, 0.0108, 0.072]), "slide_back": x([0.0, 0.0108, 0.0252]),
+                "trigger_rest": x([0.0, -0.0113, 0.0825]), "trigger_moved": { "pos": [0.0, -0.0113, 0.0825], "rot": [-0.17, 0.0, 0.0, 0.985] },
+                "hammer_rest": x([0.0, 0.0105, 0.0208]), "hammer_moved": x([0.0, 0.0105, 0.006]),
+                "safety": x([0.0, -0.0278, 0.0805]), "mag_release": x([0.0, -0.0113, 0.0825]), "bolt_catch": x([0.0, -0.0113, 0.0825])
+            },
+            "magwell": { "pos": [0.0, -0.0252, 0.0436], "rot": [0.1564, 0.0, 0.0, 0.9877], "dir": [0.0, 0.951, 0.309], "distance": 0.112 },
+            "mounts": [
+                { "name": "_RailMount", "pos": [0.0, -0.0127, 0.162], "rot": [0.0, 0.0, 0.0, 1.0], "type": "extref://footlong.base/MountType_GPistolRail" },
+                { "name": "_MuzzleMount", "pos": [0.0, 0.0115, 0.186], "rot": [0.0, 0.0, 0.0, 1.0], "type": "extref://footlong.base/MuzzleThreaded_Narrow", "shape": 2 }
+            ],
+            "charging": { "pos": [0.0, 0.01075, 0.072], "rot": [0.0, 0.0, 0.0, 1.0], "back": [0.0, 0.01075, 0.072] },
+            "bounds": { "center": [0.0, -0.0385, 0.085], "size": [0.032, 0.129, 0.202] },
+            "renderers": [
+                { "path": "G17Gen3_Frame", "name": "G17Gen3_Frame", "slots": [{ "material": "G17Gen3", "texture": "G17Gen3_tex/G17Gen3_BC.png" }] },
+                { "path": "G17Gen3_Slide", "name": "G17Gen3_Slide", "slots": [{ "material": "G17Gen3", "texture": "G17Gen3_tex/G17Gen3_BC.png" }] }
+            ],
+            "settings": {
+                "class": "SelfLoadingFirearm", "rounds": ["extref://footlong.base/RoundType_9x19mmParabellum"], "barrelLength": 114.0, "spring": 556.5,
+                "magazines": ["extref://footlong.base/RC_Magazine_GPistol_9mm_FullSize"], "audio": { "shot": "extref://footlong.base/Audio_GunShot_GPistol9mm" }
+            }
+        }))
+        .unwrap()
+    }
+
+    /// The same gun as a rifle: a bolt carrier worked by a charging handle.
+    pub fn rifle() -> RefInfo {
+        let mut i = g17();
+        i.slide_is_handle = false;
+        i.charging = Some(Charging { pos: [0.0, 0.03, -0.165], rot: [0.0, 0.0, 0.0, 1.0], back: [0.0, 0.03, -0.25] });
+        i
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    fn at(pts: &[LayoutPoint], p: Point) -> Option<Vec3> {
+        pts.iter().find(|l| l.point == p).map(|l| l.pos)
+    }
+
+    #[test]
+    fn points_come_from_the_prefab_in_cm() {
+        let pts = layout_points(&fixtures::g17(), true);
+        let near = |p: Point, want: [f32; 3]| {
+            let got = at(&pts, p).unwrap_or_else(|| panic!("{p:?} missing"));
+            assert!((got - Vec3::from(want)).length() < 0.01, "{p:?} at {got:?}, the game has {want:?}");
+        };
+        near(Point::Muzzle, [0.0, 1.15, 18.0]);
+        near(Point::EjectPort, [0.0, 1.15, 7.2]);
+        near(Point::MagSeated, [0.0, -2.52, 4.36]);
+        near(Point::SlideRest, [0.0, 1.08, 7.2]);
+        near(Point::SlideBack, [0.0, 1.08, 2.52]);
+        near(Point::HammerRest, [0.0, 1.05, 2.08]);
+        near(Point::HammerCocked, [0.0, 1.05, 0.6]);
+        near(Point::TriggerRest, [0.0, -1.13, 8.25]);
+        near(Point::SafetyOff, [0.0, -2.78, 8.05]);
+        near(Point::GripMain, [0.0, -5.86, 3.65]);
+        near(Point::GripSlide, [0.0, 1.08, 4.46]);
+        near(Point::Mount0, [0.0, -1.27, 16.2]);
+        near(Point::Mount1, [0.0, 1.15, 18.6]);
+        // the magazine starts below the well, along the game's insert direction
+        let (seat, start) = (at(&pts, Point::MagSeated).unwrap(), at(&pts, Point::MagStart).unwrap());
+        assert!(((seat - start).length() - 11.2).abs() < 0.01);
+        assert!(start.y < seat.y);
+        // the trigger pull is the prefab's turn
+        let tr = pts.iter().find(|l| l.point == Point::TriggerPulled).unwrap();
+        assert!(tr.rot.angle_between(Quat::IDENTITY).to_degrees() > 15.0);
+        // a pistol: the slide is its own handle, no bolt or charging handle
+        assert!(at(&pts, Point::BoltRest).is_none() && at(&pts, Point::ChargingRest).is_none());
+        // the game's poses come along; switched-off grab points don't
+        assert_eq!(pts.iter().find(|l| l.point == Point::GripMain).unwrap().pose.as_deref(), Some("GFullSize_MainGrip"));
+        assert!(pts.iter().all(|l| l.pos.y < 40.0), "an inactive grab point was used");
+    }
+
+    #[test]
+    fn points_sit_inside_the_game_mesh() {
+        let info = fixtures::g17();
+        let b = info.bounds.clone().unwrap();
+        let (c, h) = (Vec3::from(b.center) * 100.0, Vec3::from(b.size) * 50.0 + Vec3::splat(0.6));
+        for l in layout_points(&info, true) {
+            if matches!(l.point, Point::MagStart | Point::MagEject) {
+                continue; // outside on purpose
+            }
+            let d = (l.pos - c).abs();
+            assert!(d.x <= h.x && d.y <= h.y && d.z <= h.z, "{:?} at {:?} is outside the mesh", l.point, l.pos);
+        }
+    }
+
+    #[test]
+    fn a_rifle_gets_its_bolt_and_charging_handle() {
+        let pts = layout_points(&fixtures::rifle(), false);
+        assert!(at(&pts, Point::BoltRest).is_some() && at(&pts, Point::BoltBack).is_some());
+        assert!(at(&pts, Point::SlideRest).is_none());
+        let (a, b) = (at(&pts, Point::ChargingRest).unwrap(), at(&pts, Point::ChargingBack).unwrap());
+        assert!((a.z - b.z - 8.5).abs() < 0.01);
+        assert!(at(&pts, Point::Mount0).is_none(), "another gun's mounts aren't copied");
     }
 }
 

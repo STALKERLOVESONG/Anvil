@@ -1,7 +1,7 @@
 //! The Gun Maker panel (shown while the open map is a gun) and starting a Gun Maker window.
 
 use crate::app::AnvilApp;
-use crate::gun_maker::{self, HandPose, Point, Role, TEMPLATES};
+use crate::gun_maker::{self, HandPose, Point, Role, STARTERS};
 use crate::gun_ref::{self, Fetch};
 use crate::maker_ref::{self, Issue, RefAct, Step};
 use crate::map::{Kind, Material, Object};
@@ -15,7 +15,7 @@ enum Act {
     AddPoint(Point),
     Import(Role),
     Export,
-    NewWindow(&'static str),
+    NewWindow(String),
     SetRest(Role),
     Capture(Role),
     Fit,
@@ -23,16 +23,18 @@ enum Act {
 }
 
 impl AnvilApp {
-    /// This window was opened as a Gun Maker window (`--gun <template>`): start on that template.
+    /// This window was opened as a Gun Maker window (`--gun <base>`): start on that game gun. `base` is a RefId,
+    /// optionally "reskin:" or "attachment:" first; old names ("glock19", "m4") still work.
     pub(crate) fn start_gun(&mut self, template: &str) {
-        self.map = gun_maker::template_map(template);
+        let (kind, reskin, base) = gun_maker::parse_start(template);
+        self.map = gun_maker::new_gun(base, kind, reskin);
         self.path = None;
         self.reset_after_load();
         self.dirty = false;
         self.selection = self.map.objects.iter().map(|o| o.id).collect();
         self.focus();
         self.selection.clear();
-        self.status = "Gun Maker: 1 stud = 1 cm, the muzzle points along +Z. Move the parts and the arrow points, then Export gun.".into();
+        self.status = "Gun Maker: the game's own model shows from your game files, with every point where the game has it. 1 stud = 1 cm, muzzle along +Z.".into();
     }
 
     /// File > Gun Maker: a new window, the same size as this one.
@@ -74,6 +76,18 @@ impl AnvilApp {
         if matches!(fetch, Fetch::Running(_)) {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // a new gun: its points go where the game has them as soon as the game data is read
+        if spec.layout_pending && gun_ref::info(&spec.base).is_some_and(|i| i.format >= gun_ref::INFO_FORMAT) {
+            let mut m = self.map.clone();
+            if let Ok(msg) = gun_ref::start_from_layout(&mut m) {
+                self.map = m;
+                self.scene_cache.clear();
+                self.status = msg;
+                return;
+            }
+        }
+        let info = gun_ref::info(&spec.base);
+        let defs = gun_ref::defs();
 
         egui::Window::new("Gun Maker").id(egui::Id::new("gun_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 160.0).show(ui, |ui| {
@@ -93,21 +107,38 @@ impl AnvilApp {
                     ui.label("Id");
                     ui.text_edit_singleline(&mut spec.id).on_hover_text("Lowercase name for files and saves, e.g. golden_deagle");
                     ui.end_row();
-                    ui.label("Base gun");
+                    ui.label(if spec.is_attachment() { "Base attachment" } else { "Base gun" });
                     ui.text_edit_singleline(&mut spec.base).on_hover_text(
                         "The game gun yours works like: its action, magazines, ammo and sounds come from it. Its spawner name or its RefId (extref://footlong.base/G17Gen3) (extref://...). Pick one close in size.",
                     );
                     ui.end_row();
-                    ui.label("Base magazine");
-                    ui.text_edit_singleline(&mut spec.magazine_base).on_hover_text(
-                        "The game magazine yours is built on (extref://... or its spawner name). It gets your Magazine parts as its model; empty = keep the base gun's magazines as they are.",
-                    );
-                    ui.end_row();
+                    if !spec.is_attachment() {
+                        ui.label("Base magazine");
+                        ui.text_edit_singleline(&mut spec.magazine_base).on_hover_text(
+                            "The game magazine yours is built on (extref://... or its spawner name). It gets your Magazine parts as its model; empty = keep the base gun's magazines as they are.",
+                        );
+                        ui.end_row();
+                    }
                     ui.label("Mass (kg)");
                     ui.add(egui::DragValue::new(&mut spec.mass).range(0.0..=30.0).speed(0.01)).on_hover_text("0 = the base gun's");
                     ui.end_row();
                 });
-                ui.checkbox(&mut spec.hide_base, "Hide the base gun's model (show only yours)");
+                crate::gun_settings_ui::reskin_ui(ui, &mut spec.mode, &mut spec.hide_base, &mut spec.skins, info.as_deref());
+                if !spec.is_reskin() {
+                    ui.checkbox(&mut spec.hide_base, "Hide the base's model in the game (show only yours)");
+                }
+                if !spec.is_attachment() {
+                    egui::CollapsingHeader::new("Gun settings").id_salt("gun_settings_h").show(ui, |ui| {
+                        crate::gun_settings_ui::settings_ui(ui, &mut spec, info.as_deref(), &defs);
+                    });
+                    egui::CollapsingHeader::new("Sounds").id_salt("gun_sounds_h").show(ui, |ui| {
+                        crate::gun_settings_ui::sounds_ui(ui, &mut spec, info.as_deref(), &defs);
+                    });
+                } else {
+                    egui::CollapsingHeader::new("Attachment").id_salt("gun_attach_h").default_open(true).show(ui, |ui| {
+                        crate::gun_settings_ui::attachment_ui(ui, &mut spec, info.as_deref(), &defs);
+                    });
+                }
                 ui.label(RichText::new("1 stud = 1 cm. Muzzle along +Z, Y up. Arrows: point = forward, fin = up. Tip: grid 0.5 for 5 mm steps.").weak().small());
                 ui.separator();
 
@@ -121,7 +152,7 @@ impl AnvilApp {
                     }
                     if let Some(info) = gun_ref::info(prefs.reference_or(&before.base)) {
                         if !info.mounts.is_empty() {
-                            egui::CollapsingHeader::new(format!("Its mounts ({}): rail points 1-4 move these", info.mounts.len())).id_salt("ref_mounts").show(ui, |ui| {
+                            egui::CollapsingHeader::new(format!("Its mounts ({}): rail points 1-8 move these", info.mounts.len())).id_salt("ref_mounts").show(ui, |ui| {
                                 for (i, m) in info.mounts.iter().enumerate() {
                                     let kind = m.kind.rsplit('/').next().unwrap_or("");
                                     ui.label(RichText::new(format!("{}. {} ({kind}{})", i + 1, m.name.trim_start_matches('_'), if m.length > 0.0 { format!(", {:.0} cm", m.length * 100.0) } else { String::new() })).small());
@@ -292,11 +323,23 @@ impl AnvilApp {
                             act = Some(Act::Export);
                         }
                     }
-                    ui.menu_button("New gun window", |ui| {
-                        for (k, l) in TEMPLATES {
+                    ui.menu_button("New window", |ui| {
+                        for (k, l) in STARTERS {
                             if ui.button(l).clicked() {
                                 ui.close_menu();
-                                act = Some(Act::NewWindow(k));
+                                act = Some(Act::NewWindow(k.to_string()));
+                            }
+                        }
+                        let r = prefs.reference_or(&before.base).to_string();
+                        if !r.is_empty() {
+                            let n = gun_ref::short(&r);
+                            if ui.button(format!("Reskin of {n}")).clicked() {
+                                ui.close_menu();
+                                act = Some(Act::NewWindow(format!("reskin:{r}")));
+                            }
+                            if ui.button(format!("Attachment based on {n}")).clicked() {
+                                ui.close_menu();
+                                act = Some(Act::NewWindow(format!("attachment:{r}")));
                             }
                         }
                     });
@@ -339,7 +382,7 @@ impl AnvilApp {
             Some(Act::AddPoint(p)) => self.add_gun_point(p),
             Some(Act::Import(r)) => self.import_gun_model(r),
             Some(Act::Export) => self.export_gun(),
-            Some(Act::NewWindow(t)) => self.open_gun_window(ctx, t),
+            Some(Act::NewWindow(t)) => self.open_gun_window(ctx, &t),
             Some(Act::SetRest(r)) => self.gun_edit(|m| gun_maker::set_rest(m, r)),
             Some(Act::Capture(r)) => self.gun_edit(|m| gun_maker::capture_moved(m, r)),
             Some(Act::Fit) => self.gun_edit(gun_ref::fit_to_game),
@@ -532,7 +575,11 @@ fn gun_steps(map: &crate::map::Map, spec: &gun_maker::GunSpec, issues: &[Issue])
     vec![
         Step::new("Show Anvil your game files", gun_ref::is_set_up(), "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real guns, gloves and hand poses from it (on this PC only)."),
         Step::new("Pick the base gun", !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(), "The game gun yours works like (action, ammo, sounds). Pick it as the Reference, then \"Use as base gun\". It shows see-through to size your model against."),
-        Step::new("Bring in your model", imported, "Parts > Frame > Import model… (a .glb/.obj in meters). Moving pieces (slide, trigger, magazine) go in as their own parts. Then hide or delete the grey blockout."),
+        if spec.is_reskin() {
+            Step::new("Paint your textures", !spec.skins.is_empty(), "Reskin: pick each piece's colour texture (your own PNG, painted on the game model's UVs: \"Game texture\" shows the original to paint over).")
+        } else {
+            Step::new("Bring in your model", imported, "Parts > Frame > Import model… (a .glb/.obj in meters), lined up on the game's model. Moving pieces (slide, trigger, magazine) go in as their own parts.")
+        },
         Step::new("Main grip: where your hand holds", pt(Point::GripMain).is_some(), "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your grip. \"Start from this gun's layout\" puts it where the game gun has it.").selects(pt(Point::GripMain)),
         Step::new("Magazine well: seated and start", !has_mag || (pt(Point::MagSeated).is_some() && pt(Point::MagStart).is_some()), "MW points: where the magazine sits when it's in, and where it starts sliding in.").selects(pt(Point::MagSeated)),
         Step::new("Muzzle: where bullets come out", pt(Point::Muzzle).is_some(), "The MZ arrow at the end of the barrel, pointing forward (+Z).").selects(pt(Point::Muzzle)),
@@ -540,6 +587,7 @@ fn gun_steps(map: &crate::map::Map, spec: &gun_maker::GunSpec, issues: &[Issue])
         Step::new("Support grip (other hand)", pt(Point::GripSupport).is_some(), "The G2 point on the handguard / foregrip / pump. Select it to see the hand.").selects(pt(Point::GripSupport)).optional(),
         Step::new("Moving parts: slide, bolt, trigger travel", !moving.is_empty() && moves_set, "Moving parts section: Set rest, move the part to its other end, Capture.").optional(),
         Step::new("Rails, sights, stock, sling", [Point::Mount0, Point::SightFront, Point::StockEnd, Point::Sling].iter().any(|p| pt(*p).is_some()), "RL points move the base gun's rails (scopes, lights); RS/FS sights, ST stock and SG sling are saved for reference.").optional(),
+        Step::new("Settings and sounds", !spec.settings.is_empty() || !spec.sounds.is_empty() || !spec.fire_modes.is_empty(), "Gun settings (magazine size, ammo, fire modes, recoil...) and Sounds (the game's or your own files). Unset = the base gun's.").optional(),
         Step::new("Export the gun", !issues.iter().any(|i| i.error), "Fix the red checks below, then Export gun (.mustard) and copy it to the game's mustard folder."),
     ]
 }
@@ -559,8 +607,28 @@ pub(crate) fn gun_issues(map: &crate::map::Map, spec: &gun_maker::GunSpec) -> Ve
     } else if spec.base.contains("://") && !gun_ref::prefabs().is_empty() && !gun_ref::prefabs().iter().any(|p| p.key == spec.base.trim()) {
         out.push(Issue::warn(format!("The base gun {} isn't in your game's item list.", gun_ref::short(&spec.base))));
     }
-    if spec.parts.is_empty() {
-        out.push(Issue::error("No parts: import your model and give its pieces roles (Frame, Slide...)."));
+    if spec.is_attachment() {
+        if spec.parts.is_empty() && !spec.is_reskin() {
+            out.push(Issue::error("No parts: import your model (Parts > Frame), or make it a reskin."));
+        }
+        if pt(Point::AttachPoint).is_none() {
+            out.push(Issue::warn("No attach point (AP): it sits on the rail where the base attachment does."));
+        }
+        for k in &spec.skins {
+            for f in [&k.texture, &k.normal] {
+                if gun_ref::is_game_asset(f) {
+                    out.push(Issue::error(format!("{f} is the game's own file: packs carry only your own work.")));
+                }
+            }
+        }
+        return out;
+    }
+    if spec.is_reskin() {
+        if spec.skins.iter().all(|k| k.texture.trim().is_empty() && k.normal.trim().is_empty() && k.color == [1.0; 4]) {
+            out.push(Issue::warn("A reskin with no textures yet: Reskin > pick your colour texture for its pieces."));
+        }
+    } else if spec.parts.is_empty() {
+        out.push(Issue::error("No parts: import your model and give its pieces roles (Frame, Slide...), or make it a reskin."));
     } else if !spec.parts.iter().any(|t| t.role == Role::Frame) {
         out.push(Issue::warn("No Frame part: the frame is what the rest hangs on."));
     }
@@ -597,10 +665,22 @@ pub(crate) fn gun_issues(map: &crate::map::Map, spec: &gun_maker::GunSpec) -> Ve
         }
     }
     if let Some(info) = gun_ref::info(&spec.base) {
-        for (i, p) in [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3].into_iter().enumerate() {
+        for (i, p) in Point::MOUNTS.into_iter().enumerate() {
             if pt(p).is_some() && i >= info.mounts.len() {
                 out.push(Issue::warn(format!("{}: the base gun has only {} mounts.", p.label(), info.mounts.len())));
             }
+        }
+    }
+    for k in &spec.skins {
+        for f in [&k.texture, &k.normal] {
+            if gun_ref::is_game_asset(f) {
+                out.push(Issue::error(format!("{f} is the game's own file: packs carry only your own work.")));
+            }
+        }
+    }
+    for (slot, v) in &spec.sounds {
+        if !v.starts_with("extref://") && !std::path::Path::new(v).is_file() {
+            out.push(Issue::error(format!("Sound \"{slot}\": {v} isn't there.")));
         }
     }
     out

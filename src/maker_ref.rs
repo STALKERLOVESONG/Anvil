@@ -512,12 +512,14 @@ pub fn reference_ui(ui: &mut egui::Ui, prefs: &mut ViewPrefs, base: &str, guns: 
     }
     ui.horizontal_wrapped(|ui| {
         if guns {
-            if ui.add_enabled(have.is_some(), egui::Button::new("Start from this gun's layout")).on_hover_text("Puts the grips (with the game's hand poses), muzzle, ejection port, stock, magazine well, charging handle and rails where this gun has them. Your parts don't move. Ctrl+Z undoes it.").clicked() {
+            if ui.add_enabled(have.is_some(), egui::Button::new("Start from this gun's layout")).on_hover_text("Puts every point the game prefab has where it has it: grips (with the game's hand poses), muzzle, ejection port, magazine well, slide / bolt travel, trigger, hammer, selector, catches, stock, sling and rails. Read from the prefab, not estimated. Your parts don't move. Ctrl+Z undoes it.").clicked() {
                 act = Some(RefAct::StartFromLayout);
             }
             if ui.add_enabled(have.is_some(), egui::Button::new("Line up with it")).on_hover_text("Moves everything so your main grip is where the game gun's is (Ctrl+Z undoes it)").clicked() {
                 act = Some(RefAct::LineUp);
             }
+        } else if ui.add_enabled(have.is_some(), egui::Button::new("Grips from the base item")).on_hover_text("Puts the grips where the base item has them in the game. Your parts don't move. Ctrl+Z undoes it.").clicked() {
+            act = Some(RefAct::StartFromLayout);
         }
         if !prefs.reference.trim().is_empty() && prefs.reference.trim() != base.trim() && ui.button(if guns { "Use as base gun" } else { "Use as base item" }).on_hover_text("Your item works like this one in the game (action, ammo, sounds, hits)").clicked() {
             act = Some(RefAct::UseAsBase(prefs.reference.trim().to_string()));

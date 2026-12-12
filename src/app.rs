@@ -2061,25 +2061,35 @@ impl AnvilApp {
                         self.show_export = true;
                     }
                     ui.menu_button("Gun Maker (new window)", |ui| {
-                        for (key, label) in crate::gun_maker::TEMPLATES {
-                            if ui.button(label).on_hover_text("A new window the same size as this one, with a real-size blockout, points and hand poses to move").clicked() {
+                        let tip = "A new window the same size as this one: the game's own model (from your game files) with every point where the game has it";
+                        for (key, label) in crate::gun_maker::STARTERS {
+                            if ui.button(label).on_hover_text(tip).clicked() {
                                 ui.close_menu();
                                 self.open_gun_window(ctx, key);
                             }
                         }
+                        ui.separator();
+                        for (title, group, prefix) in [("Any game gun…", "Guns", ""), ("Reskin a game gun…", "Guns", "reskin:"), ("New attachment from…", "Attachments", "attachment:")] {
+                            ui.menu_button(title, |ui| {
+                                if let Some(r) = crate::gun_settings_ui::prefab_menu(ui, group) {
+                                    ui.close_menu();
+                                    self.open_gun_window(ctx, &format!("{prefix}{r}"));
+                                }
+                            });
+                        }
                         if self.map.gun.is_none() {
                             ui.separator();
-                            if ui.button("Start a Glock 19 in this window (replaces this map)").clicked() {
+                            if ui.button("Start a Glock 17 in this window (replaces this map)").clicked() {
                                 ui.close_menu();
                                 if self.confirm_discard() {
-                                    self.start_gun("glock19");
+                                    self.start_gun(crate::gun_maker::STARTERS[0].0);
                                 }
                             }
                         }
                     });
                     ui.menu_button("Item Maker (new window)", |ui| {
                         for (key, label) in crate::item_maker::TEMPLATES {
-                            if ui.button(label).on_hover_text("A new window the same size as this one, with a real-size blockout of a knife, axe, tool or any item, its grips and which pockets it fits").clicked() {
+                            if ui.button(label).on_hover_text("A new window the same size as this one: the game item's own model (from your game files), its grips where the game has them and which pockets it fits").clicked() {
                                 ui.close_menu();
                                 self.open_item_window(ctx, key);
                             }

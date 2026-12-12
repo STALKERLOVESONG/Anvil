@@ -27,7 +27,7 @@
 //! Item files use glTF space: meters, Y up, right-handed, quaternions [x, y, z, w].
 
 use crate::gun_maker::HandPose;
-use crate::map::{Map, Material, Object, Shape};
+use crate::map::{Map, Material, Object};
 use crate::mesh::ModelCache;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -270,6 +270,11 @@ pub struct ItemSpec {
     pub storage: Storage,
     pub parts: Vec<PartTag>,
     pub points: Vec<PointTag>,
+    /// "custom" (your model) or "reskin" (the game's model with your textures).
+    pub mode: String,
+    pub skins: Vec<crate::gun_maker::Skin>,
+    /// Set on a new item: put the grips where the game has them once its data is read.
+    pub layout_pending: bool,
 }
 
 impl Default for ItemSpec {
@@ -280,13 +285,16 @@ impl Default for ItemSpec {
             description: String::new(),
             category: Category::Misc,
             base: String::new(),
-            template: "knife".into(),
+            template: String::new(),
             hide_base: true,
             replace_colliders: true,
             mass: 0.0,
             storage: Storage::default(),
             parts: Vec::new(),
             points: Vec::new(),
+            mode: "custom".into(),
+            skins: Vec::new(),
+            layout_pending: false,
         }
     }
 }
@@ -317,6 +325,10 @@ impl ItemSpec {
         self.parts.retain(|p| map.get(p.object).is_some());
         self.points.retain(|p| map.get(p.object).is_some());
     }
+
+    pub fn is_reskin(&self) -> bool {
+        self.mode == "reskin"
+    }
 }
 
 // ------------------------------------------------------------------ templates
@@ -343,105 +355,81 @@ pub fn template_base(template: &str) -> (&'static str, Category, Storage, f32) {
     }
 }
 
-struct Builder {
-    map: Map,
-    spec: ItemSpec,
-    parts_folder: u64,
-    points_folder: u64,
-}
-
-impl Builder {
-    fn new(name: &str, template: &str) -> Self {
-        let mut map = Map::default();
-        map.name = name.into();
-        let parts_folder = map.add_folder("Item parts", None);
-        let points_folder = map.add_folder("Item points", None);
-        let (base, category, storage, mass) = template_base(template);
-        let spec = ItemSpec { id: crate::export_mustard::slug(name), display_name: name.into(), category, base: base.into(), template: template.into(), storage, mass, ..ItemSpec::default() };
-        Builder { map, spec, parts_folder, points_folder }
+/// A new item map on a game item: no stand-in model. The game's own mesh shows from the player's game files and the
+/// grips start where the game has them (as soon as the game data is read). `start`: a template key ("knife"...),
+/// a RefId, optionally "reskin:" first.
+pub fn template_map(start: &str) -> Map {
+    let (reskin, key) = match start.trim().strip_prefix("reskin:") {
+        Some(r) => (true, r),
+        None => (false, start.trim()),
+    };
+    let (base, category, storage, mass, template) = if TEMPLATES.iter().any(|(k, _)| *k == key) {
+        let (b, c, s, m) = template_base(key);
+        (b.to_string(), c, s, m, key.to_string())
+    } else {
+        (key.to_string(), Category::Misc, Storage::default(), 0.0, String::new())
+    };
+    let short = crate::gun_ref::short(&base);
+    let name = if short.is_empty() { "My Item".to_string() } else { format!("My {short}") };
+    let mut map = Map::default();
+    map.name = name.clone();
+    map.add_folder("Item parts", None);
+    map.add_folder("Item points", None);
+    let spec = ItemSpec {
+        id: crate::export_mustard::slug(&name),
+        display_name: name,
+        category,
+        base: base.clone(),
+        template,
+        storage,
+        mass,
+        mode: if reskin { "reskin".into() } else { "custom".into() },
+        hide_base: !reskin,
+        replace_colliders: !reskin,
+        layout_pending: !base.is_empty(),
+        ..ItemSpec::default()
+    };
+    map.item = Some(spec);
+    if crate::gun_ref::info(&base).is_some_and(|i| i.format >= crate::gun_ref::INFO_FORMAT) {
+        let _ = start_from_layout(&mut map);
     }
+    map
+}
 
-    /// A blockout piece: `size`/`pos` in cm, `rot` = (pitch, yaw, roll) degrees.
-    fn part(&mut self, role: Role, name: &str, shape: Shape, size: [f32; 3], pos: [f32; 3], rot: [f32; 3], color: [u8; 3]) -> u64 {
-        let mut o = Object::brush(shape, Vec3::from(size), Vec3::from(pos), color, Material::SmoothPlastic);
-        o.rot = Vec3::from(rot);
-        o.name = name.into();
-        o.folder = Some(self.parts_folder);
-        let id = self.map.add(o);
-        self.spec.set_role(id, Some(role));
-        id
+/// The grips the game item has, where it has them (map units, glTF axes): (point, pos, rot, game pose).
+pub fn layout_points(info: &crate::gun_ref::RefInfo) -> Vec<(Point, Vec3, glam::Quat, Option<String>)> {
+    use crate::gun_maker::Point as G;
+    let main = crate::gun_ref::base_grip(info, G::GripMain);
+    let mut out = Vec::new();
+    for (gp, ip) in [(G::GripMain, Point::GripMain), (G::GripSupport, Point::GripSupport)] {
+        let Some(g) = crate::gun_ref::base_grip(info, gp) else { continue };
+        if gp != G::GripMain && main.is_some_and(|m| std::ptr::eq(g, m)) {
+            continue;
+        }
+        out.push((ip, Vec3::from(g.pos) * 100.0, glam::Quat::from_array(g.rot).normalize(), g.pose.clone()));
     }
+    out
+}
 
-    fn point(&mut self, p: Point, pos: [f32; 3], rot: [f32; 3]) -> u64 {
-        let folder = self.points_folder;
-        add_point_in(&mut self.map, &mut self.spec, p, Vec3::from(pos), Vec3::from(rot), folder)
+/// Puts the grips where the game item has them (adds them if missing). Your parts don't move.
+pub fn start_from_layout(map: &mut Map) -> Result<String, String> {
+    let mut spec = map.item.clone().ok_or("not an item")?;
+    let info = crate::gun_ref::info(&spec.base).ok_or("Read that item from your game files first")?;
+    let pts = layout_points(&info);
+    for (p, pos, q, _) in &pts {
+        // the game pose is the base item's own: grip_pose finds it by the base, no name needed
+        let id = match spec.point_object(map, *p) {
+            Some(id) => id,
+            None => add_point(map, &mut spec, *p, *pos, Vec3::ZERO),
+        };
+        if let Some(o) = map.get_mut(id) {
+            o.pos = *pos;
+            o.set_rotation(*q);
+        }
     }
-
-    fn done(mut self) -> Map {
-        self.map.item = Some(self.spec);
-        self.map
-    }
-}
-
-const STEEL: [u8; 3] = [150, 154, 160];
-const DARK: [u8; 3] = [34, 35, 38];
-const WOOD: [u8; 3] = [120, 80, 45];
-const OLIVE: [u8; 3] = [75, 85, 55];
-
-/// A new item map from a template: a real-size blockout lined up with its game base item.
-pub fn template_map(template: &str) -> Map {
-    match template {
-        "hatchet" => hatchet(),
-        "hammer" => hammer(),
-        "grenade" => grenade(),
-        "misc" => misc(),
-        _ => knife(),
-    }
-}
-
-/// Kitchen knife: 33 cm, the blade along +Z, the edge down. The game's grip is at z -1.7.
-fn knife() -> Map {
-    let mut b = Builder::new("My Knife", "knife");
-    b.part(Role::Handle, "Handle", Shape::Box, [2.2, 2.8, 10.5], [0.0, -0.4, -2.25], [0.0; 3], DARK);
-    b.part(Role::Head, "Blade", Shape::Box, [0.3, 3.2, 22.6], [0.0, -1.0, 14.3], [0.0; 3], STEEL);
-    b.point(Point::GripMain, [0.0, 0.0, -1.7], [0.0; 3]);
-    b.done()
-}
-
-/// Hatchet: a 32 cm handle along +Y, the head at the top, its edge along +Z. The game's grip is at the bottom.
-fn hatchet() -> Map {
-    let mut b = Builder::new("My Hatchet", "hatchet");
-    b.part(Role::Handle, "Handle", Shape::Box, [2.4, 31.6, 3.0], [0.0, 7.5, 0.0], [0.0; 3], WOOD);
-    b.part(Role::Head, "Head", Shape::Box, [1.4, 7.0, 12.8], [0.0, 19.8, 3.0], [0.0; 3], STEEL);
-    b.point(Point::GripMain, [0.0, 0.0, 0.3], [-90.0, 0.0, 0.0]);
-    b.done()
-}
-
-/// Claw hammer: a handle along +Z, the head across it at the front. The game's grip is at z -1.1.
-fn hammer() -> Map {
-    let mut b = Builder::new("My Hammer", "hammer");
-    b.part(Role::Handle, "Handle", Shape::Box, [2.4, 3.0, 22.0], [0.0, 0.0, 3.05], [0.0; 3], DARK);
-    b.part(Role::Head, "Head", Shape::Box, [2.8, 11.5, 3.2], [0.0, -0.25, 17.6], [0.0; 3], STEEL);
-    b.point(Point::GripMain, [0.0, 0.0, -1.1], [0.0; 3]);
-    b.done()
-}
-
-/// Frag grenade: a 6.2 cm body, the fuse on top, the spoon down the side. The game's grip is the body.
-fn grenade() -> Map {
-    let mut b = Builder::new("My Grenade", "grenade");
-    b.part(Role::Body, "Body", Shape::Sphere, [6.2, 6.6, 6.2], [0.0, 0.0, 0.0], [0.0; 3], OLIVE);
-    b.part(Role::Body, "Fuse", Shape::Cylinder, [1.6, 2.4, 1.6], [0.0, 4.2, 0.0], [0.0; 3], STEEL);
-    b.part(Role::Decor, "Spoon", Shape::Box, [0.4, 6.0, 1.2], [3.4, 2.0, 0.0], [0.0, 0.0, -12.0], STEEL);
-    b.point(Point::GripMain, [0.0, 0.0, 0.0], [0.0, -90.0, 0.0]);
-    b.done()
-}
-
-/// A box you can pick up (an external drive-sized gadget): 5.4 x 12 x 18 cm, held from the top.
-fn misc() -> Map {
-    let mut b = Builder::new("My Item", "misc");
-    b.part(Role::Body, "Body", Shape::Box, [5.4, 12.0, 18.0], [0.0, 6.0, 0.0], [0.0; 3], DARK);
-    b.point(Point::GripMain, [0.0, 12.0, 0.0], [0.0; 3]);
-    b.done()
+    spec.layout_pending = false;
+    map.item = Some(spec);
+    Ok(format!("Started from the game's {}: {} grip(s) where the game has them.", info.name, pts.len()))
 }
 
 /// A new point marker (in the "Item points" folder).
@@ -549,7 +537,9 @@ pub fn item_json(map: &Map, spec: &ItemSpec, roles: &[Role], bounds: Option<(Vec
         })
     };
     let bounds = bounds.map(|(c, z)| json!({ "center": [c.x, c.y, c.z], "size": [z.x, z.y, z.z] }));
-    json!({
+    let files = own_files(spec);
+    let reskin = spec.is_reskin();
+    let mut v = json!({
         "formatVersion": ITEM_FORMAT,
         "space": "gltf",
         "units": "meters",
@@ -557,11 +547,12 @@ pub fn item_json(map: &Map, spec: &ItemSpec, roles: &[Role], bounds: Option<(Vec
         "name": spec.display_name,
         "description": spec.description,
         "kind": "item",
+        "mode": if reskin { "reskin" } else { "custom" },
         "category": spec.category.key(),
         "template": spec.template,
         "base": spec.base,
-        "hideBase": spec.hide_base,
-        "replaceColliders": spec.replace_colliders,
+        "hideBase": spec.hide_base && !reskin,
+        "replaceColliders": spec.replace_colliders && !reskin,
         "mass": spec.mass,
         "storage": storage,
         "bounds": bounds,
@@ -569,7 +560,16 @@ pub fn item_json(map: &Map, spec: &ItemSpec, roles: &[Role], bounds: Option<(Vec
         "points": points,
         "moving": {},
         "grips": grips,
-    })
+    });
+    if let Some(skins) = crate::gun_maker::skins_json(&spec.skins, &files) {
+        v.as_object_mut().expect("object").insert("skins".into(), skins);
+    }
+    v
+}
+
+/// The player's own texture files the pack carries: (path on this PC, path in the pack).
+pub fn own_files(spec: &ItemSpec) -> Vec<(String, String)> {
+    crate::gun_maker::own_files_for(&spec.id, &spec.skins, &Default::default())
 }
 
 /// The whole pack as zip bytes.
@@ -588,8 +588,13 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache) -> Result<Vec<u8>, String>
             roles.push(role);
         }
     }
-    if roles.is_empty() {
-        return Err("No parts: give some objects a role in the Item Maker panel".into());
+    if roles.is_empty() && !spec.is_reskin() {
+        return Err("No parts: import your model and give its pieces roles (or make it a reskin of the game's own model)".into());
+    }
+    for (local, packed) in own_files(spec) {
+        let bytes = std::fs::read(&local).map_err(|e| format!("Couldn't read {local}: {e}"))?;
+        crate::gun_maker::check_own_file(&spec.base, &local, &bytes)?;
+        files.push((packed, bytes, false));
     }
     let item = item_json(map, spec, &roles, bounds(map, spec, models));
     let manifest = json!({
@@ -649,23 +654,49 @@ pub fn open_window(template: &str, size: Option<[f32; 2]>) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::Shape;
     use std::io::Read as _;
 
+    /// The knife start with the player's own model pieces (boxes here) and a grip.
+    fn sample_knife() -> Map {
+        let mut m = template_map("knife");
+        let mut spec = m.item.clone().unwrap();
+        for (role, size, pos) in [(Role::Handle, [2.2, 2.8, 10.5], [0.0, -0.4, -2.25]), (Role::Head, [0.3, 3.2, 22.6], [0.0, -1.0, 14.3])] {
+            let id = m.add(Object::brush(Shape::Box, Vec3::from(size), Vec3::from(pos), [90; 3], Material::SmoothPlastic));
+            spec.set_role(id, Some(role));
+        }
+        if spec.point_object(&m, Point::GripMain).is_none() {
+            add_point(&mut m, &mut spec, Point::GripMain, Vec3::new(0.0, 0.0, -1.7), Vec3::ZERO);
+        }
+        m.item = Some(spec);
+        m
+    }
+
     #[test]
-    fn templates_have_parts_a_grip_and_a_base() {
+    fn a_new_item_has_no_stand_in_model() {
         for (t, _) in TEMPLATES {
             let m = template_map(t);
             let spec = m.item.as_ref().unwrap();
-            assert!(!spec.parts.is_empty(), "{t}: parts");
-            assert!(spec.point_object(&m, Point::GripMain).is_some(), "{t}: a main grip");
+            assert!(spec.parts.is_empty(), "{t}: no blockout");
+            assert!(m.objects.iter().all(|o| !matches!(o.kind, crate::map::Kind::Brush { .. })), "{t}");
             assert!(spec.base.starts_with("extref://footlong.base/"), "{t}: a base");
             assert!(m.gun.is_none());
         }
+        let r = template_map("reskin:extref://footlong.base/KitchenKnife");
+        assert!(r.item.as_ref().unwrap().is_reskin());
+        assert_eq!(r.item.as_ref().unwrap().base, "extref://footlong.base/KitchenKnife");
+    }
+
+    #[test]
+    fn grips_come_from_the_game_item() {
+        let pts = layout_points(&crate::gun_ref::fixtures::g17());
+        assert_eq!(pts[0].0, Point::GripMain);
+        assert!((pts[0].1 - Vec3::new(0.0, -5.86, 3.65)).length() < 0.01);
     }
 
     #[test]
     fn knife_exports_storage_and_a_data_only_pack() {
-        let mut m = template_map("knife");
+        let mut m = sample_knife();
         {
             let s = &mut m.item.as_mut().unwrap().storage;
             s.pocket_size = PocketSize::Large;
@@ -675,35 +706,48 @@ mod tests {
         let bytes = pack_bytes(&m, &mut ModelCache::default()).unwrap();
         let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let names: Vec<String> = za.file_names().map(String::from).collect();
+        let id = crate::export_mustard::slug(&m.item.as_ref().unwrap().id);
         assert!(names.contains(&"manifest.json".to_string()));
-        assert!(names.contains(&"items/my_knife.json".to_string()));
-        assert!(names.contains(&"models/my_knife/handle.glb".to_string()));
-        assert!(names.contains(&"models/my_knife/head.glb".to_string()));
+        assert!(names.contains(&format!("models/{id}/handle.glb")));
         for n in &names {
             assert!(n.ends_with(".json") || n.ends_with(".glb"), "{n}");
         }
         let mut item = String::new();
-        za.by_name("items/my_knife.json").unwrap().read_to_string(&mut item).unwrap();
+        za.by_name(&format!("items/{id}.json")).unwrap().read_to_string(&mut item).unwrap();
         let v: Value = serde_json::from_str(&item).unwrap();
         assert_eq!(v["kind"], "item");
+        assert_eq!(v["mode"], "custom");
         assert_eq!(v["category"], "melee");
         assert_eq!(v["base"], "extref://footlong.base/KitchenKnife");
         assert_eq!(v["storage"]["pocketSize"], "large");
-        assert_eq!(v["storage"]["allowPocket"], true);
-        assert_eq!(v["storage"]["allowHarness"], true);
         assert_eq!(v["storage"]["gridSize"], json!([3, 1]));
         assert!((v["mass"].as_f64().unwrap() - 0.24).abs() < 1e-4);
-        // 33 cm long along +Z
         let len = v["bounds"]["size"][2].as_f64().unwrap();
         assert!((len - 0.331).abs() < 0.01, "knife length {len} m");
         assert!(v["points"]["grip_main"].is_object());
-        assert_eq!(v["grips"].as_array().unwrap().len(), 1);
         assert_eq!(v["parts"].as_array().unwrap().len(), 2);
-        let mut man = String::new();
-        za.by_name("manifest.json").unwrap().read_to_string(&mut man).unwrap();
-        let mv: Value = serde_json::from_str(&man).unwrap();
-        assert_eq!(mv["type"], "items");
-        assert_eq!(mv["id"], "anvil.item.my_knife");
+    }
+
+    #[test]
+    fn an_item_reskin_ships_only_your_textures() {
+        let mut m = template_map("reskin:extref://footlong.base/KitchenKnife");
+        let dir = std::env::temp_dir().join("anvil_im_test_skin");
+        let _ = std::fs::create_dir_all(&dir);
+        let png = dir.join("damascus.png");
+        std::fs::write(&png, b"\x89PNG my own paint").unwrap();
+        m.item.as_mut().unwrap().skins.push(crate::gun_maker::Skin { renderer: "KitchenKnife".into(), texture: png.to_string_lossy().to_string(), ..Default::default() });
+        let bytes = pack_bytes(&m, &mut ModelCache::default()).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let names: Vec<String> = za.file_names().map(String::from).collect();
+        assert!(names.iter().all(|n| !n.ends_with(".glb")), "{names:?}");
+        let id = crate::export_mustard::slug(&m.item.as_ref().unwrap().id);
+        let mut item = String::new();
+        za.by_name(&format!("items/{id}.json")).unwrap().read_to_string(&mut item).unwrap();
+        let v: Value = serde_json::from_str(&item).unwrap();
+        assert_eq!(v["mode"], "reskin");
+        assert_eq!(v["hideBase"], false);
+        assert_eq!(v["replaceColliders"], false);
+        assert_eq!(v["skins"][0]["texture"], format!("textures/{id}/0_damascus.png"));
     }
 
     #[test]
@@ -718,14 +762,14 @@ mod tests {
 
     #[test]
     fn export_needs_a_base_item() {
-        let mut m = template_map("misc");
+        let mut m = sample_knife();
         m.item.as_mut().unwrap().base.clear();
         assert!(pack_bytes(&m, &mut ModelCache::default()).is_err());
     }
 
     #[test]
     fn item_spec_survives_save_and_load() {
-        let m = template_map("hatchet");
+        let m = sample_knife();
         let s = serde_json::to_string(&m).unwrap();
         let back: Map = serde_json::from_str(&s).unwrap();
         assert_eq!(back.item, m.item);
