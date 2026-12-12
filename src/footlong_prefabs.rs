@@ -168,6 +168,9 @@ pub fn level_json(map: &Map, k: f32) -> Vec<Value> {
                     };
                     opts.insert(key.clone(), typed);
                 }
+                if get(prefab).is_some_and(|d| d.kind == "sosig") {
+                    sosig_options(&mut opts, o.pos, k);
+                }
                 if !opts.is_empty() {
                     j["options"] = Value::Object(opts);
                 }
@@ -175,6 +178,34 @@ pub fn level_json(map: &Map, k: f32) -> Vec<Value> {
             }
             _ => None,
         })
+        .collect()
+}
+
+/// A sosig's area and route in level space for H3VR2Lib: "wanderRadius" (studs)
+/// also as "wanderRadiusM", and "patrol" ("x,z; x,z" in studs, at the sosig's
+/// height) as "patrolPoints" [[x, y, z]...] in meters.
+fn sosig_options(opts: &mut JsonMap<String, Value>, pos: Vec3, k: f32) {
+    if let Some(r) = opts.get("wanderRadius").and_then(|v| v.as_f64()) {
+        opts.insert("wanderRadiusM".into(), json!(r as f32 * k));
+    }
+    let pts = opts.get("patrol").and_then(|v| v.as_str()).map(parse_patrol).unwrap_or_default();
+    if !pts.is_empty() {
+        let arr: Vec<Value> = pts.iter().map(|(x, z)| json!([x * k, pos.y * k, z * k])).collect();
+        opts.insert("patrolPoints".into(), Value::Array(arr));
+    }
+}
+
+/// "x,z; x,z ..." (studs) to points; anything that isn't two numbers is skipped.
+pub fn parse_patrol(s: &str) -> Vec<(f32, f32)> {
+    s.split(';')
+        .filter_map(|p| {
+            let mut it = p.split(',').map(|n| n.trim().parse::<f32>());
+            match (it.next(), it.next(), it.next()) {
+                (Some(Ok(x)), Some(Ok(z)), None) if x.is_finite() && z.is_finite() => Some((x, z)),
+                _ => None,
+            }
+        })
+        .take(32)
         .collect()
 }
 
@@ -325,6 +356,28 @@ mod tests {
     use super::*;
     use crate::map::Shape;
     use crate::mesh::ModelCache;
+
+    #[test]
+    fn sosig_route_and_area_export_in_meters() {
+        assert_eq!(parse_patrol("10, 20; -5,7.5 ; bad; 1,2,3"), vec![(10.0, 20.0), (-5.0, 7.5)]);
+        let mut m = Map::default();
+        let mut s = new_object("sosig_spawn", Vec3::new(10.0, 2.0, 0.0));
+        if let Kind::GamePrefab { options, .. } = &mut s.kind {
+            options.insert("sosig".into(), json!("office_worker"));
+            options.insert("neutral".into(), json!(true));
+            options.insert("behaviour".into(), json!("patrol"));
+            options.insert("patrol".into(), json!("10,0; 20,10"));
+        }
+        m.add(s);
+        let p = level_json(&m, 0.28);
+        let o = &p[0]["options"];
+        assert_eq!(o["sosig"], "office_worker");
+        assert_eq!(o["neutral"], true);
+        assert!((o["wanderRadiusM"].as_f64().unwrap() - 20.0 * 0.28).abs() < 1e-4, "{o}");
+        let pts = o["patrolPoints"].as_array().unwrap();
+        assert_eq!(pts.len(), 2);
+        assert!((pts[1][0].as_f64().unwrap() - 5.6).abs() < 1e-4 && (pts[1][1].as_f64().unwrap() - 0.56).abs() < 1e-4 && (pts[1][2].as_f64().unwrap() - 2.8).abs() < 1e-4);
+    }
 
     #[test]
     fn catalog_has_the_machines_and_doors() {

@@ -1477,10 +1477,51 @@
    ],
    "options": [
     {
+     "key": "sosig",
+     "type": "enum",
+     "default": "guard_t1",
+     "values": [
+      "office_worker",
+      "engineer",
+      "scientist",
+      "pt_worker",
+      "blank",
+      "npc_starter",
+      "npc_canned",
+      "npc_fashion",
+      "npc_festive",
+      "npc_fore",
+      "npc_hoarding",
+      "npc_pocket",
+      "guard_t0",
+      "guard_t1",
+      "guard_t2",
+      "guard_responder",
+      "guard_sweeper",
+      "sergeant",
+      "enforcer",
+      "operator_t0",
+      "operator_t1",
+      "operator_t2",
+      "ranger",
+      "medic",
+      "officer",
+      "rifler",
+      "scout",
+      "greydog",
+      "greydog_grenadier",
+      "greydog_fast",
+      "greydog_heavy",
+      "greydog_mini",
+      "greydog_exploding"
+     ],
+     "label": "Sosig type"
+    },
+    {
      "key": "profile",
      "type": "string",
-     "default": "extref://footlong.base/SosigProfile/SProfile_SoSecGuard_T1",
-     "label": "Sosig profile (extref)"
+     "default": "",
+     "label": "Sosig profile (extref; overrides the type)"
     },
     {
      "key": "team",
@@ -1494,13 +1535,62 @@
      "label": "Team"
     },
     {
+     "key": "neutral",
+     "type": "bool",
+     "default": false,
+     "label": "Neutral (attacks only when threatened)"
+    },
+    {
+     "key": "behaviour",
+     "type": "enum",
+     "default": "default",
+     "values": [
+      "default",
+      "idle",
+      "wander",
+      "guard",
+      "patrol"
+     ],
+     "label": "Behaviour"
+    },
+    {
+     "key": "wanderRadius",
+     "type": "int",
+     "default": 20,
+     "label": "Wander radius (studs)"
+    },
+    {
+     "key": "patrol",
+     "type": "string",
+     "default": "",
+     "label": "Patrol points (x,z; x,z ... in studs)"
+    },
+    {
+     "key": "patrolLoop",
+     "type": "bool",
+     "default": true,
+     "label": "Patrol loops (off: back and forth)"
+    },
+    {
+     "key": "behaviourAsset",
+     "type": "string",
+     "default": "",
+     "label": "Behaviour asset (extref; optional)"
+    },
+    {
+     "key": "noLoot",
+     "type": "bool",
+     "default": false,
+     "label": "No loot"
+    },
+    {
      "key": "spawnOnLoad",
      "type": "bool",
      "default": true,
      "label": "Spawn when the level loads"
     }
    ],
-   "note": "Also listed as an enemy spawn. With spawnOnLoad the game's AI spawns a sosig here (host only in multiplayer)."
+   "note": "Also listed as an enemy spawn. With spawnOnLoad the game's AI spawns a sosig here (host only in multiplayer). Type picks the game's profile (office_worker, engineer, scientist, blank, guard_t1...). Neutral sosigs (civilians, shop staff) only fight once threatened. Behaviour: idle stands here (civilians just stand), wander walks around within the radius, guard watches the arrow's direction, patrol walks the points (from here, through each x,z)."
   }
  ]
 }
