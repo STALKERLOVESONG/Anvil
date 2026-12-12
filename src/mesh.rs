@@ -35,6 +35,9 @@ pub struct TriMesh {
     pub material_mr: Vec<String>,
     pub material_metal: Vec<f32>,
     pub material_rough: Vec<f32>,
+    /// Per-vertex lightmap UVs from the model file (FBX / glTF UV1), empty = none:
+    /// the baker then lays this mesh out as one chart from them instead of unwrapping it.
+    pub uv2: Vec<Vec2>,
 }
 
 impl TriMesh {
@@ -257,7 +260,10 @@ pub fn load_model(path: &str) -> Result<TriMesh, String> {
     if crate::texture::is_network_path(path) {
         return Err("Network paths (\\\\server\\...) aren't opened, for safety. Copy the file to this PC.".into());
     }
+    // one node of a whole-map file (File > Import map model): `<file>#<node>?options`
+    let part = (!Path::new(path).is_file()).then(|| crate::scene_import::split_part_path(path)).flatten();
     let mut m = match ext.as_str() {
+        _ if part.is_some() => crate::scene_import::load_part(path)?,
         "obj" => load_obj(path)?,
         "stl" => load_stl(path)?,
         "glb" | "gltf" => crate::gltf::load(path)?,

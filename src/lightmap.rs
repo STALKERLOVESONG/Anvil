@@ -241,8 +241,43 @@ fn lin(c: u8) -> f32 {
 }
 
 /// Objects that make it into the level's .glb with a mesh (the same filter as the exporter).
+/// Collision-only objects (`*_col`, `UCX_*`) are invisible in the level: no lightmap, no shadow.
 fn bakeable(o: &Object) -> bool {
-    !o.hidden && !matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. })
+    !o.hidden && !matches!(o.kind, Kind::Light { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }) && !crate::export_mustard::is_collision_only(o)
+}
+
+/// One chart from the model's own lightmap UVs (FBX / glTF UV1), sized so its
+/// texels per meter match the rest. None when they are missing or degenerate.
+fn uv2_chart(pos: &[Vec3], mesh: &crate::mesh::TriMesh) -> Option<Chart> {
+    if mesh.uv2.len() != mesh.pos.len() || mesh.tris.is_empty() {
+        return None;
+    }
+    let (mut area3, mut area2) = (0.0f64, 0.0f64);
+    for t in &mesh.tris {
+        let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        area3 += (b - a).cross(c - a).length() as f64 * 0.5;
+        let (u, v, w) = (mesh.uv2[t[0] as usize], mesh.uv2[t[1] as usize], mesh.uv2[t[2] as usize]);
+        area2 += ((v - u).perp_dot(w - u)).abs() as f64 * 0.5;
+    }
+    if area2 < 1e-9 || area3 < 1e-9 {
+        return None;
+    }
+    // uv units -> meters, the same scale both ways
+    let s = (area3 / area2).sqrt() as f32;
+    let (mut mn, mut mx) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    let uv: Vec<[Vec2; 3]> = mesh
+        .tris
+        .iter()
+        .map(|t| {
+            let c = t.map(|v| mesh.uv2[v as usize] * s);
+            for p in c {
+                mn = mn.min(p);
+                mx = mx.max(p);
+            }
+            c
+        })
+        .collect();
+    Some(Chart { tris: (0..mesh.tris.len() as u32).collect(), uv, min: mn, max: mx })
 }
 
 // ---------------------------------------------------------------------------
@@ -562,7 +597,12 @@ pub fn bake(map: &Map, models: &mut ModelCache, sun_dir: Vec3, lm: &LmSettings, 
     progress.set(1, 0);
 
     // unwrap, then find a resolution that fits the budget and the atlas size
-    objs.par_iter_mut().for_each(|o| o.charts = unwrap(&o.pos, &o.wm.mesh.tris));
+    objs.par_iter_mut().for_each(|o| {
+        o.charts = match uv2_chart(&o.pos, &o.wm.mesh) {
+            Some(c) => vec![c],
+            None => unwrap(&o.pos, &o.wm.mesh.tris),
+        }
+    });
     let side = lm.padding.div_ceil(2).max(1);
     let max_atlas = lm.max_atlas.clamp(64, 8192);
     let mut tpm = lm.texels_per_meter.clamp(0.05, 200.0);

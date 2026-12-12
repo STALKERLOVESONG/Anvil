@@ -22,6 +22,12 @@
 //!
 //! Player spawns are the spawn pads. Spawn pads and targets whose name or
 //! folder contains "enemy" are enemy spawn points instead.
+//!
+//! Objects named `*_col` or `UCX_*` (the Unreal / Blender convention, used by
+//! File > Import map model too) are collision only: level.json lists them in
+//! "collisionOnly", their mesh is the collider and is written with a fully
+//! see-through material, and they get no lightmap. `*_nocol` objects are
+//! simply not solid (Collide off).
 
 use crate::map::{Kind, Map, Object};
 use crate::mesh::{world_mesh, ModelCache};
@@ -48,6 +54,16 @@ pub fn slug(name: &str) -> String {
     }
 }
 
+/// `*_col` / `UCX_*`: a collider that isn't drawn (see the module notes).
+pub fn is_collision_only(o: &Object) -> bool {
+    o.collide && !matches!(o.kind, Kind::Spawn { .. } | Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::Teleport { .. } | Kind::GamePrefab { .. }) && crate::scene_import::is_collision_only(&o.name)
+}
+
+/// Ids of the collision-only objects.
+pub fn collision_only_ids(map: &Map) -> std::collections::HashSet<u64> {
+    map.objects.iter().filter(|o| !o.hidden && is_collision_only(o)).map(|o| o.id).collect()
+}
+
 fn is_enemy(map: &Map, o: &Object) -> bool {
     let folder = o.folder.map(|f| map.folder_path(f)).unwrap_or_default();
     o.name.to_lowercase().contains("enemy") || folder.to_lowercase().contains("enemy")
@@ -70,6 +86,7 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
     let mut players = Vec::new();
     let mut enemies = Vec::new();
     let mut non_solid = Vec::new();
+    let mut collision_only = Vec::new();
     let (mut mn, mut mx) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for o in map.objects.iter().filter(|o| !o.hidden) {
         match &o.kind {
@@ -89,6 +106,8 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
             _ => {
                 if !o.collide || matches!(o.kind, Kind::Decal { .. }) {
                     non_solid.push(o.id);
+                } else if is_collision_only(o) {
+                    collision_only.push(o.id);
                 }
                 let wm = world_mesh(o, &map.textures, models);
                 if !wm.pos.is_empty() {
@@ -116,6 +135,7 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
         "playerSpawns": players,
         "enemySpawns": enemies,
         "nonSolid": non_solid,
+        "collisionOnly": collision_only,
         "sun": { "towardSun": v3(sun), "color": [1.0, 0.96, 0.9], "intensity": 1.0 },
         "ambient": { "color": [0.55, 0.6, 0.7], "intensity": 1.0 },
         "bounds": { "min": v3(mn), "max": v3(mx) },
@@ -164,7 +184,7 @@ pub fn pack_bytes_baked(map: &Map, models: &mut ModelCache, settings: &Settings,
     let k = METERS_PER_STUD;
     let slug = slug(&map.name);
     let mut level = level_json(map, models, settings, k);
-    let glb = crate::blender_export::scene_glb_lightmapped(map, models, k, true, bake.map(|b| std::sync::Arc::new(b.uv_map())));
+    let glb = crate::blender_export::scene_glb_lightmapped(map, models, k, true, bake.map(|b| std::sync::Arc::new(b.uv_map())), &collision_only_ids(map));
     let mut extra: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(b) = bake {
         level["bakedLighting"] = crate::lightmap::level_json(b);

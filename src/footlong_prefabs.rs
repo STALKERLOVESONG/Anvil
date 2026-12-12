@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(p[1]["options"]["coinCost"], 0);
         // the marker box is not level geometry
         assert_eq!(lv["nonSolid"].as_array().unwrap().len(), 0);
-        let glb = crate::blender_export::scene_glb_lightmapped(&back, &mut ModelCache::default(), 0.28, true, None);
+        let glb = crate::blender_export::scene_glb_lightmapped(&back, &mut ModelCache::default(), 0.28, true, None, &Default::default());
         let len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
         let js: Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
         assert_eq!(js["meshes"].as_array().map(|a| a.len()).unwrap_or(0), 1, "only the floor has a mesh");
