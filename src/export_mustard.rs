@@ -87,6 +87,7 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
     let mut enemies = Vec::new();
     let mut non_solid = Vec::new();
     let mut collision_only = Vec::new();
+    let mut surfaces = serde_json::Map::new();
     let (mut mn, mut mx) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for o in map.objects.iter().filter(|o| !o.hidden) {
         match &o.kind {
@@ -104,7 +105,8 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
             }
             Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. } => {}
             _ => {
-                if !o.collide || matches!(o.kind, Kind::Decal { .. }) {
+                let solid = o.collide && !matches!(o.kind, Kind::Decal { .. });
+                if !solid {
                     non_solid.push(o.id);
                 } else if is_collision_only(o) {
                     collision_only.push(o.id);
@@ -113,6 +115,11 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
                 if !wm.pos.is_empty() {
                     mn = mn.min(wm.min * k);
                     mx = mx.max(wm.max * k);
+                    // what bullets do on it in the game (see footlong_surfaces)
+                    if solid {
+                        let t = crate::footlong_surfaces::thickness_m(o, wm.min, wm.max, k);
+                        surfaces.insert(o.id.to_string(), crate::footlong_surfaces::entry(o, t));
+                    }
                 }
             }
         }
@@ -136,6 +143,7 @@ pub fn level_json(map: &Map, models: &mut ModelCache, settings: &Settings, k: f3
         "enemySpawns": enemies,
         "nonSolid": non_solid,
         "collisionOnly": collision_only,
+        "surfaces": surfaces,
         "sun": { "towardSun": v3(sun), "color": [1.0, 0.96, 0.9], "intensity": 1.0 },
         "ambient": { "color": [0.55, 0.6, 0.7], "intensity": 1.0 },
         "bounds": { "min": v3(mn), "max": v3(mx) },
@@ -343,6 +351,26 @@ mod tests {
         assert_eq!(slug("Test Yard!"), "test_yard");
         assert_eq!(slug("../../evil"), "evil");
         assert_eq!(slug("   "), "level");
+    }
+
+    #[test]
+    fn level_has_game_bullet_surfaces() {
+        let mut map = sample();
+        // a 2 stud (0.56 m) concrete wall, a plank crate, a glass pane and a non-solid box
+        let wall = map.add(Object::brush(Shape::Box, Vec3::new(20.0, 12.0, 2.0), Vec3::new(0.0, 6.0, -10.0), [200, 200, 200], Material::Concrete));
+        let crate_ = map.add(Object::brush(Shape::Box, Vec3::new(4.0, 4.0, 4.0), Vec3::new(5.0, 2.0, 0.0), [160, 120, 70], Material::WoodPlanks));
+        let glass = map.add(Object::brush(Shape::Box, Vec3::new(6.0, 4.0, 0.2), Vec3::new(-5.0, 4.0, 0.0), [200, 220, 255], Material::Glass));
+        let mut ghost = Object::brush(Shape::Box, Vec3::new(2.0, 2.0, 2.0), Vec3::new(0.0, 1.0, 5.0), [255, 0, 0], Material::Metal);
+        ghost.collide = false;
+        let ghost = map.add(ghost);
+        let lv = level_json(&map, &mut ModelCache::default(), &Settings::default(), METERS_PER_STUD);
+        let s = &lv["surfaces"];
+        assert_eq!(s[wall.to_string()]["surface"], "Concrete_200mm");
+        assert_eq!(s[wall.to_string()]["material"], "Concrete");
+        assert!((s[wall.to_string()]["thickness"].as_f64().unwrap() - 0.56).abs() < 1e-3);
+        assert_eq!(s[crate_.to_string()]["surface"], "WoodSpruce_24mm");
+        assert_eq!(s[glass.to_string()]["surface"], "SafetyGlass_Solid");
+        assert!(s.get(ghost.to_string()).is_none(), "non-solid objects get no surface");
     }
 
     #[test]

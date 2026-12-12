@@ -24,6 +24,7 @@ mod export_unity;
 mod fbx;
 mod faces_ui;
 mod footlong_prefabs;
+mod footlong_surfaces;
 mod fsx;
 mod game_pull;
 mod gizmo;
