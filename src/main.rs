@@ -90,17 +90,30 @@ fn main() -> eframe::Result<()> {
         mcp::serve();
         return Ok(());
     }
-    // `anvil.exe --export-mustard <map.anvil> <out.mustard> [--bake]`: a Footlong level pack, no window
-    // (--bake: with baked lighting, using the Footlong bake settings)
+    // `anvil.exe --export-mustard <map.anvil> <out.mustard> [--bake] [--preset indoor|outdoor]`: a Footlong
+    // level pack, no window (--bake: with baked lighting, using the Footlong bake settings; --preset: the
+    // H3VR2 indoor preset (no sun, black ambient: roofed levels) or outdoor preset instead of the saved ones)
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--export-mustard") {
         let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
-            eprintln!("usage: anvil --export-mustard <map.anvil> <out.mustard> [--bake]");
+            eprintln!("usage: anvil --export-mustard <map.anvil> <out.mustard> [--bake] [--preset indoor|outdoor]");
             std::process::exit(2);
         };
         let bake = args.iter().any(|a| a == "--bake");
+        let preset = match args.iter().position(|a| a == "--preset").map(|p| args.get(p + 1).map(|s| s.as_str())) {
+            None => None,
+            Some(Some("indoor")) => Some(lightmap::LmSettings::h3vr2_indoor()),
+            Some(Some("outdoor")) => Some(lightmap::LmSettings::h3vr2_outdoor()),
+            Some(other) => {
+                eprintln!("--preset must be indoor or outdoor, not {}", other.unwrap_or("nothing"));
+                std::process::exit(2);
+            }
+        };
         let res = map::Map::load(std::path::Path::new(src)).and_then(|m| {
-            let s = settings::Settings::load();
+            let mut s = settings::Settings::load();
+            if let Some(p) = preset {
+                s.footlong_bake = p;
+            }
             let mut models = mesh::ModelCache::default();
             let baked = if bake {
                 let sun = lighting::sun_dir(s.sun_azimuth, s.sun_elevation);
