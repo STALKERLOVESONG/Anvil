@@ -3001,6 +3001,9 @@ impl AnvilApp {
             if self.map.gun.is_some() && self.play.is_none() {
                 scene.extend(crate::gun_ref::overlays(&self.map, &mut self.models, &self.selection));
             }
+            if self.map.item.is_some() && self.play.is_none() {
+                scene.extend(crate::maker_ref::item_overlays(&self.map, &mut self.models, &self.selection));
+            }
             if self.play.is_some() {
                 self.play_frame(ctx, full, ui, &scene);
                 return;
@@ -3029,6 +3032,36 @@ impl AnvilApp {
                 }
             }
         });
+    }
+
+    /// Gun / Item Maker: a coloured, labelled badge on every point; hover one for what it does, click to select it.
+    fn paint_maker_labels_3d(&mut self, painter: &egui::Painter, rect: Rect, resp: &egui::Response) {
+        if !crate::gun_ref::prefs().labels {
+            return;
+        }
+        let mut labels = Vec::new();
+        if let Some(spec) = &self.map.gun {
+            for t in &spec.points {
+                if let Some(o) = self.map.get(t.object).filter(|o| !o.hidden) {
+                    labels.push(crate::maker_ref::Label { id: t.object, pos: o.pos, color: t.point.color(), icon: t.point.icon(), name: t.point.label(), help: t.point.help() });
+                }
+            }
+        }
+        if let Some(spec) = &self.map.item {
+            for t in &spec.points {
+                if let Some(o) = self.map.get(t.object).filter(|o| !o.hidden) {
+                    labels.push(crate::maker_ref::Label { id: t.object, pos: o.pos, color: t.point.color(), icon: t.point.icon(), name: t.point.label(), help: t.point.help() });
+                }
+            }
+        }
+        if labels.is_empty() {
+            return;
+        }
+        let (cam, fov) = (self.cam, self.settings.fov);
+        let clicked = resp.clicked_by(egui::PointerButton::Primary);
+        if let Some(id) = crate::maker_ref::paint_labels(painter, |p| cam.project(rect, fov, p), &labels, &self.selection, resp.hover_pos(), clicked) {
+            self.selection = vec![id];
+        }
     }
 
     fn toggle_max(&mut self, slot: usize) {
@@ -3670,6 +3703,7 @@ impl AnvilApp {
         }
         self.paint_team_3d(&painter, rect);
         self.paint_entities_3d(&painter, rect);
+        self.paint_maker_labels_3d(&painter, rect, &resp);
         self.paint_texture_drop_hover(&painter, rect, &drop_resp, scene);
         if self.tool == Tool::Stairs {
             self.paint_stair_preview_3d(&painter, rect, scene, resp.hover_pos());

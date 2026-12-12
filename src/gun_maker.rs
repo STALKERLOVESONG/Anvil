@@ -181,10 +181,16 @@ pub enum Point {
     SafetyOn,
     SelectorSafe,
     SelectorAuto,
+    /// The base gun's attachment mounts (rails, muzzle threads) in its own order: mount_0..mount_3.
+    Mount0,
+    Mount1,
+    Mount2,
+    Mount3,
+    Sling,
 }
 
 impl Point {
-    pub const ALL: [Point; 25] = [
+    pub const ALL: [Point; 30] = [
         Point::GripMain,
         Point::GripSupport,
         Point::GripSlide,
@@ -210,6 +216,11 @@ impl Point {
         Point::SafetyOn,
         Point::SelectorSafe,
         Point::SelectorAuto,
+        Point::Mount0,
+        Point::Mount1,
+        Point::Mount2,
+        Point::Mount3,
+        Point::Sling,
     ];
 
     pub fn key(self) -> &'static str {
@@ -239,6 +250,11 @@ impl Point {
             Point::SafetyOn => "safety_on",
             Point::SelectorSafe => "selector_safe",
             Point::SelectorAuto => "selector_auto",
+            Point::Mount0 => "mount_0",
+            Point::Mount1 => "mount_1",
+            Point::Mount2 => "mount_2",
+            Point::Mount3 => "mount_3",
+            Point::Sling => "sling",
         }
     }
 
@@ -269,6 +285,57 @@ impl Point {
             Point::SafetyOn => "Safety: on",
             Point::SelectorSafe => "Selector: safe (pivot)",
             Point::SelectorAuto => "Selector: full auto",
+            Point::Mount0 => "Rail / mount 1 (base gun's 1st)",
+            Point::Mount1 => "Rail / mount 2 (base gun's 2nd)",
+            Point::Mount2 => "Rail / mount 3 (base gun's 3rd)",
+            Point::Mount3 => "Rail / mount 4 (base gun's 4th)",
+            Point::Sling => "Sling swivel",
+        }
+    }
+
+    /// A short code drawn on the point's label in the 3D view.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Point::GripMain => "G1",
+            Point::GripSupport => "G2",
+            Point::GripSlide => "RK",
+            Point::Muzzle => "MZ",
+            Point::SightRear => "RS",
+            Point::SightFront => "FS",
+            Point::EjectPort => "EJ",
+            Point::StockEnd => "ST",
+            Point::SlideRest | Point::SlideBack => "SL",
+            Point::BoltRest | Point::BoltBack => "BO",
+            Point::ChargingRest | Point::ChargingBack => "CH",
+            Point::TriggerRest | Point::TriggerPulled => "TR",
+            Point::HammerRest | Point::HammerCocked => "HM",
+            Point::MagSeated | Point::MagStart | Point::MagEject => "MW",
+            Point::SafetyOff | Point::SafetyOn => "SF",
+            Point::SelectorSafe | Point::SelectorAuto => "FM",
+            Point::Mount0 | Point::Mount1 | Point::Mount2 | Point::Mount3 => "RL",
+            Point::Sling => "SG",
+        }
+    }
+
+    /// What the point does in the game, in a sentence or two (tooltips and the help panel).
+    pub fn help(self) -> &'static str {
+        match self {
+            Point::GripMain => "Where your shooting hand holds the gun. The hand shows here in the game pose it will use: the arrow runs along the fingers' wrap (toward the muzzle), the fin is the back of the hand. Required.",
+            Point::GripSupport => "Where the other hand holds (handguard, foregrip, pump, or the pistol's support hand). Optional but needed for two-handed guns.",
+            Point::GripSlide => "Where the hand grabs to rack the slide, bolt or charging handle. Optional.",
+            Point::Muzzle => "Bullets, flash and suppressors come out here, along the arrow. Required.",
+            Point::SightRear | Point::SightFront => "The iron sights: the aiming line runs from the rear through the front sight. Saved in the pack for reference; the game aims down the base gun's sights for now.",
+            Point::EjectPort => "Spent casings fly out here, along the arrow. Recommended.",
+            Point::StockEnd => "Where the stock meets the shoulder. Saved for reference; the base gun's stock is used.",
+            Point::SlideRest | Point::BoltRest | Point::ChargingRest => "The part's pivot when it's closed / forward. With the 'fully back' point it sets how far it travels.",
+            Point::SlideBack | Point::BoltBack | Point::ChargingBack => "Where the part is when it's pulled fully back: the other end of its travel.",
+            Point::TriggerRest | Point::HammerRest | Point::SafetyOff | Point::SelectorSafe => "The part's pivot at rest: it turns or slides around this point.",
+            Point::TriggerPulled | Point::HammerCocked | Point::SafetyOn | Point::SelectorAuto => "The part's pose at its other end: turn (or move) this arrow to how far it goes.",
+            Point::MagSeated => "The magazine well: where the magazine sits when it's in (its pivot). Line the magazine part up with it. Required if the gun takes magazines.",
+            Point::MagStart => "Where the magazine starts sliding in: it travels from here to the seated point as it goes in.",
+            Point::MagEject => "Where a released magazine slides out to before it falls free.",
+            Point::Mount0 | Point::Mount1 | Point::Mount2 | Point::Mount3 => "Moves one of the base gun's attachment mounts (rail, muzzle thread...) here, so scopes, lights and suppressors sit on your model. Numbered in the base gun's own order (the Game reference lists them).",
+            Point::Sling => "Where a sling attaches. Saved in the pack for later; the game doesn't read it yet.",
         }
     }
 
@@ -276,7 +343,7 @@ impl Point {
         matches!(self, Point::GripMain | Point::GripSupport | Point::GripSlide)
     }
 
-    fn color(self) -> [u8; 3] {
+    pub fn color(self) -> [u8; 3] {
         if self.is_grip() {
             [255, 170, 60]
         } else {
@@ -284,6 +351,8 @@ impl Point {
                 Point::Muzzle | Point::EjectPort => [255, 70, 70],
                 Point::SightRear | Point::SightFront => [80, 230, 120],
                 Point::MagSeated | Point::MagStart | Point::MagEject => [90, 170, 255],
+                Point::Mount0 | Point::Mount1 | Point::Mount2 | Point::Mount3 => [60, 220, 220],
+                Point::StockEnd | Point::Sling => [200, 200, 120],
                 _ => [230, 90, 230],
             }
         }

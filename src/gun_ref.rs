@@ -39,11 +39,28 @@ pub struct ViewPrefs {
     pub gun_alpha: f32,
     /// Ghost preview of each moving role, 0 rest .. 1 moved.
     pub preview: HashMap<Role, f32>,
+    /// The game item shown as the see-through reference (extref://...); "" = the base gun / item.
+    pub reference: String,
+    /// The game glove the hands wear (a hands/<file>.json); "" = the first one (tactical gloves).
+    pub glove: String,
+    /// Labels (code + name) on the points in the 3D view.
+    pub labels: bool,
 }
 
 impl Default for ViewPrefs {
     fn default() -> Self {
-        ViewPrefs { show_gun: true, show_mag: true, show_hands: true, gun_alpha: 0.4, preview: HashMap::new() }
+        ViewPrefs { show_gun: true, show_mag: true, show_hands: true, gun_alpha: 0.4, preview: HashMap::new(), reference: String::new(), glove: String::new(), labels: true }
+    }
+}
+
+impl ViewPrefs {
+    /// What the see-through reference shows: the picked game item, else the base.
+    pub fn reference_or<'a>(&'a self, base: &'a str) -> &'a str {
+        if self.reference.trim().is_empty() {
+            base
+        } else {
+            self.reference.trim()
+        }
     }
 }
 
@@ -92,6 +109,33 @@ pub struct Magwell {
 
 #[allow(dead_code)] // mirrors the extractor's JSON
 #[derive(Clone, Debug, Deserialize)]
+pub struct Mount {
+    pub name: String,
+    pub pos: [f32; 3],
+    pub rot: [f32; 4],
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub length: f32,
+}
+
+#[allow(dead_code)] // mirrors the extractor's JSON
+#[derive(Clone, Debug, Deserialize)]
+pub struct Charging {
+    pub pos: [f32; 3],
+    pub rot: [f32; 4],
+    pub back: [f32; 3],
+}
+
+#[allow(dead_code)] // mirrors the extractor's JSON
+#[derive(Clone, Debug, Deserialize)]
+pub struct RefBounds {
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+}
+
+#[allow(dead_code)] // mirrors the extractor's JSON
+#[derive(Clone, Debug, Deserialize)]
 pub struct RefInfo {
     pub name: String,
     pub model: String,
@@ -101,6 +145,20 @@ pub struct RefInfo {
     pub points: HashMap<String, Xf>,
     #[serde(default)]
     pub magwell: Option<Magwell>,
+    /// Attachment mounts (rails, muzzle threads), in the gun's own order: what mount_N moves.
+    #[serde(default)]
+    pub mounts: Vec<Mount>,
+    #[serde(default)]
+    pub charging: Option<Charging>,
+    /// How far the bolt / slide cycles back (m).
+    #[serde(default)]
+    pub bolt_travel: f32,
+    #[serde(default)]
+    pub firearm: bool,
+    #[serde(default)]
+    pub mass_kg: f32,
+    #[serde(default)]
+    pub bounds: Option<RefBounds>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -230,18 +288,25 @@ pub fn pose(name: &str) -> Option<Arc<PoseData>> {
 
 /// Every hand pose name in the game (written by the extractor's --list-poses).
 pub fn pose_names() -> Arc<Vec<String>> {
-    static NAMES: Mutex<Option<Arc<Vec<String>>>> = Mutex::new(None);
-    NAMES
-        .lock()
-        .unwrap()
-        .get_or_insert_with(|| Arc::new(std::fs::read_to_string(cache_dir().join("pose_names.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()))
-        .clone()
+    static NAMES: Mutex<Option<(Option<std::time::SystemTime>, Arc<Vec<String>>)>> = Mutex::new(None);
+    let f = cache_dir().join("pose_names.json");
+    let stamp = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+    let mut g = NAMES.lock().unwrap();
+    if let Some((s, l)) = g.as_ref() {
+        if *s == stamp {
+            return l.clone();
+        }
+    }
+    let l: Arc<Vec<String>> = Arc::new(std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default());
+    *g = Some((stamp, l.clone()));
+    l
 }
 
 fn forget_cached() {
     *INFOS.lock().unwrap() = None;
     *POSES.lock().unwrap() = None;
     MESHES.lock().unwrap().clear();
+    crate::maker_ref::forget_gloves();
 }
 
 // ------------------------------------------------------------------ getting it from the game files
@@ -260,8 +325,45 @@ pub struct Config {
     pub python: String,
 }
 
+/// Settings on this PC, with the usual places filled in where they're empty: the game pack at
+/// Desktop\game\obb\footlong.base.hdog, Python from its default install folder.
 pub fn config() -> Config {
-    std::fs::read_to_string(cache_dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let mut c: Config = std::fs::read_to_string(cache_dir().join("config.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if c.pack.trim().is_empty() {
+        if let Some(p) = default_pack() {
+            c.pack = p;
+        }
+    }
+    if c.python.trim().is_empty() {
+        c.python = default_python();
+    }
+    c
+}
+
+/// footlong.base.hdog where the game was pulled to (Desktop\game\obb), if it's there.
+pub fn default_pack() -> Option<String> {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
+    [home.join("Desktop").join("game").join("obb").join("footlong.base.hdog"), local.join("Anvil").join("game").join("footlong.base.hdog")]
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+/// The newest Python in its default per-user install folder, else "python" from PATH.
+fn default_python() -> String {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
+    let mut found: Vec<PathBuf> = std::fs::read_dir(local.join("Programs").join("Python"))
+        .map(|d| d.flatten().map(|e| e.path().join("python.exe")).filter(|p| p.is_file()).collect())
+        .unwrap_or_default();
+    found.sort();
+    found.pop().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "python".into())
+}
+
+/// True when the game reference is set up: the pack is there and the lists, poses and hands were read.
+pub fn is_set_up() -> bool {
+    let d = cache_dir();
+    d.join("prefabs.json").is_file() && d.join("pose_names.json").is_file() && d.join("hands").join("hands.json").is_file()
 }
 
 pub fn save_config(c: &Config) -> Result<(), String> {
@@ -298,8 +400,29 @@ pub fn fetch(refs: Vec<String>, poses: Vec<String>) {
     fetch_all(refs, poses, Vec::new(), false)
 }
 
+/// Everything the makers need once: the item and pose lists, every hand pose and the game's gloves.
+pub fn fetch_setup() {
+    fetch_with(Vec::new(), Vec::new(), Vec::new(), true, true)
+}
+
+/// Runs the setup in the background once per session when it hasn't been done and the game pack is there.
+pub fn ensure_setup() {
+    static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if is_set_up() || TRIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let c = config();
+    if !c.pack.trim().is_empty() && std::path::Path::new(c.pack.trim()).is_file() {
+        fetch_setup();
+    }
+}
+
 /// Like [`fetch`], with prefabs by key ("<container guid>/<name>") and, if `list`, the prefab list again.
 pub fn fetch_all(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, list: bool) {
+    fetch_with(refs, poses, prefabs, list, false)
+}
+
+fn fetch_with(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, list: bool, setup: bool) {
     if matches!(*FETCH.lock().unwrap(), Fetch::Running(_)) {
         return;
     }
@@ -308,19 +431,28 @@ pub fn fetch_all(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, li
         *FETCH.lock().unwrap() = Fetch::Failed("Can't find tools/game_reference.py: set it under Game files.".into());
         return;
     };
-    if c.pack.trim().is_empty() || c.viewer.trim().is_empty() {
-        *FETCH.lock().unwrap() = Fetch::Failed("Set your game pack (footlong.base.hdog) and the HdogViewer folder under Game files.".into());
+    if c.pack.trim().is_empty() || !std::path::Path::new(c.pack.trim()).is_file() {
+        *FETCH.lock().unwrap() = Fetch::Failed("Pick your game pack (footlong.base.hdog, in the game's obb folder) under Game files.".into());
         return;
     }
     let mut what = refs.iter().map(|r| short(r)).chain(poses.iter().cloned()).chain(prefabs.iter().map(|p| p.rsplit('/').next().unwrap_or(p).to_string())).collect::<Vec<_>>().join(", ");
-    if what.is_empty() {
+    if setup {
+        what = "the game's items, hand poses and gloves (first time: about a minute)".into();
+    } else if what.is_empty() {
         what = "the list of game prefabs".into();
     }
     *FETCH.lock().unwrap() = Fetch::Running(what.clone());
     std::thread::spawn(move || {
         let python = if c.python.trim().is_empty() { "python".to_string() } else { c.python.trim().to_string() };
         let mut cmd = std::process::Command::new(python);
-        cmd.arg("-I").arg(&script).arg("--viewer").arg(c.viewer.trim()).arg("--pack").arg(c.pack.trim()).arg("--out").arg(cache_dir());
+        cmd.arg("-I").arg(&script).arg("--pack").arg(c.pack.trim()).arg("--out").arg(cache_dir());
+        // the reader modules ship next to the script; an HdogViewer folder is only needed for another copy
+        if !c.viewer.trim().is_empty() && std::path::Path::new(c.viewer.trim()).join("hdogview").is_dir() {
+            cmd.arg("--viewer").arg(c.viewer.trim());
+        }
+        if setup {
+            cmd.arg("--setup");
+        }
         for r in &refs {
             cmd.arg("--ref").arg(r);
         }
@@ -353,7 +485,8 @@ pub fn fetch_all(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, li
 /// Fetches what the gun needs (base gun and magazine) once per session, if it isn't cached yet.
 pub fn fetch_missing(spec: &GunSpec) {
     let mut want = Vec::new();
-    for r in [&spec.base, &spec.magazine_base] {
+    let reference = prefs().reference;
+    for r in [&spec.base, &spec.magazine_base, &reference] {
         let s = short(r);
         if !s.is_empty() && r.contains("://") && !cache_dir().join(format!("{s}.json")).is_file() {
             want.push(r.trim().to_string());
@@ -368,13 +501,25 @@ pub fn fetch_missing(spec: &GunSpec) {
             }
         }
     }
+    fetch_missing_refs(want, poses);
+}
+
+/// Fetches these items (extref://...) and poses if they aren't cached, each at most once per session.
+pub fn fetch_missing_refs(mut want: Vec<String>, mut poses: Vec<String>) {
+    want.retain(|r| {
+        let s = short(r);
+        !s.is_empty() && r.contains("://") && !cache_dir().join(format!("{s}.json")).is_file()
+    });
+    if matches!(fetch_state(), Fetch::Running(_)) {
+        return;
+    }
     let mut asked = ASKED.lock().unwrap();
     want.retain(|w| !asked.contains(w));
     poses.retain(|w| !asked.contains(w));
     if want.is_empty() && poses.is_empty() {
         return;
     }
-    if config().pack.trim().is_empty() {
+    if !std::path::Path::new(config().pack.trim()).is_file() {
         return; // not set up: the panel says how
     }
     asked.extend(want.iter().cloned());
@@ -470,7 +615,7 @@ pub fn grip_pose(spec: &GunSpec, p: Point, hp: &HandPose) -> Option<Arc<PoseData
     pose(base_grip(&info, p)?.pose.as_deref()?)
 }
 
-fn shows_left(p: Point, hp: &HandPose) -> bool {
+pub fn shows_left(p: Point, hp: &HandPose) -> bool {
     match hp.hand.as_str() {
         "left" => true,
         "right" => false,
@@ -614,15 +759,46 @@ pub fn between(rest: (Vec3, Quat), moved: (Vec3, Quat), t: f32, part: (Vec3, Qua
     (rp + rq * np, (rq * nq).normalize())
 }
 
+/// A posed hand at a grip (cm, map space): the game's own glove skinned to the pose when the
+/// gloves were read from the game files, else a stick hand.
+#[allow(clippy::too_many_arguments)]
+pub fn hand_overlay(pose: &PoseData, hp: &HandPose, left: bool, at: Vec3, rot: Quat, tag: &str, pr: &ViewPrefs, map: &Map, models: &mut ModelCache) -> Option<Arc<WorldMesh>> {
+    let glove = crate::maker_ref::glove_for(&pr.glove, left && has_own_left(pose));
+    let key = format!("hand|{}|{}|{:?}|{}|{}|{}", pose.name, xf_key(at, rot), hp.curl, left, tag, glove.as_ref().map(|g| g.file.as_str()).unwrap_or("-"));
+    let color = if tag == "grip_main" { [236, 178, 140] } else if tag == "grip_support" { [140, 190, 236] } else { [150, 220, 150] };
+    cached(key, || {
+        let (mut bones, mirror) = hand_bones(pose, hp.curl, left);
+        let (verts, faces, color) = match &glove {
+            Some(g) => {
+                g.fix_palm(&mut bones);
+                let (v, f) = g.skin(&bones, at, rot, mirror);
+                (v, f, g.color)
+            }
+            None => {
+                let (v, f) = hand_mesh(&bones, at, rot, mirror);
+                (v, f, color)
+            }
+        };
+        let mut h = Object::new(Kind::Mesh { verts, faces }, Vec3::ZERO, color, Material::SmoothPlastic);
+        h.transparency = 0.08;
+        h.collide = false;
+        Some(world_mesh(&h, &map.textures, models))
+    })
+}
+
+fn has_own_left(p: &PoseData) -> bool {
+    matches!((&p.left_pos, &p.left_rot), (Some(a), Some(b)) if a.len() >= 26 && b.len() >= 26)
+}
+
 /// Every overlay mesh for a gun map (empty if the map isn't a gun).
 /// Hands show only on selected grip points.
 pub fn overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> Vec<Arc<WorldMesh>> {
     let Some(spec) = map.gun.as_ref() else { return Vec::new() };
     let pr = prefs();
     let mut out = Vec::new();
-    // the base gun, where the game has it (the gun's origin is the base gun's)
+    // the base gun (or the picked reference), where the game has it (the gun's origin is the base gun's)
     if pr.show_gun {
-        if let Some(info) = info(&spec.base) {
+        if let Some(info) = info(pr.reference_or(&spec.base)) {
             let file = cache_dir().join(&info.model);
             let key = format!("gun|{}|{:.2}", file.display(), pr.gun_alpha);
             if let Some(w) = cached(key, || reference_mesh(&file, Vec3::ZERO, Quat::IDENTITY, pr.gun_alpha, &map.textures, models)) {
@@ -646,23 +822,11 @@ pub fn overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> Vec<Ar
         for t in spec.points.iter().filter(|t| t.point.is_grip() && selection.contains(&t.object)) {
             let Some(o) = map.get(t.object).filter(|o| !o.hidden) else { continue };
             let hp = t.pose.clone().unwrap_or_default();
-            let Some(pose) = grip_pose(spec, t.point, &hp) else { continue };
+            // a pose hovered in the pose menu shows on the selected grip as a preview
+            let hovered = crate::maker_ref::hover_pose().and_then(|n| pose(&n));
+            let Some(pose) = hovered.or_else(|| grip_pose(spec, t.point, &hp)) else { continue };
             let left = shows_left(t.point, &hp);
-            let key = format!("hand|{}|{}|{:?}|{}|{}", pose.name, xf_key(o.pos, o.rotation()), hp.curl, left, t.point.key());
-            let color = match t.point {
-                Point::GripMain => [236, 178, 140],
-                Point::GripSupport => [140, 190, 236],
-                _ => [150, 220, 150],
-            };
-            let w = cached(key, || {
-                let (bones, mirror) = hand_bones(&pose, hp.curl, left);
-                let (verts, faces) = hand_mesh(&bones, o.pos, o.rotation(), mirror);
-                let mut h = Object::new(Kind::Mesh { verts, faces }, Vec3::ZERO, color, Material::SmoothPlastic);
-                h.transparency = 0.12;
-                h.collide = false;
-                Some(world_mesh(&h, &map.textures, models))
-            });
-            if let Some(w) = w {
+            if let Some(w) = hand_overlay(&pose, &hp, left, o.pos, o.rotation(), t.point.key(), &pr, map, models) {
                 out.push(w);
             }
         }
@@ -743,6 +907,89 @@ pub fn fit_to_game(map: &mut crate::map::Map) -> Result<String, String> {
 }
 
 
+/// "Start from this gun's layout": puts (or adds) every point the reference gun has where the game has
+/// it: grips (with the game's poses), muzzle, ejection port, stock, magazine well and travel, charging
+/// handle travel and the attachment mounts. Your parts don't move. Returns what was placed.
+pub fn start_from_layout(map: &mut crate::map::Map) -> Result<String, String> {
+    let mut spec: GunSpec = map.gun.clone().ok_or("not a gun")?;
+    let pr = prefs();
+    let reference = pr.reference_or(&spec.base).to_string();
+    let info = info(&reference).ok_or("Load that gun from your game files first")?;
+    let same_as_base = short(&reference) == short(&spec.base);
+    let m = |p: [f32; 3]| Vec3::from(p) * 100.0;
+    let q = |r: [f32; 4]| Quat::from_array(r).normalize();
+    let mut placed: Vec<&str> = Vec::new();
+    let mut put = |map: &mut crate::map::Map, spec: &mut GunSpec, p: Point, pos: Vec3, rot: Quat| {
+        match spec.point_object(map, p) {
+            Some(id) => {
+                if let Some(o) = map.get_mut(id) {
+                    o.pos = pos;
+                    o.set_rotation(rot);
+                }
+            }
+            None => {
+                crate::gun_maker::add_point(map, spec, p, pos, rot);
+            }
+        }
+        placed.push(p.label());
+    };
+    for p in [Point::GripMain, Point::GripSupport, Point::GripSlide] {
+        let Some(g) = base_grip(&info, p) else { continue };
+        if p != Point::GripMain && std::ptr::eq(g, base_grip(&info, Point::GripMain).unwrap_or(g)) && info.grips.len() > 1 {
+            continue; // no grab point of that kind: base_grip fell back to the first one
+        }
+        put(map, &mut spec, p, m(g.pos), q(g.rot));
+        // the game's pose for it, by name, when it isn't the base gun's own
+        if let (Some(pose), Some(id)) = (g.pose.clone(), spec.point_object(map, p)) {
+            if let Some(t) = spec.points.iter_mut().find(|t| t.object == id) {
+                let hp = t.pose.get_or_insert_with(HandPose::default);
+                hp.base = if same_as_base { String::new() } else { pose };
+            }
+        }
+    }
+    if let Some(x) = info.points.get("muzzle") {
+        put(map, &mut spec, Point::Muzzle, m(x.pos), q(x.rot));
+    }
+    if let Some(x) = info.points.get("eject").or_else(|| info.points.get("chamber")) {
+        // the chamber faces forward; casings leave to the right (glTF -X is the gun's right)
+        let rot = if info.points.contains_key("eject") { q(x.rot) } else { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) };
+        put(map, &mut spec, Point::EjectPort, m(x.pos), rot);
+    }
+    if let Some(x) = info.points.get("stock") {
+        put(map, &mut spec, Point::StockEnd, m(x.pos), q(x.rot));
+    }
+    if let Some(mw) = &info.magwell {
+        let seat = m(mw.pos);
+        let dir = Vec3::from(mw.dir).normalize_or(Vec3::Y);
+        let dist = if mw.distance > 0.0 { mw.distance * 100.0 } else { 6.0 };
+        put(map, &mut spec, Point::MagSeated, seat, q(mw.rot));
+        put(map, &mut spec, Point::MagStart, seat - dir * dist, q(mw.rot));
+        put(map, &mut spec, Point::MagEject, seat - dir * (dist + 10.0), q(mw.rot));
+    }
+    if let Some(c) = &info.charging {
+        put(map, &mut spec, Point::ChargingRest, m(c.pos), q(c.rot));
+        put(map, &mut spec, Point::ChargingBack, m(c.back), q(c.rot));
+    }
+    if info.bolt_travel > 0.0 {
+        // keep where your slide / bolt pivots are; set how far back they go
+        for (a, b) in [(Point::SlideRest, Point::SlideBack), (Point::BoltRest, Point::BoltBack)] {
+            if let Some(rest) = spec.point_object(map, a).and_then(|id| map.get(id)).map(|o| (o.pos, o.rotation())) {
+                put(map, &mut spec, b, rest.0 - Vec3::Z * info.bolt_travel * 100.0, rest.1);
+            }
+        }
+    }
+    let mounts = [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3];
+    if same_as_base {
+        for (mt, p) in info.mounts.iter().zip(mounts) {
+            put(map, &mut spec, p, m(mt.pos), q(mt.rot));
+        }
+    }
+    let n = placed.len();
+    map.gun = Some(spec);
+    let note = if !same_as_base && !info.mounts.is_empty() { " Rails are numbered by the base gun's mounts, so they weren't copied from a different gun." } else { "" };
+    Ok(format!("Started from the game's {} layout: {n} points placed (your parts didn't move; Ctrl+Z undoes it).{note}", info.name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -822,6 +1069,47 @@ mod tests {
             let px = rr.finished_pixels(None);
             let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px).unwrap();
             img.save(std::env::temp_dir().join(format!("anvil_gunref_{name}.png"))).unwrap();
+        }
+    }
+
+    /// The M4 template after "Start from this gun's layout", gloves on every grip (needs the local cache).
+    /// `cargo test --release render_m4_layout -- --ignored`; pictures go to %TEMP%\anvil_m4_*.png.
+    #[test]
+    #[ignore]
+    fn render_m4_layout() {
+        use crate::view3d::{Camera, RenderOpts, Renderer};
+        let mut map = crate::gun_maker::template_map("m4");
+        if info(&map.gun.as_ref().unwrap().base).is_none() {
+            return;
+        }
+        println!("{}", start_from_layout(&mut map).unwrap());
+        let spec = map.gun.clone().unwrap();
+        for t in &spec.points {
+            if let Some(o) = map.get(t.object) {
+                println!("{:<14} {:?}", t.point.key(), o.pos);
+            }
+        }
+        for i in crate::gun_maker_ui::gun_issues(&map, &spec) {
+            println!("{} {}", if i.error { "ERROR" } else { "warn " }, i.text);
+        }
+        let mut models = ModelCache::default();
+        let mut scene = crate::mesh::build_scene(&map, &mut models);
+        let grips: Vec<u64> = spec.points.iter().filter(|t| t.point.is_grip()).map(|t| t.object).collect();
+        scene.extend(overlays(&map, &mut models, &grips));
+        assert!(scene.len() > 3);
+        let mut tex = crate::texture::TexCache::default();
+        for (name, eye, at) in [("side", Vec3::new(-80.0, 5.0, 0.0), Vec3::new(0.0, -3.0, 0.0)), ("3q", Vec3::new(-50.0, 25.0, 55.0), Vec3::new(0.0, -3.0, 0.0))] {
+            let ctx = eframe::egui::Context::default();
+            let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(900.0, 600.0));
+            let cam = Camera::looking_at(eye, at);
+            let lighting = crate::lighting::preset(2, crate::lighting::sun_dir(40.0, 50.0), false, 1000.0, true);
+            let opts = RenderOpts { fov: 50.0, grid: 1.0, plane_y: -40.0, show_grid: false, outlines: false, bg: [140, 170, 210], scale: 1.0, filter: true, lighting };
+            let mut rr = Renderer::default();
+            rr.render(&ctx, rect, &cam, &opts, &scene, &[], &std::collections::HashMap::new(), &mut tex);
+            let (pw, ph, _) = rr.pixels();
+            let px = rr.finished_pixels(None);
+            let img = image::RgbaImage::from_raw(pw as u32, ph as u32, px).unwrap();
+            img.save(std::env::temp_dir().join(format!("anvil_m4_{name}.png"))).unwrap();
         }
     }
 

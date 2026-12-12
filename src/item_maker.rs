@@ -205,6 +205,23 @@ impl Point {
         matches!(self, Point::GripMain | Point::GripSupport)
     }
 
+    /// A short code drawn on the point's label in the 3D view.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Point::GripMain => "G1",
+            Point::GripSupport => "G2",
+            Point::Pocket => "PK",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            Point::GripMain => "Where the hand holds the item. The hand shows here in the game pose it will use: the arrow runs along the fingers' wrap (toward the business end), the fin is the back of the hand. Required.",
+            Point::GripSupport => "A second place to hold it (two-handed tools). Optional.",
+            Point::Pocket => "Where and how the item sits in a pocket or slot: the arrow points the way the item goes in. Optional (the item's centre is used).",
+        }
+    }
+
     pub fn color(self) -> [u8; 3] {
         match self {
             Point::GripMain | Point::GripSupport => [255, 170, 60],
