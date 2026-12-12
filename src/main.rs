@@ -33,6 +33,7 @@ mod gltf;
 mod gun_maker;
 mod gun_maker_ui;
 mod gun_ref;
+mod gun_settings_ui;
 mod maker_ref;
 mod item_maker;
 mod item_maker_ui;
@@ -153,13 +154,18 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
-    // `anvil.exe --export-gun <gun.anvil | glock19 | m4 ...> <out.mustard>`: a Gun Maker item pack, no window
+    // `anvil.exe --export-gun <gun.anvil | reskin:extref://... > <out.mustard>`: a Gun Maker item pack, no window
     if let Some(i) = args.iter().position(|a| a == "--export-gun") {
         let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
-            eprintln!("usage: anvil --export-gun <gun.anvil | template> <out.mustard>");
+            eprintln!("usage: anvil --export-gun <gun.anvil | reskin:extref://...> <out.mustard>");
             std::process::exit(2);
         };
-        let m = if gun_maker::TEMPLATES.iter().any(|(k, _)| k == src) { Ok(gun_maker::template_map(src)) } else { map::Map::load(std::path::Path::new(src)) };
+        let m = if std::path::Path::new(src).is_file() {
+            map::Map::load(std::path::Path::new(src))
+        } else {
+            let (kind, reskin, base) = gun_maker::parse_start(src);
+            Ok(gun_maker::new_gun(base, kind, reskin))
+        };
         match m.and_then(|m| gun_maker::export(&m, &mut mesh::ModelCache::default(), std::path::Path::new(dst))) {
             Ok(msg) => println!("{msg}"),
             Err(e) => {

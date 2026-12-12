@@ -223,92 +223,353 @@ class Game:
 # ------------------------------------------------------------------ prefab walk
 
 
+def euler_q(e):
+    """Unity Quaternion.Euler(x, y, z) (degrees; applied z, then x, then y)."""
+    def axis(ax, deg):
+        h = math.radians(deg) / 2
+        s = math.sin(h)
+        return (ax[0] * s, ax[1] * s, ax[2] * s, math.cos(h))
+    qx, qy, qz = axis((1, 0, 0), e[0]), axis((0, 1, 0), e[1]), axis((0, 0, 1), e[2])
+    return qmul(qy, qmul(qx, qz))
+
+
+def look_q(fwd, up=(0.0, 1.0, 0.0)):
+    """Unity Quaternion.LookRotation(fwd, up)."""
+    def norm(v):
+        n = math.sqrt(sum(c * c for c in v)) or 1.0
+        return tuple(c / n for c in v)
+
+    def cross(a, b):
+        return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    f = norm(fwd)
+    r = cross(up, f)
+    if sum(c * c for c in r) < 1e-10:
+        r = cross((0.0, 0.0, 1.0) if abs(f[1]) > 0.9 else (0.0, 1.0, 0.0), f)
+    r = norm(r)
+    u = cross(f, r)
+    m00, m01, m02 = r[0], u[0], f[0]
+    m10, m11, m12 = r[1], u[1], f[1]
+    m20, m21, m22 = r[2], u[2], f[2]
+    tr = m00 + m11 + m22
+    if tr > 0:
+        s = math.sqrt(tr + 1.0) * 2
+        return ((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s)
+    if m00 > m11 and m00 > m22:
+        s = math.sqrt(1.0 + m00 - m11 - m22) * 2
+        return (0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s)
+    if m11 > m22:
+        s = math.sqrt(1.0 + m11 - m00 - m22) * 2
+        return ((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s)
+    s = math.sqrt(1.0 + m22 - m00 - m11) * 2
+    return ((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s)
+
+
+def ref_id(v):
+    return (v or {}).get("_refId", "") if isinstance(v, dict) else ""
+
+
+# FireControlGroup.SelectorPositionType, in the game's enum order (H3VR2Lib's "fireModes" names)
+FIRE_MODES = ["Safe", "Fire", "SemiAuto", "FullAuto", "Burst"]
+
+
 class Walk:
+    """
+    One prefab, in the item root's space: the root's own transform is the origin (the game places an item by its
+    root; 64 prefabs, mostly magazines and rounds, have their root saved somewhere else, which shifted them metres
+    off before). Inactive objects are walked too, because the game's GetComponentsInChildren(true) counts their
+    grab points and mounts and H3VR2Lib numbers them the same way; only active renderers are drawn.
+    """
+
     def __init__(self, g: Game):
         self.g = g
-        self.meshes = []  # (name, Xf, mesh obj, [material obj])
-        self.grabs = []  # (name, Xf, mainPose pptr, src obj)
+        self.meshes = []  # (name, Xf, mesh obj, [material obj], path)
+        self.renderers = []  # (path, name, [material obj])
+        self.grabs = []  # (name, Xf, mainPose pptr, src obj, path, active)
         self.points = {}
-        self.magwell = None
-        self.mounts = []  # (name, Xf, mount type refId, rail length m)
-        self.charging = None  # (Xf, travel vector in its space)
+        self.magwell = None  # (Xf, typetree, component)
+        self.mounts = []  # (name, Xf, mount type refId, rail length m, shape, path)
+        self.charging = None  # (Xf, travel vector in its space, transform path_id, audio refId)
         self.bolt_travel = 0.0
         self.firearm = False
+        self.tr = {}  # Transform path_id -> (Xf, parent Xf, path)
+        self.handles = set()  # Transform path_ids holding a CyclicBoltHandle
+        self.slf = None  # (component, typetree, class): the firearm
+        self.recoil = None
+        self.magazine = None  # (component, typetree)
+        self.attachment = None  # (component, typetree, Xf)
+        self.paths = {}  # "slide" / "bolt_carrier" -> hierarchy path
+        self.slide_is_handle = False
+        self.fire_modes = []
+        self.burst = 0
 
-    def go(self, go_obj, parent: Xf, path: str):
+    def go(self, go_obj, parent: Xf, path: str, active: bool = True, root: bool = True):
         g = self.g
         t = go_obj.read_typetree()
         name = t.get("m_Name", "")
-        if not t.get("m_IsActive", 1):
-            return
+        active = active and bool(t.get("m_IsActive", 1))
         comps = [g.follow(go_obj, c["component"]) for c in t.get("m_Component", [])]
         comps = [c for c in comps if c is not None]
         tr = next((c for c in comps if c.type.name in ("Transform", "RectTransform")), None)
         if tr is None:
             return
         tt = tr.read_typetree()
-        here = parent.then(Xf(v3(tt["m_LocalPosition"]), q4(tt["m_LocalRotation"]), v3(tt["m_LocalScale"])))
+        local = Xf() if root else Xf(v3(tt["m_LocalPosition"]), q4(tt["m_LocalRotation"]), v3(tt["m_LocalScale"]))
+        here = parent.then(local)
+        rel = "" if root else (f"{path}/{name}" if path else name)
+        self.tr[tr.path_id] = (here, parent, rel)
         mf = next((c for c in comps if c.type.name == "MeshFilter"), None)
         mr = next((c for c in comps if c.type.name == "MeshRenderer"), None)
         smr = next((c for c in comps if c.type.name == "SkinnedMeshRenderer"), None)
         if mf is not None and mr is not None:
             mrt = mr.read_typetree()
-            if mrt.get("m_Enabled", 1):
+            if mrt.get("m_Enabled", 1) and active:
                 mesh = g.follow(mf, mf.read_typetree()["m_Mesh"])
                 mats = [g.follow(mr, m) for m in mrt.get("m_Materials", [])]
                 if mesh is not None:
-                    self.meshes.append((name, here, mesh, mats))
+                    self.meshes.append((name, here, mesh, mats, rel))
+                    self.renderers.append((rel, name, mats))
         elif smr is not None:
             # skinned (hands, sosigs): the mesh as modelled (its bind pose), at the renderer
             st = smr.read_typetree()
-            if st.get("m_Enabled", 1):
+            if st.get("m_Enabled", 1) and active:
                 mesh = g.follow(smr, st["m_Mesh"])
                 mats = [g.follow(smr, m) for m in st.get("m_Materials", [])]
                 if mesh is not None:
-                    self.meshes.append((name, here, mesh, mats))
+                    self.meshes.append((name, here, mesh, mats, rel))
+                    self.renderers.append((rel, name, mats))
         for c in comps:
             if c.type.name != "MonoBehaviour":
                 continue
             ct = c.read_typetree()
             cls = g.script(c, ct)
             if cls == "GrabPoint":
-                self.grabs.append((name, here, ct.get("mainPose"), c, path))
-            elif cls == "MagazineWell":
-                self.magwell = (here, ct)
+                self.grabs.append((name, here, ct.get("mainPose"), c, rel, active))
+            elif cls == "MagazineWell" and self.magwell is None:
+                self.magwell = (here, ct, c)
             elif cls == "FirearmStock":
                 sp = ct.get("_stockPoint") or {}
                 if "localPosition" in sp:
-                    self.points["stock"] = here.then(Xf(v3(sp["localPosition"]), q4(sp["localRotation"])))
+                    self.points.setdefault("stock", here.then(Xf(v3(sp["localPosition"]), q4(sp["localRotation"]))))
             elif cls == "AttachmentMount":
-                for m in ct.get("mounts", [])[:1]:
+                # every entry is one mount in the game's list (H3VR2Lib numbers mount_N the same way)
+                for m in ct.get("mounts", []):
                     pt = m.get("Point") or {}
                     xf = here.then(Xf(v3(pt["localPosition"]), q4(pt["localRotation"]))) if "localPosition" in pt else here
-                    self.mounts.append((name, xf, (m.get("_mountType") or {}).get("_refId", ""), float(m.get("_railLength", 0.0))))
-            elif cls == "CyclicBoltHandle" and self.charging is None:
-                fp = ((ct.get("boltHandleTransform") or {}).get("finalPose") or {}).get("position")
-                travel = v3(fp) if fp else (0.0, 0.0, 0.0)
-                if not any(travel):
-                    d = ct.get("cycleDirection") or {"x": 0, "y": 0, "z": -1}
-                    n = float(ct.get("maxPullLength") or 0.0)
-                    travel = tuple(c * n for c in v3(d))
-                self.charging = (here, travel)
+                    self.mounts.append((name, xf, ref_id(m.get("_mountType")), float(m.get("_railLength", 0.0)), int(m.get("_shape", 0)), rel))
+            elif cls == "CyclicBoltHandle":
+                self.handles.add(tr.path_id)
+                if self.charging is None:
+                    fp = ((ct.get("boltHandleTransform") or {}).get("finalPose") or {}).get("position")
+                    travel = v3(fp) if fp else (0.0, 0.0, 0.0)
+                    if not any(travel):
+                        d = ct.get("cycleDirection") or {"x": 0, "y": 0, "z": -1}
+                        n = float(ct.get("maxPullLength") or 0.0)
+                        travel = tuple(c * n for c in v3(d))
+                    self.charging = (here, travel, tr.path_id, ref_id(ct.get("audioChargingHandle")))
+            elif cls == "Recoil":
+                self.recoil = ct
+            elif cls == "Magazine" and self.magazine is None:
+                self.magazine = (c, ct)
+            elif cls in ("Attachment", "BayonetAttachment", "LaserAttachment") and self.attachment is None:
+                self.attachment = (c, ct, here)
             elif cls in ("SelfLoadingFirearm", "Firearm") or cls.endswith("Firearm"):
                 self.firearm = True
+                if self.slf is None:
+                    self.slf = (c, ct, cls)
                 b = (ct.get("bolts") or {}).get("singleBolt") or {}
                 if b.get("cycleLength"):
                     self.bolt_travel = float(b["cycleLength"])
         low = name.lower()
         if re.fullmatch(r"_?muzzle(transform|point)?", low):
-            self.points["muzzle"] = here
+            self.points.setdefault("muzzle", here)
         elif re.fullmatch(r"_?(chamber|ejectionport|ejectport|eject)", low):
-            self.points["eject" if "eject" in low else "chamber"] = here
+            self.points.setdefault("eject" if "eject" in low else "chamber", here)
+        elif "sling" in low and "trigger" not in low:
+            self.points.setdefault("sling", here)
+        elif re.fullmatch(r".*(thumbsafety|safetycatch|safety)", low):
+            self.points.setdefault("safety", here)
         for ch in tt.get("m_Children", []):
             cto = g.follow(tr, ch)
             if cto is None:
                 continue
             cgo = g.follow(cto, cto.read_typetree()["m_GameObject"])
             if cgo is not None:
-                self.go(cgo, here, f"{path}/{name}")
+                self.go(cgo, here, rel, active, False)
+
+    # -------------------------------------------------- after the walk: the transforms the components move
+
+    def at(self, src, pptr):
+        """(Xf, parent Xf, path) of the Transform (or GameObject) a component field points at, or None."""
+        if not pptr or not isinstance(pptr, dict) or not pptr.get("m_PathID"):
+            return None
+        o = self.g.follow(src, pptr)
+        if o is None:
+            return None
+        if o.type.name == "GameObject":
+            for c in o.read_typetree().get("m_Component", []):
+                co = self.g.follow(o, c["component"])
+                if co is not None and co.type.name in ("Transform", "RectTransform"):
+                    return self.tr.get(co.path_id)
+            return None
+        return self.tr.get(o.path_id)
+
+    @staticmethod
+    def moved(t, motion_type, end):
+        """A firearm module's animated transform at its other end: motionType 0 turns (Euler degrees), 1 moves.
+        Read as an offset from the rest pose: the game's parts rest at an identity local pose (G17, M4), where an
+        absolute end and a relative one are the same."""
+        here, parent, _ = t
+        if motion_type == 0:
+            return Xf(here.p, qmul(here.r, euler_q(end)), here.s)
+        d = qrot(parent.r, end)
+        return Xf((here.p[0] + d[0], here.p[1] + d[1], here.p[2] + d[2]), here.r, here.s)
+
+    def finish(self):
+        """Muzzle, chamber, ejection, slide / bolt travel, trigger, hammer, selector, mag catch and bolt catch from
+        the firearm's own fields (the very transforms the game moves), over the name guesses."""
+        if self.slf is None:
+            return
+        c, ct, _ = self.slf
+        barrels = ct.get("barrels") or {}
+        barrel = barrels.get("singleBarrel") or {}
+        if barrels.get("hasMultipleBarrels") and barrels.get("multiBarrels"):
+            barrel = barrels["multiBarrels"][0]
+        m = self.at(c, barrel.get("muzzle"))
+        if m:
+            self.points["muzzle"] = m[0]
+        ch = self.at(c, (barrel.get("chamber") or {}).get("transform"))
+        if ch:
+            self.points["chamber"] = ch[0]
+        bolts = ct.get("bolts") or {}
+        bolt = bolts.get("singleBolt") or {}
+        if bolts.get("hasMultipleBolts") and bolts.get("multiBolts"):
+            bolt = bolts["multiBolts"][0]
+        # casings: from the chamber along the breech's fixed ejection direction (gun space)
+        br = (bolt.get("breeches") or {}).get("singleBreech") or {}
+        ed = br.get("fixedEjectionDirection")
+        if "eject" not in self.points and ch and ed:
+            d = v3(ed)
+            if any(abs(x) > 1e-6 for x in d):
+                self.points["eject"] = Xf(ch[0].p, look_q(d))
+        # the slide / bolt carrier the bolt animates, and how far back it goes
+        cyc = float(bolt.get("cycleLength") or 0.0)
+        for key, field in (("slide", "animTransform"), ("bolt_carrier", "boltAnimTransform")):
+            at = bolt.get(field) or {}
+            t = self.at(c, at.get("transform"))
+            if not t:
+                continue
+            here, parent, path = t
+            fp = (at.get("finalPose") or {}).get("position")
+            end = v3(fp) if fp else (0.0, 0.0, 0.0)
+            if any(abs(x) > 1e-6 for x in end):
+                # an absolute local pose or an offset: whichever is the cycle length away (as H3VR2Lib reads it)
+                inv = (-parent.r[0], -parent.r[1], -parent.r[2], parent.r[3])
+                now = qrot(inv, (here.p[0] - parent.p[0], here.p[1] - parent.p[1], here.p[2] - parent.p[2]))
+                absd = math.dist(end, now)
+                reld = math.sqrt(sum(x * x for x in end))
+                relative = abs(reld - cyc) < abs(absd - cyc) if cyc > 0 else absd < 1e-5
+                off = end if relative else tuple(end[i] - now[i] for i in range(3))
+            else:
+                off = (0.0, 0.0, -cyc)
+            d = qrot(parent.r, off)
+            self.points[f"{key}_rest"] = here
+            self.points[f"{key}_back"] = Xf((here.p[0] + d[0], here.p[1] + d[1], here.p[2] + d[2]), here.r)
+            self.paths[key] = path
+            # a pistol's slide is its own handle; a rifle's carrier is worked by a separate charging handle
+            to = self.g.follow(c, at.get("transform"))
+            if key == "slide" and to is not None and to.path_id in self.handles:
+                self.slide_is_handle = True
+        fcg = ct.get("fireControlGroup") or {}
+        for key, part in (("trigger", fcg.get("trigger") or {}), ("hammer", fcg.get("hammer") or {})):
+            ts = part.get("transforms") or []
+            if not ts:
+                continue
+            t = self.at(c, ts[0].get("transform"))
+            if not t:
+                continue
+            self.points[f"{key}_rest"] = t[0]
+            self.points[f"{key}_moved"] = self.moved(t, int(ts[0].get("motionType", 0)), v3(ts[0].get("motionEnd") or {"x": 0, "y": 0, "z": 0}))
+        sels = (fcg.get("selectors") or {}).get("selectors") or []
+        if sels:
+            self.fire_modes = [int(x.get("type", 0)) for x in sels[0].get("selectorPositions") or []]
+            self.burst = max([int(x.get("burstShots", 0)) for x in sels[0].get("selectorPositions") or []] or [0])
+            st = sels[0].get("selectorTransforms") or []
+            if st:
+                t = self.at(c, st[0].get("transform"))
+                poss = st[0].get("selectorPositions") or []
+                if t and poss:
+                    mt = int(st[0].get("motionType", 0))
+                    self.points["selector_first"] = self.moved(t, mt, v3(poss[0]))
+                    self.points["selector_last"] = self.moved(t, mt, v3(poss[-1]))
+        if self.magwell:
+            mc = (self.magwell[1].get("_magCatch") or {}).get("animationTransforms") or []
+            if mc:
+                t = self.at(self.magwell[2], mc[0].get("transform"))
+                if t:
+                    self.points["mag_release"] = t[0]
+        bc = ct.get("boltCatches") or []
+        if bc and (bc[0].get("animationTransforms") or []):
+            t = self.at(c, bc[0]["animationTransforms"][0].get("transform"))
+            if t:
+                self.points["bolt_catch"] = t[0]
+
+    def settings(self):
+        """The base item's own numbers and sounds (what the Maker shows next to each setting)."""
+        s = {}
+        if self.slf is not None:
+            c, ct, cls = self.slf
+            s["class"] = cls
+            barrels = ct.get("barrels") or {}
+            barrel = barrels.get("singleBarrel") or {}
+            if barrels.get("hasMultipleBarrels") and barrels.get("multiBarrels"):
+                barrel = barrels["multiBarrels"][0]
+            chamber = barrel.get("chamber") or {}
+            bolts = ct.get("bolts") or {}
+            bolt = bolts.get("singleBolt") or {}
+            fcg = ct.get("fireControlGroup") or {}
+            audio = {"shot": ref_id(ct.get("audio_shot")), "bolt": ref_id(bolt.get("boltAudio")), "chamber": ref_id(chamber.get("audio")),
+                     "trigger": ref_id(fcg.get("triggerAudio")), "hammer": ref_id(fcg.get("hammerAudio")), "selector": ref_id(fcg.get("selectorAudio"))}
+            if self.charging:
+                audio["charging"] = self.charging[3]
+            s["audio"] = {k: v for k, v in audio.items() if v}
+            s["rounds"] = [ref_id(r) for r in chamber.get("compatibleRoundTypes") or [] if ref_id(r)]
+            if barrel.get("barrelLengthMillimeter") is not None:
+                s["barrelLength"] = float(barrel.get("barrelLengthMillimeter") or 0.0)
+                s["inaccuracy"] = float(barrel.get("inaccuracyMOA") or 0.0)
+                s["canBeSuppressed"] = bool(barrel.get("canBeSuppressed", 1))
+            if bolt:
+                s["cycleLength"] = float(bolt.get("cycleLength") or 0.0)
+                s["boltMass"] = float(bolt.get("mass") or 0.0)
+                s["spring"] = float((bolt.get("mainSpring") or {}).get("springConstant") or 0.0)
+            if fcg:
+                s["doubleAction"] = bool(fcg.get("isDoubleAction", 0))
+                s["hammerDropTime"] = float((fcg.get("hammer") or {}).get("dropTime") or 0.0)
+            if self.fire_modes:
+                s["fireModes"] = [FIRE_MODES[i] if 0 <= i < len(FIRE_MODES) else str(i) for i in self.fire_modes]
+                s["burstShots"] = self.burst
+        if self.recoil is not None:
+            s["recoil"] = float(self.recoil.get("recoilFactor") or 1.0)
+        if self.magwell:
+            s["magazines"] = [ref_id(r) for r in self.magwell[1].get("_compatibleContainerTypes") or [] if ref_id(r)]
+        if self.magazine is not None:
+            _, mt = self.magazine
+            rcs = mt.get("_roundContainers") or []
+            rc = rcs[0] if rcs else {}
+            s["capacity"] = int(rc.get("Capacity") or 0)
+            s["rounds"] = [ref_id(r) for r in rc.get("CompatibleRoundTypes") or [] if ref_id(r)]
+            s["audio"] = {k: v for k, v in {"magazine": ref_id(mt.get("magazineAudio"))}.items() if v}
+        if self.attachment is not None:
+            _, at, here = self.attachment
+            aps = []
+            for ap in at.get("AttachPoints") or []:
+                pt = ap.get("Point") or {}
+                xf = here.then(Xf(v3(pt["localPosition"]), q4(pt["localRotation"]))) if "localPosition" in pt else here
+                aps.append((xf, {"shape": int(ap.get("Shape", 0)), "mounts": [ref_id(r) for r in ap.get("CompatibleMounts") or [] if ref_id(r)]}))
+            s["attach"] = [{**pose_xf(xf), **d} for xf, d in aps]
+            if aps:
+                self.points["attach_point"] = aps[0][0]
+            s["attachmentType"] = int(at.get("_attachmentType", 0))
+        return s
 
 
 # ------------------------------------------------------------------ glb writer
@@ -394,7 +655,7 @@ def write_glb(path, walk: Walk, g: Game):
         mat_index[key] = len(materials) - 1
         return mat_index[key]
 
-    for name, xf, mesh_obj, mats in walk.meshes:
+    for name, xf, mesh_obj, mats, rpath in walk.meshes:
         try:
             verts, norms, uvs, subs = mesh_arrays(mesh_obj)
         except Exception as e:  # unreadable mesh: skip it
@@ -422,7 +683,7 @@ def write_glb(path, walk: Walk, g: Game):
             prims.append(prim)
         if prims:
             meshes.append({"name": name, "primitives": prims})
-            nodes.append({"name": name, "mesh": len(meshes) - 1})
+            nodes.append({"name": name, "mesh": len(meshes) - 1, "extras": {"path": rpath}})
     while len(bin_) % 4:
         bin_.append(0)
     doc = {
@@ -458,16 +719,62 @@ def pose_xf(xf: Xf):
     return {"pos": gl_p(xf.p), "rot": gl_q(xf.r)}
 
 
-def export_item(g: Game, ref: str, out: str):
+def texture_file(g: Game, mobj, folder: str, max_px: int = 2048):
+    """The material's base colour texture saved as a PNG in the local cache (to paint a reskin over), or None.
+    Read from the user's own game files for local editing only; never part of a pack."""
+    if mobj is None:
+        return None
+    try:
+        props = mobj.read_typetree().get("m_SavedProperties", {})
+    except Exception:
+        return None
+    for k, v in props.get("m_TexEnvs", []):
+        if k not in ("_BaseMap", "_MainTex", "_BaseColorMap", "_Albedo"):
+            continue
+        tex = g.follow(mobj, v["m_Texture"])
+        if tex is None:
+            continue
+        try:
+            tname = tex.read_typetree().get("m_Name", "")
+        except Exception:
+            tname = ""
+        fname = safe(tname or f"tex{tex.path_id}") + ".png"
+        path = os.path.join(folder, fname)
+        if not os.path.isfile(path):
+            try:
+                img = tex.read().image
+                img.thumbnail((max_px, max_px))
+                os.makedirs(folder, exist_ok=True)
+                img.convert("RGBA").save(path, "PNG")
+            except Exception:
+                continue
+        return fname
+    return None
+
+
+def material_name(m):
+    if m is None:
+        return ""
+    try:
+        return m.read_typetree().get("m_Name", "")
+    except Exception:
+        return ""
+
+
+def export_item(g: Game, ref: str, out: str, textures: bool = True):
     name = ref.rsplit("/", 1)[-1]
     root = g.prefab_of(ref)
     w = Walk(g)
     w.go(root, Xf(), "")
+    w.finish()
+    settings = w.settings()
     write_glb(os.path.join(out, f"{safe(name)}.glb"), w, g)
     os.makedirs(os.path.join(out, "poses"), exist_ok=True)
     grips = []
-    for gname, xf, main, src, path in w.grabs:
+    for gname, xf, main, src, path, active in w.grabs:
         entry = {"name": gname, "path": path, **pose_xf(xf)}
+        if not active:
+            entry["active"] = False
         if main:
             po = g.follow(src, main)
             if po is not None:
@@ -478,14 +785,28 @@ def export_item(g: Game, ref: str, out: str):
                         json.dump(p, f)
         grips.append(entry)
     info = {"ref": ref, "name": name, "space": "gltf", "units": "meters", "model": f"{safe(name)}.glb", "grips": grips, "points": {k: pose_xf(v) for k, v in w.points.items()}}
+    info["format"] = 2  # root-relative; points from the components' own transforms
     info["firearm"] = w.firearm
-    info["mounts"] = [{"name": n, **pose_xf(xf), "type": t, "length": ln} for n, xf, t, ln in w.mounts]
+    info["mounts"] = [{"name": n, **pose_xf(xf), "type": t, "length": ln, "shape": sh, "path": pa} for n, xf, t, ln, sh, pa in w.mounts]
     if w.charging:
-        xf, travel = w.charging
+        xf, travel = w.charging[0], w.charging[1]
         end = xf.then(Xf(travel))
         info["charging"] = {**pose_xf(xf), "back": gl_p(end.p)}
     if w.bolt_travel:
         info["bolt_travel"] = w.bolt_travel
+    info["slide_is_handle"] = w.slide_is_handle
+    info["paths"] = w.paths
+    info["settings"] = settings
+    # the parts a reskin paints: each drawn renderer (its path under the item root) and its material slots
+    tex_dir = f"{safe(name)}_tex"
+    rends = []
+    for path, rname, mats in w.renderers:
+        slots = []
+        for m in mats:
+            t = texture_file(g, m, os.path.join(out, tex_dir)) if textures else None
+            slots.append({"material": material_name(m), "texture": f"{tex_dir}/{t}" if t else None})
+        rends.append({"path": path, "name": rname, "slots": slots})
+    info["renderers"] = rends
     try:
         it = g.item_def(ref)
         if it.get("_massGrams"):
@@ -496,11 +817,11 @@ def export_item(g: Game, ref: str, out: str):
     except Exception:
         pass
     if w.magwell:
-        xf, mt = w.magwell
+        xf, mt = w.magwell[0], w.magwell[1]
         info["magwell"] = {**pose_xf(xf), "dir": gl_p(xf.dir(v3(mt.get("_linearInsertionDirection", {"x": 0, "y": 1, "z": 0})))), "distance": mt.get("_linearInsertionDistance", 0.0)}
     with open(os.path.join(out, f"{safe(name)}.json"), "w") as f:
         json.dump(info, f, indent=1)
-    print(f"{ref}: {len(w.meshes)} meshes, {len(grips)} grab points -> {safe(name)}.glb")
+    return info
 
 
 def prefab_file(key: str) -> str:
@@ -693,6 +1014,25 @@ def export_all_poses(g: Game, out: str):
         names.append(p["name"] or name)
     print(f"{len(names)} hand poses")
 
+# the game's asset lists the Maker's settings pick from (ids only: names, never the assets)
+DEF_CLASSES = {
+    "shot": "AudioProfileGunShot", "bolt": "AudioProfileGunReceiver", "magazine": "AudioProfileMagazine",
+    "chamber": "AudioProfileChamber", "trigger": "AudioProfileGunTrigger", "hammer": "AudioProfileGunHammer",
+    "selector": "AudioProfileGunSelector", "charging": "AudioProfileChargingHandle", "magRelease": "AudioProfileMagRelease",
+    "attachment": "AudioProfileAttachment", "rounds": "RoundTypeDef", "containers": "RoundContainerTypeDef",
+    "mounts": "MountTypeDef",
+}
+
+
+def list_defs(g: Game, out: str):
+    defs = {}
+    for key, cls in DEF_CLASSES.items():
+        rows = g.db.execute("SELECT DISTINCT ref_id FROM objects WHERE script_class=? AND ref_id IS NOT NULL ORDER BY name", (cls,))
+        defs[key] = [r[0] for r in rows]
+    with open(os.path.join(out, "defs.json"), "w") as f:
+        json.dump(defs, f, indent=1)
+    print("defs: " + ", ".join(f"{k} {len(v)}" for k, v in defs.items()))
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -704,6 +1044,7 @@ def main():
     ap.add_argument("--prefab", action="append", default=[])
     ap.add_argument("--list-poses", action="store_true")
     ap.add_argument("--list-prefabs", action="store_true")
+    ap.add_argument("--list-defs", action="store_true")
     ap.add_argument("--all-poses", action="store_true")
     ap.add_argument("--hands", action="store_true")
     ap.add_argument("--setup", action="store_true", help="lists, every hand pose and the hands")
@@ -713,11 +1054,13 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     g = Game(a.viewer, a.pack or default_pack())
     for r in a.ref:
-        export_item(g, r, a.out)
+        info = export_item(g, r, a.out)
+        print(f"{r}: {len(info['grips'])} grab points, {len(info['points'])} points, {len(info['mounts'])} mounts -> {info['model']}")
     for k in a.prefab:
         export_prefab(g, k, a.out)
     if a.list_prefabs:
         list_prefabs(g, a.out)
+        list_defs(g, a.out)
     for n in a.pose:
         p = g.pose_by_name(n)
         if not p:
@@ -727,6 +1070,8 @@ def main():
         with open(os.path.join(a.out, "poses", f"{safe(n)}.json"), "w") as f:
             json.dump(p, f)
         print(f"pose {n}")
+    if a.list_defs and not a.list_prefabs:
+        list_defs(g, a.out)
     if a.all_poses:
         export_all_poses(g, a.out)
     if a.list_poses:
