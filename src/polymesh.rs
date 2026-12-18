@@ -479,3 +479,169 @@ pub fn plane_cut(verts: &[Vec3], faces: &[Vec<u32>], p: Vec3, n: Vec3, split: bo
     let back_caps: Vec<Vec<u32>> = caps.iter().map(|c| c.iter().rev().copied().collect()).collect();
     (mk(front, caps, &out), mk(back, back_caps, &out))
 }
+
+/// Insets each selected face on its own by `dist` (units, in the face's
+/// plane): the face shrinks and a ring of quads joins it to its old edge.
+/// Returns, for every face afterwards, the face it came from.
+pub fn inset(verts: &mut Vec<Vec3>, faces: &mut Vec<Vec<u32>>, sel: &[usize], dist: f32) -> Vec<usize> {
+    let mut src: Vec<usize> = (0..faces.len()).collect();
+    for &f in sel {
+        let Some(face) = faces.get(f).cloned() else { continue };
+        let k = face.len();
+        if k < 3 {
+            continue;
+        }
+        let n = newell(verts, &face).normalize_or_zero();
+        let c = face_center(verts, &face);
+        let inner: Vec<u32> = (0..k)
+            .map(|i| {
+                let (p0, p, p1) = (verts[face[(i + k - 1) % k] as usize], verts[face[i] as usize], verts[face[(i + 1) % k] as usize]);
+                let in0 = n.cross((p - p0).normalize_or_zero());
+                let in1 = n.cross((p1 - p).normalize_or_zero());
+                let b = (in0 + in1).normalize_or(in0);
+                let off = (dist / b.dot(in0).max(0.25)).min((c - p).length() * 0.9);
+                verts.push(p + b * off);
+                (verts.len() - 1) as u32
+            })
+            .collect();
+        for i in 0..k {
+            let j = (i + 1) % k;
+            faces.push(vec![face[i], face[j], inner[j], inner[i]]);
+            src.push(f);
+        }
+        faces[f] = inner;
+    }
+    src
+}
+
+/// Splits every face into quads (one per corner, meeting at the face's
+/// middle). `smooth` = Catmull-Clark: the mesh rounds off as well.
+/// Returns, for every new face, the face it came from.
+pub fn subdivide(verts: &mut Vec<Vec3>, faces: &mut Vec<Vec<u32>>, smooth: bool) -> Vec<usize> {
+    let nv = verts.len();
+    let fpts: Vec<Vec3> = faces.iter().map(|f| face_center(verts, f)).collect();
+    let ef = crate::edge_loops::edge_faces(faces);
+    let mut edges: Vec<[u32; 2]> = ef.keys().copied().collect();
+    edges.sort_unstable();
+    let edge_index: HashMap<[u32; 2], u32> = edges.iter().enumerate().map(|(i, e)| (*e, (nv + faces.len() + i) as u32)).collect();
+    let epts: Vec<Vec3> = edges
+        .iter()
+        .map(|e| {
+            let mid = (verts[e[0] as usize] + verts[e[1] as usize]) * 0.5;
+            match ef[e].as_slice() {
+                [a, b] if smooth => (verts[e[0] as usize] + verts[e[1] as usize] + fpts[*a] + fpts[*b]) * 0.25,
+                _ => mid,
+            }
+        })
+        .collect();
+    let mut moved = verts.clone();
+    if smooth {
+        let mut vfaces: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for (fi, f) in faces.iter().enumerate() {
+            for &v in f {
+                vfaces[v as usize].push(fi);
+            }
+        }
+        let mut vedges: Vec<Vec<[u32; 2]>> = vec![Vec::new(); nv];
+        for e in &edges {
+            vedges[e[0] as usize].push(*e);
+            vedges[e[1] as usize].push(*e);
+        }
+        for v in 0..nv {
+            let p = verts[v];
+            let border: Vec<[u32; 2]> = vedges[v].iter().copied().filter(|e| ef[e].len() == 1).collect();
+            moved[v] = if border.len() == 2 {
+                // along the border: smoothed only by the two border neighbours
+                let other = |e: [u32; 2]| verts[if e[0] as usize == v { e[1] } else { e[0] } as usize];
+                p * 0.75 + (other(border[0]) + other(border[1])) * 0.125
+            } else if !border.is_empty() || vfaces[v].len() < 3 || vedges[v].len() != vfaces[v].len() {
+                p
+            } else {
+                let n = vfaces[v].len() as f32;
+                let q = vfaces[v].iter().map(|f| fpts[*f]).sum::<Vec3>() / n;
+                let r = vedges[v].iter().map(|e| (verts[e[0] as usize] + verts[e[1] as usize]) * 0.5).sum::<Vec3>() / vedges[v].len() as f32;
+                (q + r * 2.0 + p * (n - 3.0)) / n
+            };
+        }
+    }
+    let mut out_faces = Vec::new();
+    let mut src = Vec::new();
+    for (fi, f) in faces.iter().enumerate() {
+        let k = f.len();
+        let fp = (nv + fi) as u32;
+        for i in 0..k {
+            let (prev, cur, next) = (f[(i + k - 1) % k], f[i], f[(i + 1) % k]);
+            let e_next = edge_index[&crate::edge_loops::key(cur, next)];
+            let e_prev = edge_index[&crate::edge_loops::key(prev, cur)];
+            out_faces.push(vec![cur, e_next, fp, e_prev]);
+            src.push(fi);
+        }
+    }
+    moved.extend(fpts);
+    moved.extend(epts);
+    *verts = moved;
+    *faces = out_faces;
+    src
+}
+
+/// Cuts the strip of quads across the edge `start` in half (a new edge loop
+/// through the middle of each). Faces at the ends of the strip get the new
+/// vertex too, so there are no cracks. None if `start` isn't an edge.
+pub fn loop_cut(verts: &mut Vec<Vec3>, faces: &mut Vec<Vec<u32>>, start: [u32; 2]) -> Option<Vec<usize>> {
+    let start = crate::edge_loops::key(start[0], start[1]);
+    let ring = crate::edge_loops::face_ring(faces, start);
+    let ring: Vec<usize> = ring.into_iter().filter(|f| faces[*f].len() == 4).collect();
+    if ring.is_empty() {
+        return None;
+    }
+    let edges_of = |f: &Vec<u32>| -> Vec<[u32; 2]> { (0..f.len()).map(|i| crate::edge_loops::key(f[i], f[(i + 1) % f.len()])).collect() };
+    // the edges the cut crosses: from the start edge, opposite edges across each quad
+    let mut crossed: std::collections::HashSet<[u32; 2]> = std::collections::HashSet::from([start]);
+    loop {
+        let before = crossed.len();
+        for &f in &ring {
+            let es = edges_of(&faces[f]);
+            for i in 0..4 {
+                if crossed.contains(&es[i]) {
+                    crossed.insert(es[(i + 2) % 4]);
+                }
+            }
+        }
+        if crossed.len() == before {
+            break;
+        }
+    }
+    let mut mid: HashMap<[u32; 2], u32> = HashMap::new();
+    let mut crossed: Vec<[u32; 2]> = crossed.into_iter().collect();
+    crossed.sort_unstable();
+    for e in crossed {
+        verts.push((verts[e[0] as usize] + verts[e[1] as usize]) * 0.5);
+        mid.insert(e, (verts.len() - 1) as u32);
+    }
+    let mut src: Vec<usize> = (0..faces.len()).collect();
+    let in_ring: std::collections::HashSet<usize> = ring.iter().copied().collect();
+    for fi in 0..faces.len() {
+        let f = faces[fi].clone();
+        if in_ring.contains(&fi) {
+            let es = edges_of(&f);
+            let Some(i) = (0..4).find(|&i| mid.contains_key(&es[i]) && mid.contains_key(&es[(i + 2) % 4])) else { continue };
+            let (p0, p1, p2, p3) = (f[i], f[(i + 1) % 4], f[(i + 2) % 4], f[(i + 3) % 4]);
+            let (m01, m23) = (mid[&es[i]], mid[&es[(i + 2) % 4]]);
+            faces[fi] = vec![p0, m01, m23, p3];
+            faces.push(vec![m01, p1, p2, m23]);
+            src.push(fi);
+        } else {
+            // a neighbour sharing a cut edge takes the new vertex into its outline
+            let mut out = Vec::with_capacity(f.len() + 2);
+            for i in 0..f.len() {
+                let (a, b) = (f[i], f[(i + 1) % f.len()]);
+                out.push(a);
+                if let Some(m) = mid.get(&crate::edge_loops::key(a, b)) {
+                    out.push(*m);
+                }
+            }
+            faces[fi] = out;
+        }
+    }
+    Some(src)
+}

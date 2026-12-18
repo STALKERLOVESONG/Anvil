@@ -777,7 +777,7 @@ impl AnvilApp {
         self.dirty = true;
     }
 
-    fn undo(&mut self) {
+    pub(crate) fn undo(&mut self) {
         if let Some(m) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.map, m));
             self.prune_selection();

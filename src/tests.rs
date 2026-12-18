@@ -6291,3 +6291,104 @@ fn render_enhanced_samples() {
         shoot("enhanced", enh, &mut textures);
     }
 }
+
+mod modeling_tools {
+    use super::*;
+    use crate::polymesh::{box_poly, inset, loop_cut, subdivide};
+
+    /// Every edge is shared by exactly two faces (no holes, no cracks).
+    fn closed(faces: &[Vec<u32>]) -> bool {
+        crate::edge_loops::edge_faces(faces).values().all(|f| f.len() == 2)
+    }
+
+    #[test]
+    fn inset_shrinks_faces_with_a_ring() {
+        let (mut v, mut f) = box_poly(Vec3::splat(4.0));
+        let top = f.iter().position(|face| face.iter().all(|&i| v[i as usize].y > 1.9)).unwrap();
+        let src = inset(&mut v, &mut f, &[top], 0.5);
+        assert_eq!(f.len(), 10);
+        assert_eq!(src.len(), 10);
+        assert!(src[6..].iter().all(|s| *s == top), "the ring comes from the top face");
+        assert!(closed(&f));
+        for &i in &f[top] {
+            let p = v[i as usize];
+            assert!((p.y - 2.0).abs() < 1e-5 && (p.x.abs() - 1.5).abs() < 1e-4 && (p.z.abs() - 1.5).abs() < 1e-4, "{p:?}");
+        }
+        // too far: stays inside the face
+        let (mut v, mut f) = box_poly(Vec3::splat(4.0));
+        inset(&mut v, &mut f, &[top], 50.0);
+        assert!(f[top].iter().all(|&i| v[i as usize].x.abs() < 2.0 && v[i as usize].z.abs() < 2.0));
+    }
+
+    #[test]
+    fn subdivide_keeps_or_rounds_the_shape() {
+        let (mut v, mut f) = box_poly(Vec3::splat(4.0));
+        let src = subdivide(&mut v, &mut f, false);
+        assert_eq!(f.len(), 24);
+        assert_eq!(src.iter().filter(|s| **s == 0).count(), 4);
+        assert!(closed(&f));
+        assert!(v.iter().all(|p| p.abs().max_element() <= 2.0 + 1e-5) && v.iter().any(|p| (p.abs() - Vec3::splat(2.0)).length() < 1e-5), "same box");
+        let (mut v, mut f) = box_poly(Vec3::splat(4.0));
+        subdivide(&mut v, &mut f, true);
+        subdivide(&mut v, &mut f, true);
+        assert_eq!(f.len(), 96);
+        assert!(closed(&f));
+        // rounded: the corners pull in toward a sphere-ish shape
+        let r: Vec<f32> = v.iter().map(|p| p.length()).collect();
+        let (mn, mx) = r.iter().fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!(mx < 2.0 * 3f32.sqrt() * 0.8, "corners rounded off: {mx}");
+        assert!(mx / mn < 1.5, "roughly round: {mn}..{mx}");
+    }
+
+    #[test]
+    fn loop_cut_goes_round_and_stays_closed() {
+        let (mut v, mut f) = box_poly(Vec3::splat(4.0));
+        let top = f.iter().position(|face| face.iter().all(|&i| v[i as usize].y > 1.9)).unwrap();
+        let e = [f[top][0], f[top][1]];
+        let src = loop_cut(&mut v, &mut f, e).unwrap();
+        assert_eq!(f.len(), 10, "four faces round the cube split in two");
+        assert_eq!(v.len(), 12, "four new vertices");
+        assert_eq!(src.len(), 10);
+        assert!(closed(&f));
+        assert!(f.iter().all(|face| face.len() == 4), "a clean ring of quads");
+        assert!(loop_cut(&mut v, &mut f, [0, 999]).is_none());
+        // a strip that ends at a bigger face: that face takes the new vertex (no crack)
+        let (mut v, mut f) = box_poly(Vec3::splat(4.0));
+        let top = f.iter().position(|face| face.iter().all(|&i| v[i as usize].y > 1.9)).unwrap();
+        inset(&mut v, &mut f, &[top], 0.5);
+        let ring_quad = f.iter().position(|face| face.len() == 4 && face.iter().filter(|&&i| v[i as usize].y > 1.9).count() == 4 && face.iter().any(|&i| v[i as usize].x.abs() > 1.9)).unwrap();
+        let q = f[ring_quad].clone();
+        // the ring quad's short edge (one outer corner, one inner corner)
+        let k = (0..4).find(|&i| (v[q[i] as usize].x.abs() > 1.9) != (v[q[(i + 1) % 4] as usize].x.abs() > 1.9)).unwrap();
+        loop_cut(&mut v, &mut f, [q[k], q[(k + 1) % 4]]).unwrap();
+        assert!(closed(&f), "no cracks where the strip meets other faces");
+    }
+
+    /// In the editor: face textures stay on their faces through the new tools.
+    #[test]
+    fn tools_keep_face_textures() {
+        let ctx = eframe::egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        let tex = app.map.add_texture(TextureDef::new("t".into(), "t.png".into()));
+        let (v, f) = box_poly(Vec3::splat(4.0));
+        let top = f.iter().position(|face| face.iter().all(|&i| v[i as usize].y > 1.9)).unwrap();
+        let mut o = Object::new(Kind::Mesh { verts: v, faces: f }, Vec3::ZERO, [200; 3], Material::Plastic);
+        *o.face_tex_mut(top) = Some(crate::map::FaceTex { texture: Some(tex), params: Default::default(), uv: None });
+        let id = app.map.add(o);
+        app.selection = vec![id];
+        app.toggle_edit();
+        app.set_edit_mode(2);
+        app.edit.as_mut().unwrap().faces = vec![top];
+        app.edit_inset();
+        let textured = |app: &crate::app::AnvilApp| app.map.get(id).unwrap().face_tex.iter().filter(|t| t.is_some()).count();
+        assert_eq!(textured(&app), 5, "the inner face and its ring keep the texture");
+        app.edit_subdivide(false);
+        assert_eq!(textured(&app), 20);
+        let Kind::Mesh { faces, .. } = &app.map.get(id).unwrap().kind else { panic!() };
+        assert_eq!(faces.len(), 40);
+        app.undo();
+        app.undo();
+        let Kind::Mesh { faces, .. } = &app.map.get(id).unwrap().kind else { panic!() };
+        assert_eq!(faces.len(), 6, "undo steps back through both");
+    }
+}

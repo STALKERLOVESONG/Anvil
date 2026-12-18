@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Modeling tools (mesh edit mode)
+- **Inset** faces, **Loop cut** across a strip of quads, **Subdivide** and **Smooth subdivide**
+  (Catmull-Clark). Meshes stay watertight and per-face textures follow their faces.
+
 ## 1.2.0
 
 ### Importing

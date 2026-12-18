@@ -703,6 +703,77 @@ impl AnvilApp {
         });
     }
 
+    /// Runs a mesh operation that reports where each face came from, and
+    /// keeps the per-face textures with their faces.
+    fn reshape(&mut self, op: impl FnOnce(&mut Vec<Vec3>, &mut Vec<Vec<u32>>, &mut EditState) -> Option<Vec<usize>>) -> bool {
+        let Some(e) = self.edit.as_mut() else { return false };
+        let Some(o) = self.map.objects.iter_mut().find(|o| o.id == e.obj) else { return false };
+        let Kind::Mesh { verts, faces } = &mut o.kind else { return false };
+        let Some(src) = op(verts, faces, e) else { return false };
+        if !o.face_tex.is_empty() {
+            let old = std::mem::take(&mut o.face_tex);
+            o.face_tex = src.iter().map(|s| old.get(*s).cloned().flatten()).collect();
+            while o.face_tex.last().is_some_and(|f| f.is_none()) {
+                o.face_tex.pop();
+            }
+        }
+        true
+    }
+
+    /// Insets the selected faces (each on its own) by the Inset amount.
+    pub(crate) fn edit_inset(&mut self) {
+        if self.edit.as_ref().is_none_or(|e| !e.face_mode || e.faces.is_empty()) {
+            self.status = "Inset: switch to face mode (3) and select faces".into();
+            return;
+        }
+        self.push_undo();
+        let d = self.settings.inset_amount.max(0.001);
+        self.reshape(|v, f, e| Some(polymesh::inset(v, f, &e.faces, d)));
+        self.status = format!("Inset by {}. Extrude or move the inner faces next.", fmt_num(d));
+    }
+
+    /// Splits every face into quads; `smooth` rounds the mesh off (Catmull-Clark).
+    pub(crate) fn edit_subdivide(&mut self, smooth: bool) {
+        let Some(e) = &self.edit else { return };
+        let corners: usize = match self.map.get(e.obj).map(|o| &o.kind) {
+            Some(Kind::Mesh { faces, .. }) => faces.iter().map(|f| f.len()).sum(),
+            _ => return,
+        };
+        if corners > 200_000 {
+            self.status = format!("Subdivide would make {corners} faces; that's too many to edit");
+            return;
+        }
+        self.push_undo();
+        self.reshape(|v, f, e| {
+            e.verts.clear();
+            e.faces.clear();
+            e.edges.clear();
+            Some(polymesh::subdivide(v, f, smooth))
+        });
+        self.status = if smooth { "Smooth subdivide: every face split in four and rounded off".into() } else { "Subdivided: every face split into quads (same shape)".into() };
+    }
+
+    /// Cuts a new edge loop across the strip of quads at the selected edge.
+    pub(crate) fn edit_loop_cut(&mut self) {
+        let Some(edge) = self.edit.as_ref().filter(|e| e.edge_mode && e.edges.len() == 1).map(|e| e.edges[0]) else {
+            self.status = "Loop cut: in edge mode (2), select one edge across the strip to cut".into();
+            return;
+        };
+        self.push_undo();
+        if self.reshape(|v, f, e| {
+            let r = polymesh::loop_cut(v, f, edge);
+            if r.is_some() {
+                e.edges.clear();
+            }
+            r
+        }) {
+            self.status = "Loop cut through the middle of the strip".into();
+        } else {
+            self.undo.pop();
+            self.status = "Loop cut: no strip of four-sided faces across that edge".into();
+        }
+    }
+
     pub(crate) fn edit_flip(&mut self) {
         if self.edit.as_ref().is_none_or(|e| e.faces.is_empty()) {
             return;
@@ -765,14 +836,33 @@ impl AnvilApp {
                 if ui.button("Flip (N)").clicked() {
                     self.edit_flip();
                 }
+                if ui.button("Inset").on_hover_text("Shrink each selected face, with a ring of faces around it").clicked() {
+                    self.edit_inset();
+                }
+                if ui.add(egui::DragValue::new(&mut self.settings.inset_amount).speed(0.05).range(0.001..=1000.0).prefix("by ")).on_hover_text("Inset distance (units)").changed() {
+                    let _ = self.settings.save();
+                }
             } else if !e.edge_mode && ui.button("Merge (M)").clicked() {
                 self.edit_merge();
+            }
+            if e.edge_mode && ui.add_enabled(e.edges.len() == 1, egui::Button::new("Loop cut")).on_hover_text("Cut a new edge loop across the strip of four-sided faces at the selected edge").clicked()
+            {
+                self.edit_loop_cut();
             }
             if ui.button("Delete (Del)").clicked() {
                 self.edit_delete();
             }
             if ui.button("Done (Tab)").clicked() {
                 self.toggle_edit();
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Whole mesh").weak());
+            if ui.button("Subdivide").on_hover_text("Split every face into four-sided faces (same shape, more detail to edit)").clicked() {
+                self.edit_subdivide(false);
+            }
+            if ui.button("Smooth subdivide").on_hover_text("Split every face and round the mesh off (Catmull-Clark)").clicked() {
+                self.edit_subdivide(true);
             }
         });
         if e.face_mode && !e.faces.is_empty() {
