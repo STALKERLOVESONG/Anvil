@@ -6291,3 +6291,110 @@ fn render_enhanced_samples() {
         shoot("enhanced", enh, &mut textures);
     }
 }
+
+mod controls {
+    use super::*;
+    use crate::keymap::{Action, Chord, Keymap, Scheme};
+    use eframe::egui;
+    use std::collections::BTreeMap;
+
+    /// Every preset key parses, and its text reads back as the same key.
+    #[test]
+    fn preset_keys_parse_and_round_trip() {
+        for scheme in Scheme::ALL {
+            for a in Action::ALL {
+                let k = a.default_key(scheme);
+                if k.is_empty() {
+                    continue;
+                }
+                let c = Chord::parse(k).unwrap_or_else(|| panic!("{scheme:?} {}: {k:?} does not parse", a.id()));
+                assert_eq!(Chord::parse(&c.text()), Some(c), "{} round trip via {:?}", a.id(), c.text());
+            }
+        }
+        assert_eq!(Chord::parse("ctrl+shift+g").map(Chord::text).as_deref(), Some("Ctrl+Shift+G"));
+        assert_eq!(Chord::parse("Del").map(|c| c.key), Some(egui::Key::Delete));
+        assert_eq!(Chord::parse("none"), None);
+    }
+
+    /// Neither preset gives one key two jobs that can fire at the same time.
+    #[test]
+    fn presets_have_no_conflicts() {
+        for scheme in Scheme::ALL {
+            let km = Keymap::new(scheme, &BTreeMap::new());
+            let c: Vec<_> = km.conflicts().into_iter().map(|(a, b)| (a.id(), b.id(), km.text(a))).collect();
+            assert!(c.is_empty(), "{scheme:?}: {c:?}");
+        }
+        // ids are unique (they are the settings file's keys)
+        let mut ids: Vec<_> = Action::ALL.iter().map(|a| a.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), Action::ALL.len());
+    }
+
+    /// The presets differ where Studio and Classic differ; overrides win; "" unbinds.
+    #[test]
+    fn presets_and_overrides() {
+        let studio = Keymap::new(Scheme::Studio, &BTreeMap::new());
+        let classic = Keymap::new(Scheme::Classic, &BTreeMap::new());
+        assert_eq!(studio.text(Action::Union), "Ctrl+Shift+G");
+        assert_eq!(studio.text(Action::Ungroup), "Ctrl+U");
+        assert_eq!(classic.text(Action::Ungroup), "Ctrl+Shift+G");
+        assert_eq!(studio.text(Action::GizmoMove), "Ctrl+2");
+        assert_eq!(classic.text(Action::GizmoMove), "W");
+        assert!(studio.fly_without_mouse() && studio.shift_speed() < 1.0 && studio.list_ctrl_toggles());
+        assert!(!classic.fly_without_mouse() && classic.shift_speed() > 1.0 && !classic.list_ctrl_toggles());
+
+        let mut over = BTreeMap::new();
+        over.insert("hide".to_string(), "Alt+H".to_string());
+        over.insert("union".to_string(), String::new());
+        let km = Keymap::new(Scheme::Studio, &over);
+        assert_eq!(km.text(Action::Hide), "Alt+H");
+        assert_eq!(km.get(Action::Union), None);
+        // a clash made by the user is reported
+        over.insert("focus".to_string(), "Alt+H".to_string());
+        assert!(!Keymap::new(Scheme::Studio, &over).conflicts().is_empty());
+        // old settings files (no controls entry) get the Studio preset
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.controls, Scheme::Studio);
+        assert!(s.keys.is_empty());
+    }
+
+    fn press(ctx: &egui::Context, app: &mut crate::app::AnvilApp, key: egui::Key, modifiers: egui::Modifiers) {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))),
+            modifiers,
+            events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }],
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| app.frame(ctx));
+    }
+
+    /// Keys reach the editor through the keymap: Ctrl+R turns, Alt+A anchors,
+    /// Ctrl+3 picks the scale handles, and the Classic preset's W picks move.
+    #[test]
+    fn keys_drive_the_editor() {
+        let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let ctx = egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        app.settings.controls = Scheme::Studio;
+        app.settings.keys.clear();
+        app.keymap = app.settings.keymap();
+        let mut o = Object::brush(Shape::Box, Vec3::new(4.0, 1.0, 2.0), Vec3::ZERO, [0; 3], Material::Plastic);
+        o.anchored = false;
+        let id = app.map.add(o);
+        app.selection = vec![id];
+        press(&ctx, &mut app, egui::Key::R, ctrl);
+        assert!((app.map.get(id).unwrap().rot.y.abs() - 90.0).abs() < 0.01, "Ctrl+R turns 90°: {:?}", app.map.get(id).unwrap().rot);
+        press(&ctx, &mut app, egui::Key::A, egui::Modifiers::ALT);
+        assert!(app.map.get(id).unwrap().anchored, "Alt+A anchors");
+        press(&ctx, &mut app, egui::Key::Num3, ctrl);
+        assert_eq!(app.gizmo_mode, 2, "Ctrl+3 = scale handles");
+        press(&ctx, &mut app, egui::Key::W, egui::Modifiers::NONE);
+        assert_eq!(app.gizmo_mode, 2, "W flies in Studio, it doesn't pick a handle");
+
+        app.settings.controls = Scheme::Classic;
+        app.keymap = app.settings.keymap();
+        press(&ctx, &mut app, egui::Key::W, egui::Modifiers::NONE);
+        assert_eq!(app.gizmo_mode, 0, "Classic: W = move handles");
+    }
+}

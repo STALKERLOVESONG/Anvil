@@ -3048,7 +3048,10 @@ impl AnvilApp {
                 ("Drag handles", "Resize the selection".to_string()),
                 ("Shift + drag", "Clone and move".to_string()),
                 ("Shift / Ctrl + click", "Add to / remove from the selection".to_string()),
-                ("Object list", if km.list_ctrl_toggles() { "Ctrl+click adds or removes one, Shift+click selects a range" } else { "Shift+click adds or removes one, Ctrl+click selects a range" }.to_string()),
+                (
+                    "Object list",
+                    if km.list_ctrl_toggles() { "Ctrl+click adds or removes one, Shift+click selects a range" } else { "Shift+click adds or removes one, Ctrl+click selects a range" }.to_string(),
+                ),
                 ("Double-click a view title", "Maximize / restore that view".to_string()),
             ];
             egui::CollapsingHeader::new("Mouse").default_open(true).show(ui, |ui| {
@@ -4464,7 +4467,11 @@ impl AnvilApp {
             }
         }
         let space = if self.gizmo_local { "Local" } else { "Global" };
-        if ui.selectable_label(self.gizmo_local, space).on_hover_text(format!("{}: move / rotate / scale along the object's own axes (Local) or the world's (Global)", self.keymap.text(A::GizmoSpace))).clicked() {
+        if ui
+            .selectable_label(self.gizmo_local, space)
+            .on_hover_text(format!("{}: move / rotate / scale along the object's own axes (Local) or the world's (Global)", self.keymap.text(A::GizmoSpace)))
+            .clicked()
+        {
             self.gizmo_local = !self.gizmo_local;
         }
     }

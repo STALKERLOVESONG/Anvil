@@ -81,7 +81,13 @@ impl AnvilApp {
                     // grid, snap and collisions are on the toolbar
                     use crate::keymap::Action as A;
                     let k = |a: A| self.keymap.text(a);
-                    let text = format!("{} / {} / {}: move, rotate, scale handles. {}: local / global. The small squares move in one plane.", k(A::GizmoMove), k(A::GizmoRotate), k(A::GizmoScale), k(A::GizmoSpace));
+                    let text = format!(
+                        "{} / {} / {}: move, rotate, scale handles. {}: local / global. The small squares move in one plane.",
+                        k(A::GizmoMove),
+                        k(A::GizmoRotate),
+                        k(A::GizmoScale),
+                        k(A::GizmoSpace)
+                    );
                     ui.label(RichText::new(text).small().weak());
                 }
                 _ => {}
