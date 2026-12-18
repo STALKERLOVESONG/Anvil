@@ -224,6 +224,11 @@ pub struct Settings {
     pub texture_filtering: bool,
     pub bg_2d: [u8; 3],
     pub bg_3d: [u8; 3],
+
+    /// Keyboard / camera preset (Settings > Controls).
+    pub controls: crate::keymap::Scheme,
+    /// Keys changed from the preset: action id → key text ("" = no key).
+    pub keys: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -341,6 +346,8 @@ impl Default for Settings {
             texture_filtering: true,
             bg_2d: [24, 25, 28],
             bg_3d: [58, 66, 80],
+            controls: crate::keymap::Scheme::Studio,
+            keys: Default::default(),
         }
     }
 }
@@ -361,6 +368,11 @@ impl Settings {
             s.spawn_size.y = 0.2;
         }
         s
+    }
+
+    /// The key table for the chosen preset plus the user's changes.
+    pub fn keymap(&self) -> crate::keymap::Keymap {
+        crate::keymap::Keymap::new(self.controls, &self.keys)
     }
 
     pub fn save(&self) -> Result<(), String> {

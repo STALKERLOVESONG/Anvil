@@ -35,6 +35,7 @@ mod gun_settings_ui;
 mod hiding;
 mod item_maker;
 mod item_maker_ui;
+mod keymap;
 mod knife;
 mod lighting;
 mod lightmap;

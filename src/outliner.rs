@@ -361,8 +361,10 @@ impl AnvilApp {
         }
         if let Some(id) = act.click {
             let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+            // Studio: Ctrl+click adds one, Shift+click a range; Classic the other way round
+            let (one, range) = if self.keymap.list_ctrl_toggles() { (ctrl, shift) } else { (shift, ctrl) };
             let order = order(&self.map);
-            self.selection = outliner_pick(&self.selection, &order, self.outliner_anchor, id, shift, ctrl);
+            self.selection = outliner_pick(&self.selection, &order, self.outliner_anchor, id, one, range);
             self.outliner_anchor = Some(id);
             self.outliner_clicked = true;
         }

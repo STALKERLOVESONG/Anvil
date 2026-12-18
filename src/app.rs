@@ -90,20 +90,22 @@ impl Tool {
         }
     }
 
-    fn key(self) -> Option<(Key, &'static str)> {
-        Some(match self {
-            Tool::Select => (Key::Num1, "1"),
-            Tool::Block => (Key::Num2, "2"),
-            Tool::Wall => (Key::Num3, "3"),
-            Tool::Layout => (Key::Num4, "4"),
-            Tool::Polygon => (Key::Num5, "5"),
-            Tool::Door => (Key::Num6, "6"),
-            Tool::Window => (Key::Num7, "7"),
-            Tool::Prop => (Key::Num8, "8"),
-            Tool::Decal => (Key::Num9, "9"),
-            Tool::Light => (Key::Num0, "0"),
-            _ => return None,
-        })
+    /// The keymap actions that pick this tool.
+    fn actions(self) -> &'static [crate::keymap::Action] {
+        use crate::keymap::Action as A;
+        match self {
+            Tool::Select => &[A::ToolSelect, A::ToolSelect2],
+            Tool::Block => &[A::ToolBlock],
+            Tool::Wall => &[A::ToolWall],
+            Tool::Layout => &[A::ToolBuilding],
+            Tool::Polygon => &[A::ToolPolygon],
+            Tool::Door => &[A::ToolDoor],
+            Tool::Window => &[A::ToolWindow],
+            Tool::Prop => &[A::ToolProp],
+            Tool::Decal => &[A::ToolDecal],
+            Tool::Light => &[A::ToolLight],
+            _ => &[],
+        }
     }
 
     fn hint(self) -> &'static str {
@@ -375,6 +377,12 @@ pub struct AnvilApp {
     pub(crate) font_search: String,
     /// Transform gizmo: 0 move, 1 rotate, 2 scale; and local/global axes.
     pub(crate) gizmo_mode: u8,
+    /// The active keys (Settings > Controls); rebuilt when the settings change.
+    pub(crate) keymap: crate::keymap::Keymap,
+    /// What `,` / `.` orbit around: the last focused selection.
+    pub(crate) cam_pivot: Option<Vec3>,
+    /// Settings > Controls: the action waiting for its new key.
+    pub(crate) key_capture: Option<crate::keymap::Action>,
     pub(crate) gizmo_local: bool,
     /// Perspective camera to return to after a 2D (ortho) view.
     pub(crate) persp_cam: Option<Camera>,
@@ -608,6 +616,9 @@ impl AnvilApp {
             path: None,
             dirty: false,
             brush_shape: settings.default_shape,
+            keymap: settings.keymap(),
+            cam_pivot: None,
+            key_capture: None,
             settings,
             models: ModelCache::default(),
             warm_tx: warm.0,
@@ -1047,6 +1058,7 @@ impl AnvilApp {
         let Some((mn, mx)) = self.selection_bounds() else { return };
         let c = (mn + mx) * 0.5;
         let r = ((mx - mn).length() * 0.5).max(1.0);
+        self.cam_pivot = Some(c);
         self.cam.pos = c - self.cam.forward() * (r * 1.9 + 3.0);
         for v in &mut self.views {
             v.center = v.to_uv(c);
@@ -1744,17 +1756,20 @@ impl AnvilApp {
     // ----- keyboard -------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        use crate::keymap::Action as A;
         if self.play.is_some() {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.stop_playtest(ctx);
             }
             return;
         }
-        if ctx.wants_keyboard_input() {
+        if ctx.wants_keyboard_input() || self.key_capture.is_some() {
             return;
         }
-        let (cmd, shift, sec) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift, i.pointer.secondary_down()));
+        let km = self.keymap.clone();
+        let (shift, sec) = ctx.input(|i| (i.modifiers.shift, i.pointer.secondary_down()));
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        let hit = |a: A| ctx.input(|i| km.pressed(i, a));
         // Ctrl+C / Ctrl+X / Ctrl+V arrive as copy / cut / paste events
         if self.edit.is_none() {
             let events = ctx.input(|i| i.events.clone());
@@ -1773,191 +1788,185 @@ impl AnvilApp {
                 }
             }
         }
-        // Ctrl+Space: the view under the mouse full size, and back
-        if cmd && pressed(Key::Space) {
+        // the view under the mouse full size, and back
+        if hit(A::MaximizeView) {
             self.toggle_max(self.hovered_slot.unwrap_or(0).min(3));
             return;
         }
-        if pressed(Key::F5) {
-            if shift {
-                self.start_playtest(ctx);
-            } else {
-                self.playtest_pressed(ctx);
-            }
+        if hit(A::PlaytestAnvil) {
+            self.start_playtest(ctx);
             return;
         }
-        if cmd {
-            if pressed(Key::Z) {
-                if shift {
-                    self.redo()
-                } else {
-                    self.undo()
-                }
-            }
-            if pressed(Key::Y) {
-                self.redo();
-            }
-            if pressed(Key::U) {
-                self.uv.open = !self.uv.open;
-            }
-            if pressed(Key::S) {
-                if shift {
-                    self.save_as()
-                } else {
-                    self.save()
-                }
-            }
-            if pressed(Key::O) {
-                self.open_map();
-            }
-            if pressed(Key::N) {
-                self.new_map();
-            }
-            if pressed(Key::G) {
-                if shift {
-                    self.ungroup_selection()
-                } else {
-                    self.group_selection()
-                }
-            }
-            if pressed(Key::C) && shift {
-                self.carve_selection();
-            }
-            if self.edit.is_some() {
-                if pressed(Key::A) {
-                    self.edit_select_all();
-                }
-                if pressed(Key::E) {
-                    self.edit_extrude();
-                }
-                return;
-            }
-            if pressed(Key::D) && !self.selection.is_empty() {
-                self.duplicate_in_place();
-            }
-            if pressed(Key::A) {
-                self.selection = self.map.objects.iter().filter(|o| !o.hidden).map(|o| o.id).collect();
-            }
-            if pressed(Key::H) {
-                if let Some(id) = self.selection.first().copied() {
-                    self.hollow(id);
-                }
-            }
+        if hit(A::Playtest) {
+            self.playtest_pressed(ctx);
             return;
         }
-        if sec {
-            return; // WASD flying in the 3D view
+        // keys that work everywhere (also in mesh edit mode)
+        if hit(A::Undo) {
+            self.undo();
         }
-        if pressed(Key::Tab) {
+        if hit(A::Redo) || hit(A::RedoAlt) {
+            self.redo();
+        }
+        if hit(A::UvEditor) {
+            self.uv.open = !self.uv.open;
+        }
+        if hit(A::Save) {
+            self.save();
+        }
+        if hit(A::SaveAs) {
+            self.save_as();
+        }
+        if hit(A::OpenMap) {
+            self.open_map();
+        }
+        if hit(A::NewMap) {
+            self.new_map();
+        }
+        if hit(A::Group) {
+            self.group_selection();
+        }
+        if hit(A::Ungroup) {
+            self.ungroup_selection();
+        }
+        if hit(A::Help) {
+            self.show_help = !self.show_help;
+        }
+        if hit(A::Focus) {
+            self.focus();
+        }
+        if sec && !km.fly_without_mouse() {
+            return; // Classic: WASD is flying the 3D view
+        }
+        if hit(A::EditMode) {
             self.toggle_edit();
             return;
         }
+        self.gizmo_keys(ctx);
         if self.edit.is_some() {
-            if pressed(Key::Escape) {
+            if hit(A::SelectAll) {
+                self.edit_select_all();
+            }
+            if hit(A::Extrude) {
+                self.edit_extrude();
+            }
+            if hit(A::EditExit) {
                 self.edit = None;
                 self.drag = Drag::None;
                 self.status = "Left mesh edit mode".into();
             }
-            if pressed(Key::Num1) {
-                self.set_edit_mode(0);
+            for (a, mode) in [(A::EditVertices, 0), (A::EditEdges, 1), (A::EditFaces, 2)] {
+                if hit(a) {
+                    self.set_edit_mode(mode);
+                }
             }
-            if pressed(Key::Num2) {
-                self.set_edit_mode(1);
-            }
-            if pressed(Key::Num3) {
-                self.set_edit_mode(2);
-            }
-            self.gizmo_keys(ctx);
-            if pressed(Key::Delete) {
+            if hit(A::Delete) {
                 self.edit_delete();
             }
-            if pressed(Key::M) {
+            if hit(A::Merge) {
                 self.edit_merge();
             }
-            if pressed(Key::N) {
+            if hit(A::Flip) {
                 self.edit_flip();
-            }
-            if pressed(Key::F) {
-                self.focus();
             }
             return;
         }
+        if hit(A::Duplicate) && !self.selection.is_empty() {
+            self.duplicate_in_place();
+        }
+        if hit(A::SelectAll) {
+            self.selection = self.map.objects.iter().filter(|o| !o.hidden).map(|o| o.id).collect();
+        }
+        if hit(A::Hollow) {
+            if let Some(id) = self.selection.first().copied() {
+                self.hollow(id);
+            }
+        }
+        for (a, op) in [(A::Union, crate::mesh_csg::Op::Union), (A::Subtract, crate::mesh_csg::Op::Subtract), (A::Intersect, crate::mesh_csg::Op::Intersect)] {
+            if hit(a) {
+                self.boolean_selection(op);
+            }
+        }
+        if hit(A::Rotate90) {
+            if self.is_place_tool() {
+                self.turn_placement(90.0);
+            } else {
+                self.turn_selection(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), "Turned 90°");
+            }
+        }
+        if hit(A::Tilt90) {
+            self.turn_selection(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), "Tilted 90°");
+        }
+        if hit(A::Anchor) {
+            self.toggle_anchored();
+        }
         if matches!(self.tool, Tool::Layout | Tool::Polygon) && !self.layout_pts.is_empty() {
-            if pressed(Key::Enter) {
+            if hit(A::FinishOutline) {
                 self.close_layout();
             }
-            if pressed(Key::Backspace) {
+            if hit(A::UndoPoint) {
                 self.layout_pts.pop();
             }
-            if pressed(Key::Escape) {
+            if hit(A::Deselect) {
                 self.layout_pts.clear();
                 self.status = "Outline cancelled".into();
                 return;
             }
         }
-        if pressed(Key::Delete) {
+        if hit(A::Delete) {
             self.delete_selection();
         }
-        if pressed(Key::Escape) && self.poly_extrude.is_some() {
-            self.poly_extrude = None;
-            self.status = "Polygon cancelled".into();
-            return;
-        }
-        if pressed(Key::Escape) && self.tp_pending.is_some() {
-            self.tp_pending = None;
-            self.status = "Teleport left without a destination (set it in the Inspector)".into();
-            return;
-        }
-        if pressed(Key::Escape) && self.stair_start.is_some() {
-            self.stair_start = None;
-            self.status = "Stairs cancelled".into();
-            return;
-        }
-        if pressed(Key::Escape) {
+        if hit(A::Deselect) {
+            if self.poly_extrude.is_some() {
+                self.poly_extrude = None;
+                self.status = "Polygon cancelled".into();
+                return;
+            }
+            if self.tp_pending.is_some() {
+                self.tp_pending = None;
+                self.status = "Teleport left without a destination (set it in the Inspector)".into();
+                return;
+            }
+            if self.stair_start.is_some() {
+                self.stair_start = None;
+                self.status = "Stairs cancelled".into();
+                return;
+            }
             if matches!(self.drag, Drag::None) {
                 self.selection.clear();
             }
             self.drag = Drag::None;
             self.clear_tool_plugin_state();
         }
-        if pressed(Key::OpenBracket) {
+        if hit(A::GridSmaller) {
             self.settings.grid = (self.settings.grid * 0.5).max(0.125);
             let _ = self.settings.save();
         }
-        if pressed(Key::CloseBracket) {
+        if hit(A::GridBigger) {
             self.settings.grid = (self.settings.grid * 2.0).min(256.0);
             let _ = self.settings.save();
         }
-        if self.tool == Tool::Select {
-            self.gizmo_keys(ctx);
-        }
-        if self.is_place_tool() && !cmd && pressed(Key::R) {
-            let step = if ctx.input(|i| i.modifiers.alt) { 90.0 } else { 15.0 };
-            self.turn_placement(if shift { -step } else { step });
-        }
-        for t in Tool::BASIC {
-            if let Some((k, _)) = t.key() {
-                if pressed(k) {
-                    self.tool = t;
-                    self.layout_pts.clear();
+        if self.is_place_tool() {
+            for (a, step) in [(A::TurnPlacement, 15.0), (A::TurnPlacementBack, -15.0), (A::TurnPlacement90, 90.0)] {
+                if hit(a) {
+                    self.turn_placement(step);
                 }
             }
         }
-        if pressed(Key::F) {
-            self.focus();
-        }
-        if pressed(Key::H) {
-            if ctx.input(|i| i.modifiers.shift) {
-                self.hide_unselected();
-            } else {
-                self.hide_selection();
+        for t in Tool::BASIC {
+            if t.actions().iter().any(|a| hit(*a)) {
+                self.tool = t;
+                self.layout_pts.clear();
             }
         }
-        if pressed(Key::U) {
-            self.unhide_all();
+        if hit(A::Hide) {
+            self.hide_selection();
         }
-        if pressed(Key::F1) {
-            self.show_help = !self.show_help;
+        if hit(A::HideOthers) {
+            self.hide_unselected();
+        }
+        if hit(A::UnhideAll) {
+            self.unhide_all();
         }
         // Nudge with arrow keys in the hovered 2D view (Top view for 3D).
         let view = match self.hovered_slot {
@@ -1992,6 +2001,35 @@ impl AnvilApp {
         }
     }
 
+    /// Turns the selection by `q` around the middle of its bounds (Ctrl+R / Ctrl+T).
+    pub(crate) fn turn_selection(&mut self, q: Quat, what: &str) {
+        let Some((mn, mx)) = self.selection_bounds() else { return };
+        let c = (mn + mx) * 0.5;
+        self.push_undo();
+        for id in self.selection.clone() {
+            if let Some(o) = self.map.get_mut(id) {
+                o.pos = c + q * (o.pos - c);
+                let r = q * o.rotation();
+                o.set_rotation(r);
+                o.rot = (o.rot * 1000.0).round() / 1000.0;
+            }
+        }
+        self.status = format!("{what} ({} object(s))", self.selection.len());
+    }
+
+    /// Anchors the selection, or unanchors it if the first one is anchored (Alt+A).
+    pub(crate) fn toggle_anchored(&mut self) {
+        let Some(first) = self.selection.first().and_then(|id| self.map.get(*id)) else { return };
+        let on = !first.anchored;
+        self.push_undo();
+        for id in self.selection.clone() {
+            if let Some(o) = self.map.get_mut(id) {
+                o.anchored = on;
+            }
+        }
+        self.status = format!("{} {} object(s)", if on { "Anchored" } else { "Unanchored" }, self.selection.len());
+    }
+
     // ----- panels ---------------------------------------------------------
 
     fn menu_bar(&mut self, ctx: &egui::Context) {
@@ -1999,19 +2037,19 @@ impl AnvilApp {
             egui::menu::bar(ui, |ui| {
                 self.brand_header(ui);
                 ui.menu_button("File", |ui| {
-                    if ui.add(egui::Button::new("New map").shortcut_text("Ctrl+N")).clicked() {
+                    if ui.add(egui::Button::new("New map").shortcut_text(self.keymap.text(crate::keymap::Action::NewMap))).clicked() {
                         ui.close_menu();
                         self.new_map();
                     }
-                    if ui.add(egui::Button::new("Open…").shortcut_text("Ctrl+O")).clicked() {
+                    if ui.add(egui::Button::new("Open…").shortcut_text(self.keymap.text(crate::keymap::Action::OpenMap))).clicked() {
                         ui.close_menu();
                         self.open_map();
                     }
-                    if ui.add(egui::Button::new("Save").shortcut_text("Ctrl+S")).clicked() {
+                    if ui.add(egui::Button::new("Save").shortcut_text(self.keymap.text(crate::keymap::Action::Save))).clicked() {
                         ui.close_menu();
                         self.save();
                     }
-                    if ui.add(egui::Button::new("Save as…").shortcut_text("Ctrl+Shift+S")).clicked() {
+                    if ui.add(egui::Button::new("Save as…").shortcut_text(self.keymap.text(crate::keymap::Action::SaveAs))).clicked() {
                         ui.close_menu();
                         self.save_as();
                     }
@@ -2120,16 +2158,16 @@ impl AnvilApp {
                     }
                 });
                 ui.menu_button("Edit", |ui| {
-                    if ui.add(egui::Button::new("UV editor…").shortcut_text("Ctrl+U")).clicked() {
+                    if ui.add(egui::Button::new("UV editor…").shortcut_text(self.keymap.text(crate::keymap::Action::UvEditor))).clicked() {
                         ui.close_menu();
                         self.uv.open = true;
                     }
                     ui.separator();
-                    if ui.add(egui::Button::new("Undo").shortcut_text("Ctrl+Z")).clicked() {
+                    if ui.add(egui::Button::new("Undo").shortcut_text(self.keymap.text(crate::keymap::Action::Undo))).clicked() {
                         ui.close_menu();
                         self.undo();
                     }
-                    if ui.add(egui::Button::new("Redo").shortcut_text("Ctrl+Y")).clicked() {
+                    if ui.add(egui::Button::new("Redo").shortcut_text(self.keymap.text(crate::keymap::Action::Redo))).clicked() {
                         ui.close_menu();
                         self.redo();
                     }
@@ -2148,36 +2186,36 @@ impl AnvilApp {
                             self.paste_text(&t, false);
                         }
                     }
-                    if ui.add(egui::Button::new("Duplicate in place").shortcut_text("Ctrl+D")).clicked() {
+                    if ui.add(egui::Button::new("Duplicate in place").shortcut_text(self.keymap.text(crate::keymap::Action::Duplicate))).clicked() {
                         ui.close_menu();
                         if !self.selection.is_empty() {
                             self.duplicate_in_place();
                         }
                     }
-                    if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() {
+                    if ui.add(egui::Button::new("Delete").shortcut_text(self.keymap.text(crate::keymap::Action::Delete))).clicked() {
                         ui.close_menu();
                         self.delete_selection();
                     }
                     ui.separator();
-                    if ui.add(egui::Button::new("Group into folder").shortcut_text("Ctrl+G")).clicked() {
+                    if ui.add(egui::Button::new("Group into folder").shortcut_text(self.keymap.text(crate::keymap::Action::Group))).clicked() {
                         ui.close_menu();
                         self.group_selection();
                     }
-                    if ui.add(egui::Button::new("Ungroup").shortcut_text("Ctrl+Shift+G")).clicked() {
+                    if ui.add(egui::Button::new("Ungroup").shortcut_text(self.keymap.text(crate::keymap::Action::Ungroup))).clicked() {
                         ui.close_menu();
                         self.ungroup_selection();
                     }
                     ui.separator();
                     ui.menu_button("Boolean (first selected = base)", |ui| {
-                        if ui.button("Union: merge the others into it").clicked() {
+                        if ui.add(egui::Button::new("Union: merge the others into it").shortcut_text(self.keymap.text(crate::keymap::Action::Union))).clicked() {
                             ui.close_menu();
                             self.boolean_selection(crate::mesh_csg::Op::Union);
                         }
-                        if ui.button("Subtract: cut the others out of it").clicked() {
+                        if ui.add(egui::Button::new("Subtract: cut the others out of it").shortcut_text(self.keymap.text(crate::keymap::Action::Subtract))).clicked() {
                             ui.close_menu();
                             self.boolean_selection(crate::mesh_csg::Op::Subtract);
                         }
-                        if ui.button("Intersect: keep only the overlap").clicked() {
+                        if ui.add(egui::Button::new("Intersect: keep only the overlap").shortcut_text(self.keymap.text(crate::keymap::Action::Intersect))).clicked() {
                             ui.close_menu();
                             self.boolean_selection(crate::mesh_csg::Op::Intersect);
                         }
@@ -2186,26 +2224,38 @@ impl AnvilApp {
                         ui.close_menu();
                         self.carve_selection();
                     }
-                    if ui.add(egui::Button::new("Make hollow").shortcut_text("Ctrl+H")).clicked() {
+                    if ui.add(egui::Button::new("Make hollow").shortcut_text(self.keymap.text(crate::keymap::Action::Hollow))).clicked() {
                         ui.close_menu();
                         if let Some(id) = self.selection.first().copied() {
                             self.hollow(id);
                         }
                     }
-                    if ui.add(egui::Button::new("Edit mesh (vertices / faces)").shortcut_text("Tab")).clicked() {
+                    if ui.add(egui::Button::new("Turn 90°").shortcut_text(self.keymap.text(crate::keymap::Action::Rotate90))).clicked() {
+                        ui.close_menu();
+                        self.turn_selection(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), "Turned 90°");
+                    }
+                    if ui.add(egui::Button::new("Tilt 90°").shortcut_text(self.keymap.text(crate::keymap::Action::Tilt90))).clicked() {
+                        ui.close_menu();
+                        self.turn_selection(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), "Tilted 90°");
+                    }
+                    if ui.add(egui::Button::new("Anchor / unanchor").shortcut_text(self.keymap.text(crate::keymap::Action::Anchor))).clicked() {
+                        ui.close_menu();
+                        self.toggle_anchored();
+                    }
+                    if ui.add(egui::Button::new("Edit mesh (vertices / faces)").shortcut_text(self.keymap.text(crate::keymap::Action::EditMode))).clicked() {
                         ui.close_menu();
                         self.toggle_edit();
                     }
                     ui.separator();
-                    if ui.add(egui::Button::new("Select all").shortcut_text("Ctrl+A")).clicked() {
+                    if ui.add(egui::Button::new("Select all").shortcut_text(self.keymap.text(crate::keymap::Action::SelectAll))).clicked() {
                         ui.close_menu();
                         self.selection = self.map.objects.iter().filter(|o| !o.hidden).map(|o| o.id).collect();
                     }
-                    if ui.add(egui::Button::new("Select none").shortcut_text("Esc")).clicked() {
+                    if ui.add(egui::Button::new("Select none").shortcut_text(self.keymap.text(crate::keymap::Action::Deselect))).clicked() {
                         ui.close_menu();
                         self.selection.clear();
                     }
-                    if ui.add(egui::Button::new("Hide selected").shortcut_text("H")).clicked() {
+                    if ui.add(egui::Button::new("Hide selected").shortcut_text(self.keymap.text(crate::keymap::Action::Hide))).clicked() {
                         ui.close_menu();
                         self.hide_selection();
                     }
@@ -2213,11 +2263,11 @@ impl AnvilApp {
                         ui.close_menu();
                         self.scatter.open = true;
                     }
-                    if ui.add(egui::Button::new("Hide everything else").shortcut_text("Shift+H")).clicked() {
+                    if ui.add(egui::Button::new("Hide everything else").shortcut_text(self.keymap.text(crate::keymap::Action::HideOthers))).clicked() {
                         ui.close_menu();
                         self.hide_unselected();
                     }
-                    if ui.add(egui::Button::new("Unhide all").shortcut_text("U")).clicked() {
+                    if ui.add(egui::Button::new("Unhide all").shortcut_text(self.keymap.text(crate::keymap::Action::UnhideAll))).clicked() {
                         ui.close_menu();
                         self.unhide_all();
                     }
@@ -2268,7 +2318,7 @@ impl AnvilApp {
                         }
                         ui.label(RichText::new("Sun, fog, sky and effects: Settings > Viewports").small().weak());
                     });
-                    if ui.add(egui::Button::new("Focus selection").shortcut_text("F")).clicked() {
+                    if ui.add(egui::Button::new("Focus selection").shortcut_text(self.keymap.text(crate::keymap::Action::Focus))).clicked() {
                         ui.close_menu();
                         self.focus();
                     }
@@ -2413,8 +2463,8 @@ impl AnvilApp {
                     for row in tools.chunks(2) {
                         ui.horizontal(|ui| {
                             for t in row {
-                                let key = t.key().map(|(_, k)| k);
-                                if crate::themes::tool_button(ui, self.tool == *t, t.label(), key, w).on_hover_text(t.hint()).clicked() {
+                                let key = t.actions().iter().map(|a| self.keymap.text(*a)).find(|k| !k.is_empty());
+                                if crate::themes::tool_button(ui, self.tool == *t, t.label(), key.as_deref(), w).on_hover_text(t.hint()).clicked() {
                                     pick = Some(*t);
                                 }
                             }
@@ -3777,10 +3827,18 @@ impl AnvilApp {
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0f32, if hovered { Color32::from_gray(140) } else { Color32::from_gray(45) }), StrokeKind::Inside);
     }
 
-    /// Right-mouse look + WASD fly, middle-drag pan and scroll dolly.
+    /// Camera keys and mouse: right drag looks, WASD / Q E fly (while the
+    /// right mouse is held, or whenever the mouse is over the view with the
+    /// Studio preset), middle drag pans, scroll zooms, `,` / `.` orbit.
     fn camera_nav(&mut self, rect: Rect, resp: &egui::Response, ctx: &egui::Context) {
+        use crate::keymap::Action as A;
         let (dt, scroll, sec_down, mods) = ctx.input(|i| (i.stable_dt.min(0.1), i.raw_scroll_delta.y, i.pointer.secondary_down(), i.modifiers));
-        let key = |k: Key| ctx.input(|i| i.key_down(k));
+        let km = self.keymap.clone();
+        let held = |a: A| ctx.input(|i| km.held(i, a));
+        let typing = ctx.wants_keyboard_input();
+        let mouse_fly = sec_down && (resp.hovered() || resp.dragged_by(PointerButton::Secondary));
+        let flying = !typing && (mouse_fly || (km.fly_without_mouse() && resp.hovered()));
+        let boost = if mods.shift { km.shift_speed() } else { 1.0 };
         if self.cam.is_ortho() {
             // flat views: pan with right / middle drag (or WASD), zoom to the cursor
             let upp = self.cam.ortho * 2.0 / rect.height().max(1.0);
@@ -3788,22 +3846,20 @@ impl AnvilApp {
                 let d = resp.drag_delta();
                 self.cam.pos += (-self.cam.right() * d.x + self.cam.up() * d.y) * upp;
             }
-            if sec_down && resp.hovered() {
+            if flying {
                 let mut mv = Vec3::ZERO;
-                if key(Key::W) {
-                    mv += self.cam.up();
+                for (a, dir) in [(A::FlyForward, self.cam.up()), (A::FlyBack, -self.cam.up()), (A::FlyRight, self.cam.right()), (A::FlyLeft, -self.cam.right())] {
+                    if held(a) {
+                        mv += dir;
+                    }
                 }
-                if key(Key::S) {
-                    mv -= self.cam.up();
+                if mv != Vec3::ZERO {
+                    self.cam.pos += mv * self.cam.ortho * dt * boost;
+                    ctx.request_repaint();
                 }
-                if key(Key::D) {
-                    mv += self.cam.right();
+                if mouse_fly {
+                    ctx.request_repaint();
                 }
-                if key(Key::A) {
-                    mv -= self.cam.right();
-                }
-                self.cam.pos += mv * self.cam.ortho * dt * if mods.shift { 3.0 } else { 1.0 };
-                ctx.request_repaint();
             }
             if let (true, Some(hp)) = (scroll != 0.0, resp.hover_pos()) {
                 let fov = self.settings.fov;
@@ -3820,32 +3876,31 @@ impl AnvilApp {
             self.cam.yaw += d.x * 0.005;
             self.cam.pitch = (self.cam.pitch - d.y * 0.005).clamp(-1.54, 1.54);
         }
-        if sec_down && (resp.hovered() || resp.dragged_by(PointerButton::Secondary)) {
+        if flying {
             let (f, r) = (self.cam.forward(), self.cam.right());
             let mut mv = Vec3::ZERO;
-            if key(Key::W) {
-                mv += f;
-            }
-            if key(Key::S) {
-                mv -= f;
-            }
-            if key(Key::D) {
-                mv += r;
-            }
-            if key(Key::A) {
-                mv -= r;
-            }
-            if key(Key::E) {
-                mv += Vec3::Y;
-            }
-            if key(Key::Q) {
-                mv -= Vec3::Y;
+            for (a, dir) in [(A::FlyForward, f), (A::FlyBack, -f), (A::FlyRight, r), (A::FlyLeft, -r), (A::FlyUp, Vec3::Y), (A::FlyDown, -Vec3::Y)] {
+                if held(a) {
+                    mv += dir;
+                }
             }
             if mv != Vec3::ZERO {
-                let sp = self.settings.cam_speed * if mods.shift { 3.0 } else { 1.0 };
-                self.cam.pos += mv.normalize() * sp * dt;
+                self.cam.pos += mv.normalize() * self.settings.cam_speed * boost * dt;
+                ctx.request_repaint();
             }
-            ctx.request_repaint();
+            if mouse_fly {
+                ctx.request_repaint();
+            }
+            // `,` / `.`: circle around the last focused selection (or the point ahead)
+            let turn = (held(A::OrbitRight) as i32 - held(A::OrbitLeft) as i32) as f32;
+            if turn != 0.0 {
+                let fw = self.cam.forward();
+                let pivot = self.cam_pivot.unwrap_or_else(|| ray_plane(self.cam.pos, fw, self.work_y).filter(|p| (*p - self.cam.pos).length() < 400.0).unwrap_or(self.cam.pos + fw * 40.0));
+                let a = turn * std::f32::consts::FRAC_PI_2 * dt * boost;
+                self.cam.pos = pivot + Quat::from_rotation_y(a) * (self.cam.pos - pivot);
+                self.cam.yaw -= a;
+                ctx.request_repaint();
+            }
         }
         if resp.dragged_by(PointerButton::Middle) {
             let d = resp.drag_delta();
@@ -3853,7 +3908,12 @@ impl AnvilApp {
             self.cam.pos += (-self.cam.right() * d.x + self.cam.up() * d.y) * k;
         }
         if resp.hovered() && scroll != 0.0 {
-            self.cam.pos += self.cam.forward() * scroll * 0.0025 * self.settings.cam_speed;
+            let step = scroll * 0.0025 * self.settings.cam_speed;
+            let dir = match resp.hover_pos() {
+                Some(hp) if km.zoom_to_cursor() => self.cam.ray(rect, self.settings.fov, hp).1,
+                _ => self.cam.forward(),
+            };
+            self.cam.pos += dir * step;
         }
     }
 
@@ -4330,22 +4390,26 @@ impl AnvilApp {
         let _ = rect;
     }
 
-    /// W / E / R pick move / rotate / scale, X toggles local / global.
+    /// Move / rotate / scale handles and local / global axes (W E R X, or Ctrl+2-4 / Ctrl+L).
     fn gizmo_keys(&mut self, ctx: &egui::Context) {
-        let (w, e, r, x) = ctx.input(|i| (i.key_pressed(Key::W), i.key_pressed(Key::E), i.key_pressed(Key::R), i.key_pressed(Key::X)));
-        if w {
-            self.gizmo_mode = 0;
+        use crate::keymap::Action as A;
+        if self.edit.is_none() && self.is_place_tool() {
+            return; // R turns what's being placed
         }
-        if e {
-            self.gizmo_mode = 1;
+        let km = &self.keymap;
+        let hit = |a: A| ctx.input(|i| km.pressed(i, a));
+        let mode = [(A::GizmoMove, 0u8), (A::GizmoRotate, 1), (A::GizmoScale, 2)].into_iter().find(|(a, _)| hit(*a)).map(|(_, m)| m);
+        let space = hit(A::GizmoSpace);
+        if let Some(m) = mode {
+            self.gizmo_mode = m;
+            if self.edit.is_none() {
+                self.tool = Tool::Select;
+            }
         }
-        if r {
-            self.gizmo_mode = 2;
-        }
-        if x {
+        if space {
             self.gizmo_local = !self.gizmo_local;
         }
-        if w || e || r || x {
+        if mode.is_some() || space {
             self.status = format!("Gizmo: {} ({} axes)", self.gizmo_mode_name(), if self.gizmo_local { "local" } else { "global" });
         }
     }
@@ -4356,8 +4420,9 @@ impl AnvilApp {
             self.settings.collisions = !self.settings.collisions;
             let _ = self.settings.save();
         }
-        for (i, (label, key)) in [("✥ Move", "W"), ("⟳ Rotate", "E"), ("⤢ Scale", "R")].iter().enumerate() {
-            if ui.selectable_label(self.gizmo_mode == i as u8, *label).on_hover_text(format!("{key}")).clicked() {
+        use crate::keymap::Action as A;
+        for (i, (label, a)) in [("✥ Move", A::GizmoMove), ("⟳ Rotate", A::GizmoRotate), ("⤢ Scale", A::GizmoScale)].iter().enumerate() {
+            if ui.selectable_label(self.gizmo_mode == i as u8, *label).on_hover_text(self.keymap.text(*a)).clicked() {
                 self.gizmo_mode = i as u8;
                 if self.edit.is_none() {
                     self.tool = Tool::Select;
@@ -4365,7 +4430,7 @@ impl AnvilApp {
             }
         }
         let space = if self.gizmo_local { "Local" } else { "Global" };
-        if ui.selectable_label(self.gizmo_local, space).on_hover_text("X: move / rotate / scale along the object's own axes (Local) or the world's (Global)").clicked() {
+        if ui.selectable_label(self.gizmo_local, space).on_hover_text(format!("{}: move / rotate / scale along the object's own axes (Local) or the world's (Global)", self.keymap.text(A::GizmoSpace))).clicked() {
             self.gizmo_local = !self.gizmo_local;
         }
     }
