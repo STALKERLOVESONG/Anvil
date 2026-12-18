@@ -315,7 +315,11 @@ impl AnvilApp {
         let mut open = true;
         let mut place: Option<String> = None;
         egui::Window::new("Footlong prefabs").open(&mut open).default_width(300.0).default_height(520.0).show(ctx, |ui| {
-            ui.label(RichText::new("The game's own objects, placed by reference: only the id goes in the .mustard pack, H3VR2Lib spawns the real thing. The box is its real size, the arrow its front.").small().weak());
+            ui.label(
+                RichText::new("The game's own objects, placed by reference: only the id goes in the .mustard pack, H3VR2Lib spawns the real thing. The box is its real size, the arrow its front.")
+                    .small()
+                    .weak(),
+            );
             ui.horizontal(|ui| {
                 ui.label("Filter");
                 ui.text_edit_singleline(&mut self.fl_prefabs.filter);

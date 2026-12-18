@@ -159,8 +159,12 @@ pub fn local_ipv4s() -> Vec<Ipv4Addr> {
 fn tailscale_peers() -> Vec<Ipv4Addr> {
     let exes = ["tailscale", r"C:\Program Files\Tailscale\tailscale.exe"];
     for exe in exes {
-        let Ok(mut child) =
-            crate::fsx::no_window(&mut std::process::Command::new(exe)).args(["status", "--json"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).stdin(std::process::Stdio::null()).spawn()
+        let Ok(mut child) = crate::fsx::no_window(&mut std::process::Command::new(exe))
+            .args(["status", "--json"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .stdin(std::process::Stdio::null())
+            .spawn()
         else {
             continue;
         };

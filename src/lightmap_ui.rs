@@ -128,7 +128,10 @@ impl AnvilApp {
     pub(crate) fn lm_bake_ui(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
         ui.horizontal(|ui| {
-            changed |= ui.checkbox(&mut self.settings.footlong_bake.enabled, "Baked lighting").on_hover_text("Bake lightmaps and light probes into the level, the way H3VR2 bakes its own levels in Unity").changed();
+            changed |= ui
+                .checkbox(&mut self.settings.footlong_bake.enabled, "Baked lighting")
+                .on_hover_text("Bake lightmaps and light probes into the level, the way H3VR2 bakes its own levels in Unity")
+                .changed();
             if let Some(j) = &self.lm.job {
                 let (stage, f) = j.progress.read();
                 ui.add(egui::ProgressBar::new(f).desired_width(180.0).text(format!("{stage} {:.0}%", f * 100.0)));

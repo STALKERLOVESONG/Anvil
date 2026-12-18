@@ -40,16 +40,24 @@ impl AnvilApp {
         egui::Window::new("Settings").open(&mut open).default_width(580.0).default_height(660.0).vscroll(true).show(ctx, |ui| {
             add_model = settings_ui(ui, &mut self.settings);
             ui.separator();
-            ui.horizontal(|ui| {
-                ui.label("H3VR2 game files");
-                if ui.button("Get game from headset (adb)…").on_hover_text("Copy your own H3VR2 content from your Quest, then place the game's own prefabs (guns, items, hands) to build against. Never exported.").clicked() {
-                    self.game.open = true;
-                    crate::game_pull::start(false);
-                }
-                if ui.button("Game prefabs…").clicked() {
-                    self.game.open = true;
-                }
-            });
+            ui.checkbox(&mut self.settings.footlong_tools, "Footlong (H3VR2) tools")
+                .on_hover_text("Shows the .mustard level export and bake, the Gun and Item Makers (File menu), Footlong prefabs and the H3VR2 game files");
+            if self.settings.footlong_tools {
+                ui.horizontal(|ui| {
+                    ui.label("H3VR2 game files");
+                    if ui
+                        .button("Get game from headset (adb)…")
+                        .on_hover_text("Copy your own H3VR2 content from your Quest, then place the game's own prefabs (guns, items, hands) to build against. Never exported.")
+                        .clicked()
+                    {
+                        self.game.open = true;
+                        crate::game_pull::start(false);
+                    }
+                    if ui.button("Game prefabs…").clicked() {
+                        self.game.open = true;
+                    }
+                });
+            }
             egui::CollapsingHeader::new("Experimental: live sync to Roblox Studio / Blender").default_open(false).show(ui, |ui| {
                 self.live_settings_ui(ui);
             });
@@ -515,6 +523,7 @@ impl AnvilApp {
                     action = Some("unity");
                 }
                 ui.add_space(8.0);
+                if self.settings.footlong_tools {
                 ui.separator();
                 ui.label(RichText::new("Footlong (H3VR2)").strong());
                 ui.label("A .mustard level pack: the textured scene with collision, spawn pads as player spawns, and pads or targets named \"enemy\" as enemy spawns. H3VR2Lib lists it under H3VR2 MENU > Custom Levels.");
@@ -523,6 +532,7 @@ impl AnvilApp {
                 }
                 self.lm_bake_ui(ui);
                 ui.add_space(8.0);
+                }
                 ui.separator();
                 ui.label(RichText::new("Blender").strong());
                 ui.label("The whole scene with textures and lights, one object per Anvil object. With Blender installed, Anvil makes a real .blend where folders are collections.");

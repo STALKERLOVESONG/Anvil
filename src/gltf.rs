@@ -424,7 +424,15 @@ pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
         let world = parent_m * node_matrix(node);
         let mut part = Part { name: node["name"].as_str().unwrap_or("").to_string(), parent, world, ..Default::default() };
         if let Some(mi) = node["mesh"].as_u64() {
-            let mut m = TriMesh { materials: mats.materials.clone(), material_normals: mats.material_normals.clone(), material_alpha: mats.material_alpha.clone(), material_mr: mats.material_mr.clone(), material_metal: mats.material_metal.clone(), material_rough: mats.material_rough.clone(), ..Default::default() };
+            let mut m = TriMesh {
+                materials: mats.materials.clone(),
+                material_normals: mats.material_normals.clone(),
+                material_alpha: mats.material_alpha.clone(),
+                material_mr: mats.material_mr.clone(),
+                material_metal: mats.material_metal.clone(),
+                material_rough: mats.material_rough.clone(),
+                ..Default::default()
+            };
             let (mut uvs, mut uv2, mut any2) = (Vec::new(), Vec::new(), false);
             add_primitives(&g, &g.json["meshes"][mi as usize], Mat4::IDENTITY, no_mat, &mut m, &mut uvs, &mut uv2, &mut any2)?;
             total += m.tris.len();

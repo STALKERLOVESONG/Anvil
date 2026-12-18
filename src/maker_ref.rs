@@ -155,11 +155,7 @@ pub fn glove_for(pick: &str, left: bool) -> Option<Arc<Glove>> {
     let all = gloves();
     let pair = |g: &Glove| g.name.to_ascii_lowercase().replace("left", "").replace("right", "").replace("l_", "").replace("r_", "");
     let picked = all.iter().find(|g| g.file == pick).map(|g| pair(g));
-    all.iter()
-        .filter(|g| g.left == left)
-        .find(|g| picked.as_ref().is_none_or(|p| pair(g) == *p))
-        .or_else(|| all.iter().find(|g| g.left == left))
-        .cloned()
+    all.iter().filter(|g| g.left == left).find(|g| picked.as_ref().is_none_or(|p| pair(g) == *p)).or_else(|| all.iter().find(|g| g.left == left)).cloned()
 }
 
 // ------------------------------------------------------------------ item map overlays
@@ -174,7 +170,12 @@ pub fn item_overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> V
         if let Some(info) = gun_ref::info(pr.reference_or(&spec.base)) {
             let file = gun_ref::cache_dir().join(&info.model);
             if file.is_file() {
-                let mut o = Object::new(Kind::Prop { model: file.to_string_lossy().to_string(), scale: Vec3::splat(100.0), roblox_mesh_id: String::new() }, Vec3::ZERO, [255, 255, 255], Material::SmoothPlastic);
+                let mut o = Object::new(
+                    Kind::Prop { model: file.to_string_lossy().to_string(), scale: Vec3::splat(100.0), roblox_mesh_id: String::new() },
+                    Vec3::ZERO,
+                    [255, 255, 255],
+                    Material::SmoothPlastic,
+                );
                 o.transparency = 1.0 - pr.gun_alpha.clamp(0.05, 1.0);
                 o.collide = false;
                 let mut w = world_mesh(&o, &map.textures, models);
@@ -404,7 +405,10 @@ pub fn reference_ui(ui: &mut egui::Ui, prefs: &mut ViewPrefs, base: &str, guns: 
     let c = gun_ref::config();
     let pack_ok = std::path::Path::new(c.pack.trim()).is_file();
     if !pack_ok {
-        ui.colored_label(Color32::from_rgb(235, 190, 90), "Step 0: show Anvil your game files. Pick footlong.base.hdog (in the game's obb folder) below. It's read on this PC only, to show the real guns and hands.");
+        ui.colored_label(
+            Color32::from_rgb(235, 190, 90),
+            "Step 0: show Anvil your game files. Pick footlong.base.hdog (in the game's obb folder) below. It's read on this PC only, to show the real guns and hands.",
+        );
     } else if !gun_ref::is_set_up() && !matches!(fetch, Fetch::Running(_)) {
         ui.horizontal(|ui| {
             ui.label("Game files found.");
@@ -451,23 +455,30 @@ pub fn reference_ui(ui: &mut egui::Ui, prefs: &mut ViewPrefs, base: &str, guns: 
             let groups: &[&str] = if guns { &["Guns", "Ammo", "Attachments", "Items"] } else { &["Items", "Guns", "Attachments", "Ammo"] };
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 for g in groups {
-                    let rows: Vec<&GamePrefab> = list.iter().filter(|p| p.group == *g && p.is_item() && (q.is_empty() || p.name.to_ascii_lowercase().contains(&q) || p.key.to_ascii_lowercase().contains(&q))).take(400).collect();
+                    let rows: Vec<&GamePrefab> = list
+                        .iter()
+                        .filter(|p| p.group == *g && p.is_item() && (q.is_empty() || p.name.to_ascii_lowercase().contains(&q) || p.key.to_ascii_lowercase().contains(&q)))
+                        .take(400)
+                        .collect();
                     if rows.is_empty() {
                         continue;
                     }
-                    egui::CollapsingHeader::new(format!("{g} ({})", rows.len())).id_salt(("refgrp", *g)).default_open(!q.is_empty() || (guns && *g == "Guns") || (!guns && *g == "Items")).show(ui, |ui| {
-                        for p in rows {
-                            let cached = gun_ref::cache_dir().join(format!("{}.json", gun_ref::short(&p.key))).is_file();
-                            let txt = if cached { RichText::new(&p.name) } else { RichText::new(&p.name).weak() };
-                            if ui.selectable_label(current == p.key, txt).on_hover_text(&p.key).clicked() {
-                                prefs.reference = p.key.clone();
-                                if !cached {
-                                    act = Some(RefAct::Fetch(vec![p.key.clone()]));
+                    egui::CollapsingHeader::new(format!("{g} ({})", rows.len())).id_salt(("refgrp", *g)).default_open(!q.is_empty() || (guns && *g == "Guns") || (!guns && *g == "Items")).show(
+                        ui,
+                        |ui| {
+                            for p in rows {
+                                let cached = gun_ref::cache_dir().join(format!("{}.json", gun_ref::short(&p.key))).is_file();
+                                let txt = if cached { RichText::new(&p.name) } else { RichText::new(&p.name).weak() };
+                                if ui.selectable_label(current == p.key, txt).on_hover_text(&p.key).clicked() {
+                                    prefs.reference = p.key.clone();
+                                    if !cached {
+                                        act = Some(RefAct::Fetch(vec![p.key.clone()]));
+                                    }
+                                    ui.close_menu();
                                 }
-                                ui.close_menu();
                             }
-                        }
-                    });
+                        },
+                    );
                 }
             });
         })
@@ -634,7 +645,6 @@ pub fn pose_picker_ui(ui: &mut egui::Ui, base: &mut String, using: Option<String
     });
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -676,7 +686,10 @@ mod tests {
 
     #[test]
     fn pose_groups_sort_by_what_the_hand_does() {
-        let names: Vec<String> = ["GFullSize_MainGrip", "GFullSize_MainGrip_TriggerPress", "AK_Foregrip", "Shotgun_Pump", "GPistol_Slide_RearPalm", "KitchenKnife_Grip", "GPistol_Magazine_MainGrip"].iter().map(|s| s.to_string()).collect();
+        let names: Vec<String> = ["GFullSize_MainGrip", "GFullSize_MainGrip_TriggerPress", "AK_Foregrip", "Shotgun_Pump", "GPistol_Slide_RearPalm", "KitchenKnife_Grip", "GPistol_Magazine_MainGrip"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let g = pose_groups(&names);
         assert_eq!(g[0].1, vec!["GFullSize_MainGrip".to_string()], "trigger presses aren't holding poses");
         assert_eq!(g[1].1, vec!["AK_Foregrip".to_string()]);

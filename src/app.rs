@@ -1154,7 +1154,12 @@ impl AnvilApp {
             Tool::Prop => match &self.active_model {
                 // game models are in meters: real size in this map's units
                 Some(m) if crate::gun_ref::is_game_asset(m) => {
-                    let mut o = Object::new(Kind::Prop { model: m.clone(), scale: Vec3::splat(crate::game_pull::game_model_scale(&self.map)), roblox_mesh_id: String::new() }, at, [255, 255, 255], Material::SmoothPlastic);
+                    let mut o = Object::new(
+                        Kind::Prop { model: m.clone(), scale: Vec3::splat(crate::game_pull::game_model_scale(&self.map)), roblox_mesh_id: String::new() },
+                        at,
+                        [255, 255, 255],
+                        Material::SmoothPlastic,
+                    );
                     o.name = format!("Game: {}", std::path::Path::new(m).file_stem().and_then(|s| s.to_str()).unwrap_or("prefab"));
                     Some(o)
                 }
@@ -2060,6 +2065,7 @@ impl AnvilApp {
                         ui.close_menu();
                         self.show_export = true;
                     }
+                    if self.settings.footlong_tools {
                     ui.menu_button("Gun Maker (new window)", |ui| {
                         let tip = "A new window the same size as this one: the game's own model (from your game files) with every point where the game has it";
                         for (key, label) in crate::gun_maker::STARTERS {
@@ -2104,6 +2110,7 @@ impl AnvilApp {
                             }
                         }
                     });
+                    }
                     ui.separator();
                     if ui.button("Quit").clicked() {
                         ui.close_menu();
@@ -2289,10 +2296,10 @@ impl AnvilApp {
                 if ui.button("Settings").clicked() {
                     self.show_settings = !self.show_settings;
                 }
-                if ui.button("Footlong prefabs").on_hover_text("Place the game's own VendOS, ATMs, Tippy terminals, doors, lights... in a .mustard level (by reference: no game files are exported)").clicked() {
+                if self.settings.footlong_tools && ui.button("Footlong prefabs").on_hover_text("Place the game's own VendOS, ATMs, Tippy terminals, doors, lights... in a .mustard level (by reference: no game files are exported)").clicked() {
                     self.fl_prefabs.open = !self.fl_prefabs.open;
                 }
-                if ui.button("Game").on_hover_text("Your H3VR2 from the headset (adb) and its prefabs: guns, items, hands").clicked() {
+                if self.settings.footlong_tools && ui.button("Game").on_hover_text("Your H3VR2 from the headset (adb) and its prefabs: guns, items, hands").clicked() {
                     self.game.open = !self.game.open;
                 }
                 if ui.button("Help").clicked() {
@@ -4113,7 +4120,18 @@ impl AnvilApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let t = format!("Anvil{} - {}{}", if self.map.gun.is_some() { " Gun Maker" } else if self.map.item.is_some() { " Item Maker" } else { "" }, self.map.name, if self.dirty { " *" } else { "" });
+        let t = format!(
+            "Anvil{} - {}{}",
+            if self.map.gun.is_some() {
+                " Gun Maker"
+            } else if self.map.item.is_some() {
+                " Item Maker"
+            } else {
+                ""
+            },
+            self.map.name,
+            if self.dirty { " *" } else { "" }
+        );
         if t != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.title = t;
@@ -4451,8 +4469,10 @@ impl AnvilApp {
         self.viewports(ctx);
         if self.play.is_none() {
             self.settings_window(ctx);
-            self.game_files_window(ctx);
-            self.footlong_prefabs_window(ctx);
+            if self.settings.footlong_tools {
+                self.game_files_window(ctx);
+                self.footlong_prefabs_window(ctx);
+            }
             self.help_window(ctx);
             self.textures_window(ctx);
             self.plugins_window(ctx);

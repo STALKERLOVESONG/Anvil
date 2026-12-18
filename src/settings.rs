@@ -186,6 +186,9 @@ pub struct Settings {
 
     /// File names of "move" plugins that are switched on.
     pub enabled_plugins: Vec<String>,
+    /// Show the Footlong (H3VR2) tools: .mustard export and bake, Gun / Item Maker, game prefabs, game files.
+    /// Off by default (Settings > Footlong).
+    pub footlong_tools: bool,
     /// Baked lighting for Footlong (.mustard) levels.
     pub footlong_bake: crate::lightmap::LmSettings,
     /// Footlong levels: have H3VR2Lib build a navmesh so sosigs can walk.
@@ -315,6 +318,7 @@ impl Default for Settings {
             presets: default_presets(),
             model_library: Vec::new(),
             enabled_plugins: vec!["snap_to_part.rhai".into(), "transform_gizmo.rhai".into()],
+            footlong_tools: false,
             footlong_bake: crate::lightmap::LmSettings::default(),
             footlong_navmesh: true,
             roblox_creator_group: false,

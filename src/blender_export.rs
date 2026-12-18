@@ -211,7 +211,11 @@ impl Doc {
                 // normals into the object's own (unscaled) space, like the positions
                 let to_local = |w: Vec3| {
                     let l = (inv * w) * sc;
-                    if l.length_squared() > 1e-12 { l.normalize() } else { n }
+                    if l.length_squared() > 1e-12 {
+                        l.normalize()
+                    } else {
+                        n
+                    }
                 };
                 let sn = smooth.get(ti).copied();
                 match sn {
@@ -295,7 +299,11 @@ pub(crate) fn smooth_normals(tris: &[[u32; 3]], pos: &[Vec3]) -> Vec<[Vec3; 3]> 
                     }
                 }
                 let s = sum.normalize_or_zero();
-                if s == Vec3::ZERO { own } else { s }
+                if s == Vec3::ZERO {
+                    own
+                } else {
+                    s
+                }
             };
             [corner(t[0]), corner(t[1]), corner(t[2])]
         })
@@ -517,8 +525,9 @@ print("ANVIL_BLEND_OK")
 
 /// Makes a .blend from a .glb with Blender in the background.
 pub fn make_blend(blender: &Path, glb: &Path, out: &Path) -> Result<(), String> {
-    let res =
-        crate::fsx::no_window(std::process::Command::new(blender).args(["-b", "--factory-startup", "--python-expr", BLENDER_SCRIPT, "--"]).arg(glb).arg(out)).output().map_err(|e| format!("Couldn't start Blender: {e}"))?;
+    let res = crate::fsx::no_window(std::process::Command::new(blender).args(["-b", "--factory-startup", "--python-expr", BLENDER_SCRIPT, "--"]).arg(glb).arg(out))
+        .output()
+        .map_err(|e| format!("Couldn't start Blender: {e}"))?;
     let text = String::from_utf8_lossy(&res.stdout);
     if text.contains("ANVIL_BLEND_OK") && out.is_file() {
         Ok(())

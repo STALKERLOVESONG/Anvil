@@ -61,8 +61,7 @@ const BUNDLED: &[(&str, &str, &str, &str, &str)] = &[
 ];
 
 /// Other profiles in the game that have no short type, known ahead of reading the game files.
-const BUNDLED_EXTRA: &[&str] = &["Boss_Warehouse", "Worker_NoAi", "SoSecGuard_NoAi", "SProfile_SoSecGuard_T2_SecCard", "SProfile_AlertResponse_Range",
-    "SProfile_Greydog_Basic_Melee_Onboarding"];
+const BUNDLED_EXTRA: &[&str] = &["Boss_Warehouse", "Worker_NoAi", "SoSecGuard_NoAi", "SProfile_SoSecGuard_T2_SecCard", "SProfile_AlertResponse_Range", "SProfile_Greydog_Basic_Melee_Onboarding"];
 
 const GROUP_MORE: &str = "More profiles from the game";
 const GROUP_TEST: &str = "Test / dev profiles";
@@ -100,10 +99,8 @@ pub fn normalize_custom(t: &str) -> String {
 
 /// The picker's list: the bundled types, then every other profile (the game's, when read, else the known extras).
 pub fn build_choices(game: &[String]) -> Vec<SosigChoice> {
-    let mut out: Vec<SosigChoice> = BUNDLED
-        .iter()
-        .map(|(v, n, g, p, d)| SosigChoice { value: v.to_string(), is_profile: false, name: n.to_string(), group: g.to_string(), desc: format!("{d} (SProfile_{p})") })
-        .collect();
+    let mut out: Vec<SosigChoice> =
+        BUNDLED.iter().map(|(v, n, g, p, d)| SosigChoice { value: v.to_string(), is_profile: false, name: n.to_string(), group: g.to_string(), desc: format!("{d} (SProfile_{p})") }).collect();
     let covered: Vec<String> = BUNDLED.iter().map(|b| format!("SProfile_{}", b.3)).collect();
     let extra: Vec<String> = if game.is_empty() { BUNDLED_EXTRA.iter().map(|s| s.to_string()).collect() } else { game.to_vec() };
     let mut more: Vec<SosigChoice> = extra
@@ -222,13 +219,8 @@ pub fn side_of(team: &str, neutral: bool) -> usize {
     }
 }
 
-pub const BEHAVIOURS: &[(&str, &str)] = &[
-    ("default", "Game default"),
-    ("idle", "Idle (stands here)"),
-    ("wander", "Wander around"),
-    ("guard", "Guard (watches the arrow's way)"),
-    ("patrol", "Patrol (walks the points)"),
-];
+pub const BEHAVIOURS: &[(&str, &str)] =
+    &[("default", "Game default"), ("idle", "Idle (stands here)"), ("wander", "Wander around"), ("guard", "Guard (watches the arrow's way)"), ("patrol", "Patrol (walks the points)")];
 
 // ------------------------------------------------------------------ UI
 
@@ -245,11 +237,7 @@ pub fn sosig_rows(ui: &mut egui::Ui, options: &mut serde_json::Map<String, Value
     let profile = s(options.get("profile"));
     let id = ui.make_persistent_id("insp_sosig_pick");
     let (mut filter, mut custom): (String, bool) = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
-    let current = if profile.is_empty() {
-        choices.iter().find(|c| !c.is_profile && c.value == sosig)
-    } else {
-        choices.iter().find(|c| c.is_profile && c.value == profile)
-    };
+    let current = if profile.is_empty() { choices.iter().find(|c| !c.is_profile && c.value == sosig) } else { choices.iter().find(|c| c.is_profile && c.value == profile) };
     let custom_now = custom || (!profile.is_empty() && current.is_none());
     let label = match current {
         Some(c) if !custom => c.name.clone(),
@@ -260,40 +248,35 @@ pub fn sosig_rows(ui: &mut egui::Ui, options: &mut serde_json::Map<String, Value
     ui.label("Sosig");
     let mut picked: Option<SosigChoice> = None;
     let mut want_custom = false;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(label)
-        .width(230.0)
-        .height(380.0)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show_ui(ui, |ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Search sosigs…").desired_width(210.0));
-            if !r.has_focus() && filter.is_empty() {
-                r.request_focus();
+    egui::ComboBox::from_id_salt(id).selected_text(label).width(230.0).height(380.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Search sosigs…").desired_width(210.0));
+        if !r.has_focus() && filter.is_empty() {
+            r.request_focus();
+        }
+        let q = filter.to_lowercase();
+        let mut group = "";
+        for c in &choices {
+            if !q.is_empty() && !c.name.to_lowercase().contains(&q) && !c.value.to_lowercase().contains(&q) && !c.group.to_lowercase().contains(&q) {
+                continue;
             }
-            let q = filter.to_lowercase();
-            let mut group = "";
-            for c in &choices {
-                if !q.is_empty() && !c.name.to_lowercase().contains(&q) && !c.value.to_lowercase().contains(&q) && !c.group.to_lowercase().contains(&q) {
-                    continue;
-                }
-                if c.group != group {
-                    group = &c.group;
-                    ui.add_space(3.0);
-                    ui.label(RichText::new(group).strong().small());
-                }
-                let sel = current.is_some_and(|x| x.value == c.value) && !custom_now;
-                if ui.selectable_label(sel, &c.name).on_hover_text(&c.desc).clicked() {
-                    picked = Some(c.clone());
-                }
+            if c.group != group {
+                group = &c.group;
+                ui.add_space(3.0);
+                ui.label(RichText::new(group).strong().small());
             }
-            ui.separator();
-            if ui.selectable_label(custom_now, "Custom id…").on_hover_text("Type any SosigProfile name or extref").clicked() {
-                want_custom = true;
+            let sel = current.is_some_and(|x| x.value == c.value) && !custom_now;
+            if ui.selectable_label(sel, &c.name).on_hover_text(&c.desc).clicked() {
+                picked = Some(c.clone());
             }
-            if picked.is_some() || want_custom {
-                ui.memory_mut(|m| m.close_popup());
-            }
-        });
+        }
+        ui.separator();
+        if ui.selectable_label(custom_now, "Custom id…").on_hover_text("Type any SosigProfile name or extref").clicked() {
+            want_custom = true;
+        }
+        if picked.is_some() || want_custom {
+            ui.memory_mut(|m| m.close_popup());
+        }
+    });
     ui.end_row();
     if let Some(c) = picked {
         if c.is_profile {

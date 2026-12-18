@@ -334,13 +334,7 @@ impl ItemSpec {
 // ------------------------------------------------------------------ templates
 
 /// (key, menu label).
-pub const TEMPLATES: [(&str, &str); 5] = [
-    ("knife", "Knife (melee)"),
-    ("hatchet", "Hatchet (melee)"),
-    ("hammer", "Hammer (tool)"),
-    ("grenade", "Grenade (throwable)"),
-    ("misc", "Misc item (box)"),
-];
+pub const TEMPLATES: [(&str, &str); 5] = [("knife", "Knife (melee)"), ("hatchet", "Hatchet (melee)"), ("hammer", "Hammer (tool)"), ("grenade", "Grenade (throwable)"), ("misc", "Misc item (box)")];
 
 /// A template's game base item, category, storage and mass (kg), as the game has that item. The player's own
 /// game supplies the item at runtime; nothing of theirs is copied into Anvil or the pack.

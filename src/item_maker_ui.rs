@@ -3,8 +3,8 @@
 use crate::app::AnvilApp;
 use crate::gun_maker::HandPose;
 use crate::gun_ref;
+use crate::item_maker::{self, Category, PocketSize, Point, Role, TEMPLATES};
 use crate::maker_ref::{self, Issue, RefAct, Step};
-use crate::item_maker::{self, Category, Point, PocketSize, Role, TEMPLATES};
 use crate::map::Map;
 use crate::map::{Kind, Material, Object};
 use eframe::egui::{self, RichText};
@@ -54,7 +54,8 @@ impl AnvilApp {
         {
             // the base item (and the picked reference) and their grips' poses, once each
             let pr = gun_ref::prefs();
-            let poses: Vec<String> = spec.points.iter().filter_map(|t| t.pose.as_ref()).map(|p| p.base.trim().to_string()).filter(|b| !b.is_empty() && gun_ref::pose_names().iter().any(|n| n == b)).collect();
+            let poses: Vec<String> =
+                spec.points.iter().filter_map(|t| t.pose.as_ref()).map(|p| p.base.trim().to_string()).filter(|b| !b.is_empty() && gun_ref::pose_names().iter().any(|n| n == b)).collect();
             gun_ref::fetch_missing_refs(vec![spec.base.trim().to_string(), pr.reference.trim().to_string()], poses);
         }
         let mut prefs = gun_ref::prefs();
@@ -312,7 +313,13 @@ impl AnvilApp {
                 }
             }
         }
-        if prefs.show_gun != prefs_before.show_gun || prefs.show_hands != prefs_before.show_hands || prefs.gun_alpha != prefs_before.gun_alpha || prefs.reference != prefs_before.reference || prefs.glove != prefs_before.glove || prefs.labels != prefs_before.labels {
+        if prefs.show_gun != prefs_before.show_gun
+            || prefs.show_hands != prefs_before.show_hands
+            || prefs.gun_alpha != prefs_before.gun_alpha
+            || prefs.reference != prefs_before.reference
+            || prefs.glove != prefs_before.glove
+            || prefs.labels != prefs_before.labels
+        {
             gun_ref::set_prefs(prefs);
         }
         if spec != before {
@@ -438,14 +445,23 @@ fn item_steps(map: &crate::map::Map, spec: &item_maker::ItemSpec, issues: &[Issu
     let pt = |p: Point| spec.point_object(map, p);
     let imported = spec.parts.iter().any(|t| map.get(t.object).is_some_and(|o| matches!(&o.kind, Kind::Prop { model, .. } if !gun_ref::is_game_asset(model))));
     vec![
-        Step::new("Show Anvil your game files", gun_ref::is_set_up(), "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real items, gloves and hand poses from it (on this PC only)."),
-        Step::new("Pick the base item", !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(), "The game item yours works like (how it cuts, hits, sounds). Pick it as the Reference, then \"Use as base item\". It shows see-through to size your model against."),
+        Step::new(
+            "Show Anvil your game files",
+            gun_ref::is_set_up(),
+            "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real items, gloves and hand poses from it (on this PC only).",
+        ),
+        Step::new(
+            "Pick the base item",
+            !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(),
+            "The game item yours works like (how it cuts, hits, sounds). Pick it as the Reference, then \"Use as base item\". It shows see-through to size your model against.",
+        ),
         if spec.is_reskin() {
             Step::new("Paint your textures", !spec.skins.is_empty(), "Reskin: pick each piece's colour texture (your own PNG, painted on the game model's UVs).")
         } else {
             Step::new("Bring in your model", imported, "Parts > Handle / Head / Body > Import model… (a .glb/.obj in meters), lined up on the game's model.")
         },
-        Step::new("Main grip: where the hand holds", pt(Point::GripMain).is_some(), "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your handle.").selects(pt(Point::GripMain)),
+        Step::new("Main grip: where the hand holds", pt(Point::GripMain).is_some(), "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your handle.")
+            .selects(pt(Point::GripMain)),
         Step::new("Pocket size", !spec.storage.from_base || !spec.base.trim().is_empty(), "Inventory: which pockets and slots it fits."),
         Step::new("Second grip (two hands)", pt(Point::GripSupport).is_some(), "The G2 point for the other hand.").selects(pt(Point::GripSupport)).optional(),
         Step::new("Pocket origin", pt(Point::Pocket).is_some(), "The PK arrow: how it sits in a pocket.").selects(pt(Point::Pocket)).optional(),

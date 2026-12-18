@@ -83,7 +83,6 @@ pub struct Xf {
     pub rot: [f32; 4],
 }
 
-
 #[allow(dead_code)] // mirrors the extractor's JSON
 #[derive(Clone, Debug, Deserialize)]
 pub struct RefGrip {
@@ -503,17 +502,16 @@ pub fn default_pack() -> Option<String> {
         home.join("source").join("repos").join("FootlongMods").join("refs").join("game").join("obb").join("footlong.base.hdog"),
         local.join("Anvil").join("game").join("footlong.base.hdog"),
     ]
-        .into_iter()
-        .find(|p| p.is_file())
-        .map(|p| p.to_string_lossy().to_string())
+    .into_iter()
+    .find(|p| p.is_file())
+    .map(|p| p.to_string_lossy().to_string())
 }
 
 /// The newest Python in its default per-user install folder, else "python" from PATH.
 fn default_python() -> String {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
-    let mut found: Vec<PathBuf> = std::fs::read_dir(local.join("Programs").join("Python"))
-        .map(|d| d.flatten().map(|e| e.path().join("python.exe")).filter(|p| p.is_file()).collect())
-        .unwrap_or_default();
+    let mut found: Vec<PathBuf> =
+        std::fs::read_dir(local.join("Programs").join("Python")).map(|d| d.flatten().map(|e| e.path().join("python.exe")).filter(|p| p.is_file()).collect()).unwrap_or_default();
     found.sort();
     found.pop().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "python".into())
 }
@@ -699,7 +697,8 @@ pub fn bone_parent(i: usize) -> Option<usize> {
 }
 
 /// Joints each finger bends at (and how far, at full curl), as H3VR2Lib does it.
-const BENDS: [&[(usize, f32)]; 5] = [&[(2, 10.0), (3, 25.0), (4, 25.0)], &[(7, 35.0), (8, 35.0), (9, 20.0)], &[(12, 35.0), (13, 35.0), (14, 20.0)], &[(17, 35.0), (18, 35.0), (19, 20.0)], &[(22, 35.0), (23, 35.0), (24, 20.0)]];
+const BENDS: [&[(usize, f32)]; 5] =
+    [&[(2, 10.0), (3, 25.0), (4, 25.0)], &[(7, 35.0), (8, 35.0), (9, 20.0)], &[(12, 35.0), (13, 35.0), (14, 20.0)], &[(17, 35.0), (18, 35.0), (19, 20.0)], &[(22, 35.0), (23, 35.0), (24, 20.0)]];
 const TIPS: [usize; 5] = [5, 10, 15, 20, 25];
 
 /// The hand's bones in the grab point's space (meters): forward kinematics, then each finger curled.
@@ -819,7 +818,13 @@ pub fn hand_mesh(bones: &[(Vec3, Quat)], at: Vec3, rot: Quat, left: bool) -> (Ve
     };
     // fingers: thumb thicker, tips thinner
     for (f, (root, tip)) in [(2usize, 5usize), (6, 10), (11, 15), (16, 20), (21, 25)].into_iter().enumerate() {
-        let r0 = if f == 0 { 1.0 } else if f == 4 { 0.72 } else { 0.85 };
+        let r0 = if f == 0 {
+            1.0
+        } else if f == 4 {
+            0.72
+        } else {
+            0.85
+        };
         for i in root..=tip {
             if let Some(j) = bone_parent(i) {
                 if j == 1 && f != 0 {
@@ -923,7 +928,13 @@ pub fn between(rest: (Vec3, Quat), moved: (Vec3, Quat), t: f32, part: (Vec3, Qua
 pub fn hand_overlay(pose: &PoseData, hp: &HandPose, left: bool, at: Vec3, rot: Quat, tag: &str, pr: &ViewPrefs, map: &Map, models: &mut ModelCache) -> Option<Arc<WorldMesh>> {
     let glove = crate::maker_ref::glove_for(&pr.glove, left && has_own_left(pose));
     let key = format!("hand|{}|{}|{:?}|{}|{}|{}", pose.name, xf_key(at, rot), hp.curl, left, tag, glove.as_ref().map(|g| g.file.as_str()).unwrap_or("-"));
-    let color = if tag == "grip_main" { [236, 178, 140] } else if tag == "grip_support" { [140, 190, 236] } else { [150, 220, 150] };
+    let color = if tag == "grip_main" {
+        [236, 178, 140]
+    } else if tag == "grip_support" {
+        [140, 190, 236]
+    } else {
+        [150, 220, 150]
+    };
     cached(key, || {
         let (mut bones, mirror) = hand_bones(pose, hp.curl, left);
         let (verts, faces, color) = match &glove {
@@ -1063,7 +1074,6 @@ pub fn fit_to_game(map: &mut crate::map::Map) -> Result<String, String> {
     map.gun = Some(spec);
     Ok(format!("Lined up with the game's {}: grips and magazine are where the game has them.", info.name))
 }
-
 
 /// One point the game has: where it goes (map units: cm, glTF axes) and, for a grip, the game's hand pose.
 #[derive(Clone, Debug)]

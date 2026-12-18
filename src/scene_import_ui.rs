@@ -88,7 +88,8 @@ impl AnvilApp {
                     ui.label("Scale");
                     ui.add(egui::DragValue::new(&mut opts.scale).speed(0.01).range(0.001..=1000.0)).on_hover_text("1 = the size it was modelled at");
                 });
-                ui.checkbox(&mut opts.apply, "Apply transform").on_hover_text("Bake each object's rotation and scale into its mesh (props keep only their position). Off: props keep the object's rotation.");
+                ui.checkbox(&mut opts.apply, "Apply transform")
+                    .on_hover_text("Bake each object's rotation and scale into its mesh (props keep only their position). Off: props keep the object's rotation.");
                 ui.checkbox(&mut opts.replace, "Replace the last import of this file").on_hover_text("Re-exported from Blender? This swaps the old meshes, spawns and lights for the new ones.");
                 ui.separator();
                 ui.label(RichText::new("Names: *_col / UCX_* = collision only · *_nocol = no collision · *_spawn_player / *_spawn_enemy = spawns").weak().small());

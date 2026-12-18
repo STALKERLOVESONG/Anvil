@@ -605,8 +605,20 @@ impl SceneTex {
             metallic: t.metallic,
             tint,
             alpha: t.alpha,
-            metal_f: if !metal_map.is_empty() { 1.0 } else if t.metallic { 0.9 } else { 0.0 },
-            rough_f: if !rough_map.is_empty() { 1.0 } else if t.metallic { 0.35 } else { 0.85 },
+            metal_f: if !metal_map.is_empty() {
+                1.0
+            } else if t.metallic {
+                0.9
+            } else {
+                0.0
+            },
+            rough_f: if !rough_map.is_empty() {
+                1.0
+            } else if t.metallic {
+                0.35
+            } else {
+                0.85
+            },
             rough_map,
             metal_map,
             mr_map: String::new(),

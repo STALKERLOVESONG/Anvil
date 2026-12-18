@@ -1092,17 +1092,7 @@ fn dilate(a: &mut LmAtlas, filled: &mut [bool], rounds: usize) {
 /// The 9 real SH basis functions at `d` (unit).
 pub fn sh_basis(d: Vec3) -> [f32; 9] {
     let (x, y, z) = (d.x, d.y, d.z);
-    [
-        0.282_095,
-        0.488_603 * y,
-        0.488_603 * z,
-        0.488_603 * x,
-        1.092_548 * x * y,
-        1.092_548 * y * z,
-        0.315_392 * (3.0 * z * z - 1.0),
-        1.092_548 * x * z,
-        0.546_274 * (x * x - y * y),
-    ]
+    [0.282_095, 0.488_603 * y, 0.488_603 * z, 0.488_603 * x, 1.092_548 * x * y, 1.092_548 * y * z, 0.315_392 * (3.0 * z * z - 1.0), 1.092_548 * x * z, 0.546_274 * (x * x - y * y)]
 }
 
 /// Directions spread evenly over the sphere.
@@ -1306,8 +1296,7 @@ pub fn rgbe_decode(p: [u8; 4]) -> [f32; 3] {
 /// The bake as level.json's "bakedLighting" (lightmap files named lightmap-N.png next to it).
 pub fn level_json(b: &LmBake) -> serde_json::Value {
     use serde_json::json;
-    let renderers: serde_json::Map<String, serde_json::Value> =
-        b.objects.iter().map(|(id, o)| (id.to_string(), json!({ "lightmap": o.atlas, "scaleOffset": o.scale_offset }))).collect();
+    let renderers: serde_json::Map<String, serde_json::Value> = b.objects.iter().map(|(id, o)| (id.to_string(), json!({ "lightmap": o.atlas, "scaleOffset": o.scale_offset }))).collect();
     let mut v = json!({
         "formatVersion": 1,
         "encoding": "rgbe",

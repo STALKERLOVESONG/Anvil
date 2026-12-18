@@ -666,7 +666,15 @@ pub fn new_gun(base: &str, kind: &str, reskin: bool) -> Map {
     let mut map = Map::default();
     let short = crate::gun_ref::short(base);
     let attachment = kind == "attachment";
-    let name = if short.is_empty() { if attachment { "My Attachment".to_string() } else { "My Gun".to_string() } } else { format!("My {short}") };
+    let name = if short.is_empty() {
+        if attachment {
+            "My Attachment".to_string()
+        } else {
+            "My Gun".to_string()
+        }
+    } else {
+        format!("My {short}")
+    };
     map.name = name.clone();
     map.add_folder("Gun parts", None);
     map.add_folder("Gun points", None);
@@ -940,7 +948,9 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
         if !st.rounds.is_empty() {
             put("rounds", json!(st.rounds));
         }
-        for (k, x) in [("recoil", st.recoil), ("barrelLength", st.barrel_length), ("inaccuracy", st.inaccuracy), ("spring", st.spring), ("boltMass", st.bolt_mass), ("hammerDropTime", st.hammer_drop_time)] {
+        for (k, x) in
+            [("recoil", st.recoil), ("barrelLength", st.barrel_length), ("inaccuracy", st.inaccuracy), ("spring", st.spring), ("boltMass", st.bolt_mass), ("hammerDropTime", st.hammer_drop_time)]
+        {
             if let Some(x) = x {
                 put(k, json!(x));
             }
@@ -953,12 +963,8 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
         }
         o.insert("settings".into(), Value::Object(m));
     }
-    let sounds: serde_json::Map<String, Value> = spec
-        .sounds
-        .iter()
-        .filter(|(_, v)| !v.trim().is_empty())
-        .map(|(k, v)| (k.clone(), json!(if v.trim().starts_with("extref://") { v.trim().to_string() } else { packed(v.trim()) })))
-        .collect();
+    let sounds: serde_json::Map<String, Value> =
+        spec.sounds.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), json!(if v.trim().starts_with("extref://") { v.trim().to_string() } else { packed(v.trim()) }))).collect();
     if !sounds.is_empty() {
         o.insert("sounds".into(), Value::Object(sounds));
     }

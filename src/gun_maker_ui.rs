@@ -433,7 +433,15 @@ impl AnvilApp {
         let near = Role::ALL
             .iter()
             .filter_map(|r| r.motion())
-            .find_map(|(a, b)| if a == p { Some(b) } else if b == p { Some(a) } else { None })
+            .find_map(|(a, b)| {
+                if a == p {
+                    Some(b)
+                } else if b == p {
+                    Some(a)
+                } else {
+                    None
+                }
+            })
             .and_then(|o| self.map.gun.as_ref().and_then(|s| s.point_object(&self.map, o)))
             .and_then(|id| self.map.get(id))
             .map(|o| (o.pos, o.rot));
@@ -495,11 +503,15 @@ fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
     maker_ref::pose_picker_ui(ui, &mut pose.base, using.clone(), "The base gun's");
     egui::Grid::new("hand_pose").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
         ui.label("Showing");
-        ui.label(RichText::new(match &using {
-            Some(n) => format!("the game's \"{n}\" pose"),
-            None if pose.base.trim().is_empty() => "no game pose yet: read your game files (Game reference)".to_string(),
-            None => "reading that pose from your game files…".to_string(),
-        }).weak().small());
+        ui.label(
+            RichText::new(match &using {
+                Some(n) => format!("the game's \"{n}\" pose"),
+                None if pose.base.trim().is_empty() => "no game pose yet: read your game files (Game reference)".to_string(),
+                None => "reading that pose from your game files…".to_string(),
+            })
+            .weak()
+            .small(),
+        );
         ui.end_row();
         ui.label("Hands");
         egui::ComboBox::from_id_salt("pose_hand").selected_text(pose.hand.clone()).show_ui(ui, |ui| {
@@ -558,7 +570,6 @@ pub(crate) fn game_files_ui(ui: &mut egui::Ui) {
     }
 }
 
-
 /// The first-gun checklist, ticked from the map as it is.
 fn gun_steps(map: &crate::map::Map, spec: &gun_maker::GunSpec, issues: &[Issue]) -> Vec<Step> {
     let pt = |p: Point| spec.point_object(map, p);
@@ -573,21 +584,59 @@ fn gun_steps(map: &crate::map::Map, spec: &gun_maker::GunSpec, issues: &[Issue])
         }
     });
     vec![
-        Step::new("Show Anvil your game files", gun_ref::is_set_up(), "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real guns, gloves and hand poses from it (on this PC only)."),
-        Step::new("Pick the base gun", !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(), "The game gun yours works like (action, ammo, sounds). Pick it as the Reference, then \"Use as base gun\". It shows see-through to size your model against."),
+        Step::new(
+            "Show Anvil your game files",
+            gun_ref::is_set_up(),
+            "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real guns, gloves and hand poses from it (on this PC only).",
+        ),
+        Step::new(
+            "Pick the base gun",
+            !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(),
+            "The game gun yours works like (action, ammo, sounds). Pick it as the Reference, then \"Use as base gun\". It shows see-through to size your model against.",
+        ),
         if spec.is_reskin() {
-            Step::new("Paint your textures", !spec.skins.is_empty(), "Reskin: pick each piece's colour texture (your own PNG, painted on the game model's UVs: \"Game texture\" shows the original to paint over).")
+            Step::new(
+                "Paint your textures",
+                !spec.skins.is_empty(),
+                "Reskin: pick each piece's colour texture (your own PNG, painted on the game model's UVs: \"Game texture\" shows the original to paint over).",
+            )
         } else {
-            Step::new("Bring in your model", imported, "Parts > Frame > Import model… (a .glb/.obj in meters), lined up on the game's model. Moving pieces (slide, trigger, magazine) go in as their own parts.")
+            Step::new(
+                "Bring in your model",
+                imported,
+                "Parts > Frame > Import model… (a .glb/.obj in meters), lined up on the game's model. Moving pieces (slide, trigger, magazine) go in as their own parts.",
+            )
         },
-        Step::new("Main grip: where your hand holds", pt(Point::GripMain).is_some(), "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your grip. \"Start from this gun's layout\" puts it where the game gun has it.").selects(pt(Point::GripMain)),
-        Step::new("Magazine well: seated and start", !has_mag || (pt(Point::MagSeated).is_some() && pt(Point::MagStart).is_some()), "MW points: where the magazine sits when it's in, and where it starts sliding in.").selects(pt(Point::MagSeated)),
+        Step::new(
+            "Main grip: where your hand holds",
+            pt(Point::GripMain).is_some(),
+            "Select the G1 point: the game's hand appears holding it. Move it until the hand sits right on your grip. \"Start from this gun's layout\" puts it where the game gun has it.",
+        )
+        .selects(pt(Point::GripMain)),
+        Step::new(
+            "Magazine well: seated and start",
+            !has_mag || (pt(Point::MagSeated).is_some() && pt(Point::MagStart).is_some()),
+            "MW points: where the magazine sits when it's in, and where it starts sliding in.",
+        )
+        .selects(pt(Point::MagSeated)),
         Step::new("Muzzle: where bullets come out", pt(Point::Muzzle).is_some(), "The MZ arrow at the end of the barrel, pointing forward (+Z).").selects(pt(Point::Muzzle)),
         Step::new("Ejection port", pt(Point::EjectPort).is_some(), "The EJ arrow where casings fly out, pointing the way they go.").selects(pt(Point::EjectPort)).optional(),
-        Step::new("Support grip (other hand)", pt(Point::GripSupport).is_some(), "The G2 point on the handguard / foregrip / pump. Select it to see the hand.").selects(pt(Point::GripSupport)).optional(),
+        Step::new("Support grip (other hand)", pt(Point::GripSupport).is_some(), "The G2 point on the handguard / foregrip / pump. Select it to see the hand.")
+            .selects(pt(Point::GripSupport))
+            .optional(),
         Step::new("Moving parts: slide, bolt, trigger travel", !moving.is_empty() && moves_set, "Moving parts section: Set rest, move the part to its other end, Capture.").optional(),
-        Step::new("Rails, sights, stock, sling", [Point::Mount0, Point::SightFront, Point::StockEnd, Point::Sling].iter().any(|p| pt(*p).is_some()), "RL points move the base gun's rails (scopes, lights); RS/FS sights, ST stock and SG sling are saved for reference.").optional(),
-        Step::new("Settings and sounds", !spec.settings.is_empty() || !spec.sounds.is_empty() || !spec.fire_modes.is_empty(), "Gun settings (magazine size, ammo, fire modes, recoil...) and Sounds (the game's or your own files). Unset = the base gun's.").optional(),
+        Step::new(
+            "Rails, sights, stock, sling",
+            [Point::Mount0, Point::SightFront, Point::StockEnd, Point::Sling].iter().any(|p| pt(*p).is_some()),
+            "RL points move the base gun's rails (scopes, lights); RS/FS sights, ST stock and SG sling are saved for reference.",
+        )
+        .optional(),
+        Step::new(
+            "Settings and sounds",
+            !spec.settings.is_empty() || !spec.sounds.is_empty() || !spec.fire_modes.is_empty(),
+            "Gun settings (magazine size, ammo, fire modes, recoil...) and Sounds (the game's or your own files). Unset = the base gun's.",
+        )
+        .optional(),
         Step::new("Export the gun", !issues.iter().any(|i| i.error), "Fix the red checks below, then Export gun (.mustard) and copy it to the game's mustard folder."),
     ]
 }

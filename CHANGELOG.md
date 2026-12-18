@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.2.0
+
+### Importing
+- **Import map model (FBX, glTF, OBJ)** in the File menu: a level modelled in Blender comes in
+  with every object's materials, textures and UVs, Y up, in real size. Objects named `*_col`
+  or `UCX_*` are collision only, `*_nocol` have no collision.
+- **BSP import** skips volume-only brush entities, so Source maps no longer bring in
+  invisible walls.
+
+### Editing
+- The **transform gizmo** (move / rotate / scale handles) is on from the start.
+- Console tools run without flashing a window.
+
+### MCP
+- `import_model` reports parts that came in without a texture.
+- `render` hides collision-only boxes.
+
+### Footlong (H3VR2) tools, off by default
+Turn them on in **Settings > Footlong (H3VR2) tools**. While they're off, none of this shows in
+the menus, toolbar, Export or Settings.
+- **Footlong level export (.mustard)** in the Export window: the textured scene with PBR
+  materials and collision, player and enemy spawns, the game's bullet surface per object,
+  a navmesh so sosigs can walk, and optional **baked lightmaps** with light probes (indoor
+  and outdoor presets). The pack's id and folder come from the export file name.
+- **Footlong prefabs:** place the game's own VendOS, ATMs, Tippy terminals, doors and lights
+  by reference (no game files are exported). Sosig spawns pick the sosig by name, with side,
+  neutral and behaviour (idle, wander, guard, patrol).
+- **Gun Maker** and **Item Maker** (File menu, each in a new window): start from the game's
+  own model with its gloves, poses and every point the game has, labelled. Reskins,
+  attachments, sounds and settings; custom items with pocket sizes.
+- **H3VR2 game files:** copy your own game content from the headset (adb) to build against.
+  It is never exported.
+- Command line: `anvil --export-mustard <map.anvil> <out.mustard> [--bake] [--preset indoor|outdoor]`,
+  `--export-gun` and `--export-item`.
+
 ## 1.1.0
 
 ### Rendering

@@ -1302,7 +1302,8 @@ pub fn pick_ray_where(scene: &[Arc<WorldMesh>], o: Vec3, d: Vec3, skip: impl Fn(
     let mut best: Option<RayHit> = None;
     // nearest boxes first: once one starts beyond the best hit, nothing
     // further can be nearer (big maps: most objects are never opened)
-    let mut order: Vec<(f32, &Arc<WorldMesh>)> = scene.iter().filter(|wm| !crate::gun_ref::is_overlay(wm.id) && !skip(wm.as_ref())).filter_map(|wm| ray_aabb_entry(o, d, wm.min, wm.max, f32::MAX).map(|t| (t, wm))).collect();
+    let mut order: Vec<(f32, &Arc<WorldMesh>)> =
+        scene.iter().filter(|wm| !crate::gun_ref::is_overlay(wm.id) && !skip(wm.as_ref())).filter_map(|wm| ray_aabb_entry(o, d, wm.min, wm.max, f32::MAX).map(|t| (t, wm))).collect();
     order.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (entry, wm) in order {
         if best.is_some_and(|b| entry > b.t) {

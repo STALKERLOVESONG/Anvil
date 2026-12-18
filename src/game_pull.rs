@@ -105,19 +105,15 @@ fn device(adb: &Path) -> Result<String, String> {
             _ => {}
         }
     }
-    Err(if unauthorized {
-        "Put the headset on and allow USB debugging for this PC, then try again.".into()
-    } else {
-        "No headset found: plug your Quest in by USB with developer mode on.".into()
-    })
+    Err(if unauthorized { "Put the headset on and allow USB debugging for this PC, then try again.".into() } else { "No headset found: plug your Quest in by USB with developer mode on.".into() })
 }
 
 fn pull(force: bool) -> Result<String, String> {
     let adb = adb();
     let serial = device(&adb)?;
     let remote_dir = format!("/sdcard/Android/obb/{PACKAGE}");
-    let listing = run(Command::new(&adb).args(["-s", &serial, "shell", &format!("stat -c '%s %n' {remote_dir}/*.hdog")]))
-        .map_err(|_| format!("H3VR2 isn't on the headset (nothing in {remote_dir})."))?;
+    let listing =
+        run(Command::new(&adb).args(["-s", &serial, "shell", &format!("stat -c '%s %n' {remote_dir}/*.hdog")])).map_err(|_| format!("H3VR2 isn't on the headset (nothing in {remote_dir})."))?;
     let mut files: Vec<(u64, String)> = Vec::new();
     for l in listing.lines() {
         let Some((size, path)) = l.trim().split_once(' ') else { continue };
@@ -198,11 +194,7 @@ fn pull(force: bool) -> Result<String, String> {
     set("Listing game prefabs", 0.98);
     gun_ref::fetch_all(Vec::new(), Vec::new(), Vec::new(), true);
     let gb = total as f64 / 1e9;
-    Ok(if copied == 0 {
-        format!("Your game files are up to date ({gb:.1} GB). Game prefabs are ready.")
-    } else {
-        format!("Got the game from your headset ({gb:.1} GB). Game prefabs are ready.")
-    })
+    Ok(if copied == 0 { format!("Your game files are up to date ({gb:.1} GB). Game prefabs are ready.") } else { format!("Got the game from your headset ({gb:.1} GB). Game prefabs are ready.") })
 }
 
 /// Builds HdogViewer's catalog of the pack (a no-op when it's already complete).

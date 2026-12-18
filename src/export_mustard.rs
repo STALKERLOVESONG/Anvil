@@ -56,7 +56,9 @@ pub fn slug(name: &str) -> String {
 
 /// `*_col` / `UCX_*`: a collider that isn't drawn (see the module notes).
 pub fn is_collision_only(o: &Object) -> bool {
-    o.collide && !matches!(o.kind, Kind::Spawn { .. } | Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::Teleport { .. } | Kind::GamePrefab { .. }) && crate::scene_import::is_collision_only(&o.name)
+    o.collide
+        && !matches!(o.kind, Kind::Spawn { .. } | Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::Teleport { .. } | Kind::GamePrefab { .. })
+        && crate::scene_import::is_collision_only(&o.name)
 }
 
 /// Ids of the collision-only objects.
@@ -207,11 +209,8 @@ pub fn pack_bytes_for_file(map: &Map, models: &mut ModelCache, settings: &Settin
     let k = METERS_PER_STUD;
     let slug = pack_slug(&map.name, file_stem);
     // an unsaved map's name is "untitled": show the file's name in the game instead
-    let display_name = if map.name.trim().is_empty() || map.name.trim().eq_ignore_ascii_case("untitled") {
-        file_stem.map(str::to_string).unwrap_or_else(|| map.name.clone())
-    } else {
-        map.name.clone()
-    };
+    let display_name =
+        if map.name.trim().is_empty() || map.name.trim().eq_ignore_ascii_case("untitled") { file_stem.map(str::to_string).unwrap_or_else(|| map.name.clone()) } else { map.name.clone() };
     let mut level = level_json(map, models, settings, k);
     let glb = crate::blender_export::scene_glb_lightmapped(map, models, k, true, bake.map(|b| std::sync::Arc::new(b.uv_map())), &collision_only_ids(map));
     let mut extra: Vec<(String, Vec<u8>)> = Vec::new();

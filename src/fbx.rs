@@ -701,9 +701,7 @@ fn uv_layers(geo: &Node) -> Vec<(i64, String, UvLayer)> {
 }
 
 fn uv_at(l: &UvLayer, pv: usize, v: usize, poly: usize) -> Vec2 {
-    layer_index(&l.mapping, &l.reference, &l.index, pv, v, poly)
-        .and_then(|i| Some(Vec2::new(*l.data.get(i * 2)? as f32, *l.data.get(i * 2 + 1)? as f32)))
-        .unwrap_or(Vec2::ZERO)
+    layer_index(&l.mapping, &l.reference, &l.index, pv, v, poly).and_then(|i| Some(Vec2::new(*l.data.get(i * 2)? as f32, *l.data.get(i * 2 + 1)? as f32))).unwrap_or(Vec2::ZERO)
 }
 
 /// One polygon -> triangles (indices into `ring`), following its own winding.
@@ -893,10 +891,7 @@ pub fn load_scene(path: &str) -> Result<Scene, String> {
     // models in file order, each with its parent model
     let models: Vec<&Node> = objects_node.children.iter().filter(|n| n.name == "Model" && n.id().is_some()).collect();
     let index_of: HashMap<i64, usize> = models.iter().enumerate().map(|(i, m)| (m.id().unwrap(), i)).collect();
-    let parent_of: Vec<Option<usize>> = models
-        .iter()
-        .map(|m| cx.parents.get(&m.id().unwrap()).into_iter().flatten().find_map(|(p, _)| index_of.get(p).copied()))
-        .collect();
+    let parent_of: Vec<Option<usize>> = models.iter().map(|m| cx.parents.get(&m.id().unwrap()).into_iter().flatten().find_map(|(p, _)| index_of.get(p).copied())).collect();
     // world matrices (parents first, guarding against cycles)
     let mut world: Vec<Option<Mat4>> = vec![None; models.len()];
     fn resolve(i: usize, models: &[&Node], parent_of: &[Option<usize>], world: &mut Vec<Option<Mat4>>, depth: u32) -> Mat4 {

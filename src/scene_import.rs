@@ -83,7 +83,6 @@ impl Default for ImportOpts {
     }
 }
 
-
 fn ext_of(p: &str) -> String {
     Path::new(p).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
@@ -703,7 +702,12 @@ pub(crate) mod tests {
             vec![P::L(id), s(&format!("{name}\u{0}\u{1}Model")), s(class)],
             vec![
                 n("Version", vec![P::I(232)], vec![]),
-                props70(vec![p("Lcl Translation", "Lcl Translation", d(t)), p("Lcl Rotation", "Lcl Rotation", d(r)), p("Lcl Scaling", "Lcl Scaling", d(sc)), p("DefaultAttributeIndex", "int", vec![P::I(0)])]),
+                props70(vec![
+                    p("Lcl Translation", "Lcl Translation", d(t)),
+                    p("Lcl Rotation", "Lcl Rotation", d(r)),
+                    p("Lcl Scaling", "Lcl Scaling", d(sc)),
+                    p("DefaultAttributeIndex", "int", vec![P::I(0)]),
+                ]),
                 n("Shading", vec![s("T")], vec![]),
                 n("Culling", vec![s("CullingOff")], vec![]),
             ],
@@ -765,7 +769,11 @@ pub(crate) mod tests {
         n(
             "Material",
             vec![P::L(id), s(&format!("{name}\u{0}\u{1}Material")), s("")],
-            vec![n("Version", vec![P::I(102)], vec![]), n("ShadingModel", vec![s("Phong")], vec![]), props70(vec![p("DiffuseColor", "Color", vec![P::D(c[0]), P::D(c[1]), P::D(c[2])]), p("Shininess", "double", vec![P::D(2.0)])])],
+            vec![
+                n("Version", vec![P::I(102)], vec![]),
+                n("ShadingModel", vec![s("Phong")], vec![]),
+                props70(vec![p("DiffuseColor", "Color", vec![P::D(c[0]), P::D(c[1]), P::D(c[2])]), p("Shininess", "double", vec![P::D(2.0)])]),
+            ],
         )
     }
 
@@ -823,13 +831,26 @@ pub(crate) mod tests {
                 material(301, "Concrete", [0.8, 0.8, 0.8]),
                 material(302, "RedPaint", [0.8, 0.05, 0.05]),
                 material(303, "Wood", [0.4, 0.25, 0.1]),
-                n("Texture", vec![P::L(401), s("concrete\u{0}\u{1}Texture"), s("")], vec![n("Type", vec![s("TextureVideoClip")], vec![]), n("FileName", vec![s("C:/nowhere/concrete.png")], vec![]), n("RelativeFilename", vec![s("textures/concrete.png")], vec![])]),
+                n(
+                    "Texture",
+                    vec![P::L(401), s("concrete\u{0}\u{1}Texture"), s("")],
+                    vec![n("Type", vec![s("TextureVideoClip")], vec![]), n("FileName", vec![s("C:/nowhere/concrete.png")], vec![]), n("RelativeFilename", vec![s("textures/concrete.png")], vec![])],
+                ),
                 n(
                     "Video",
                     vec![P::L(501), s("concrete\u{0}\u{1}Video"), s("Clip")],
-                    vec![n("Type", vec![s("Clip")], vec![]), n("Filename", vec![s("C:/nowhere/concrete.png")], vec![]), n("RelativeFilename", vec![s("textures/concrete.png")], vec![]), n("Content", vec![P::R(png_bytes())], vec![])],
+                    vec![
+                        n("Type", vec![s("Clip")], vec![]),
+                        n("Filename", vec![s("C:/nowhere/concrete.png")], vec![]),
+                        n("RelativeFilename", vec![s("textures/concrete.png")], vec![]),
+                        n("Content", vec![P::R(png_bytes())], vec![]),
+                    ],
                 ),
-                n("Texture", vec![P::L(402), s("lost\u{0}\u{1}Texture"), s("")], vec![n("FileName", vec![s("C:/nowhere/lost_wood.png")], vec![]), n("RelativeFilename", vec![s("lost_wood.png")], vec![])]),
+                n(
+                    "Texture",
+                    vec![P::L(402), s("lost\u{0}\u{1}Texture"), s("")],
+                    vec![n("FileName", vec![s("C:/nowhere/lost_wood.png")], vec![]), n("RelativeFilename", vec![s("lost_wood.png")], vec![])],
+                ),
             ],
         );
         let oo = |c: i64, pa: i64| n("C", vec![s("OO"), P::L(c), P::L(pa)], vec![]);

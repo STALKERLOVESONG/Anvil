@@ -26,21 +26,9 @@ struct Family {
     solid: bool,
 }
 
-const CONCRETE: Family = Family {
-    prefix: "Concrete",
-    mm: &[(10.0, "10mm"), (25.0, "25mm"), (50.0, "50mm"), (100.0, "100mm"), (200.0, "200mm"), (500.0, "500mm")],
-    solid: true,
-};
-const WOOD: Family = Family {
-    prefix: "WoodSpruce",
-    mm: &[(6.0, "6mm"), (12.0, "12mm"), (24.0, "24mm"), (48.0, "48mm"), (96.0, "96mm"), (200.0, "200mm"), (500.0, "500mm")],
-    solid: true,
-};
-const STEEL: Family = Family {
-    prefix: "MildSteel",
-    mm: &[(1.0, "1mm"), (3.0, "3mm"), (5.0, "5mm"), (10.0, "10mm"), (25.0, "25mm"), (50.0, "50mm"), (100.0, "100mm")],
-    solid: true,
-};
+const CONCRETE: Family = Family { prefix: "Concrete", mm: &[(10.0, "10mm"), (25.0, "25mm"), (50.0, "50mm"), (100.0, "100mm"), (200.0, "200mm"), (500.0, "500mm")], solid: true };
+const WOOD: Family = Family { prefix: "WoodSpruce", mm: &[(6.0, "6mm"), (12.0, "12mm"), (24.0, "24mm"), (48.0, "48mm"), (96.0, "96mm"), (200.0, "200mm"), (500.0, "500mm")], solid: true };
+const STEEL: Family = Family { prefix: "MildSteel", mm: &[(1.0, "1mm"), (3.0, "3mm"), (5.0, "5mm"), (10.0, "10mm"), (25.0, "25mm"), (50.0, "50mm"), (100.0, "100mm")], solid: true };
 const ALUMINIUM: Family = Family { prefix: "Aluminium", mm: &[(5.0, "5mm"), (10.0, "10mm"), (20.0, "20mm"), (50.0, "50mm")], solid: false };
 const PLASTIC: Family = Family { prefix: "Plastic", mm: &[(50.0, "50mm")], solid: true };
 
@@ -123,11 +111,38 @@ mod tests {
     #[test]
     fn every_material_has_a_game_surface() {
         const GAME: &[&str] = &[
-            "Aluminium_10mm", "Aluminium_20mm", "Aluminium_50mm", "Aluminium_5mm", "Concrete_100mm", "Concrete_10mm", "Concrete_200mm",
-            "Concrete_25mm", "Concrete_500mm", "Concrete_50mm", "Concrete_Solid", "MildSteel_100mm", "MildSteel_10mm", "MildSteel_1mm",
-            "MildSteel_25mm", "MildSteel_3mm", "MildSteel_50mm", "MildSteel_5mm", "MildSteel_Solid", "Plastic_50mm", "Plastic_Solid",
-            "SafetyGlass_Solid", "Sand_Solid", "Target_Cardboard", "WoodSpruce_12mm", "WoodSpruce_200mm", "WoodSpruce_24mm",
-            "WoodSpruce_48mm", "WoodSpruce_500mm", "WoodSpruce_6mm", "WoodSpruce_96mm", "WoodSpruce_Solid",
+            "Aluminium_10mm",
+            "Aluminium_20mm",
+            "Aluminium_50mm",
+            "Aluminium_5mm",
+            "Concrete_100mm",
+            "Concrete_10mm",
+            "Concrete_200mm",
+            "Concrete_25mm",
+            "Concrete_500mm",
+            "Concrete_50mm",
+            "Concrete_Solid",
+            "MildSteel_100mm",
+            "MildSteel_10mm",
+            "MildSteel_1mm",
+            "MildSteel_25mm",
+            "MildSteel_3mm",
+            "MildSteel_50mm",
+            "MildSteel_5mm",
+            "MildSteel_Solid",
+            "Plastic_50mm",
+            "Plastic_Solid",
+            "SafetyGlass_Solid",
+            "Sand_Solid",
+            "Target_Cardboard",
+            "WoodSpruce_12mm",
+            "WoodSpruce_200mm",
+            "WoodSpruce_24mm",
+            "WoodSpruce_48mm",
+            "WoodSpruce_500mm",
+            "WoodSpruce_6mm",
+            "WoodSpruce_96mm",
+            "WoodSpruce_Solid",
         ];
         for m in Material::ALL {
             for t in [0.0, 0.001, 0.01, 0.05, 0.2, 0.5, 1.0, 3.0, 50.0] {
