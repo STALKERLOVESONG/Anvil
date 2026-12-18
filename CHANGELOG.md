@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Editing
+- **Union / Subtract / Intersect buttons** at the right end of the top toolbar (they light up
+  once two or more objects are selected; the first selected is the one that changes).
+
 ## 1.2.0
 
 ### Importing

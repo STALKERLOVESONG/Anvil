@@ -321,6 +321,23 @@ pub fn to_mesh(polys: &[Vec<Vec3>]) -> Option<(Vec<Vec3>, Vec<Vec<u32>>, Vec3)> 
 }
 
 impl AnvilApp {
+    /// Union / Subtract / Intersect buttons at the right end of the top
+    /// toolbar (laid out right to left, so they're added last-first).
+    pub(crate) fn boolean_toolbar(&mut self, ui: &mut eframe::egui::Ui) {
+        let ready = self.selection.len() >= 2;
+        let why = "Select the object to change first, then the shapes to add or cut (Shift+click)";
+        let buttons = [
+            ("⊗ Intersect", Op::Intersect, "Intersect: keep only where the first selected overlaps the others"),
+            ("⊖ Subtract", Op::Subtract, "Subtract: cut the others out of the first selected"),
+            ("⊕ Union", Op::Union, "Union: merge the others into the first selected"),
+        ];
+        for (label, op, tip) in buttons {
+            if ui.add_enabled(ready, eframe::egui::Button::new(label)).on_hover_text(tip).on_disabled_hover_text(format!("{tip}. {why}.")).clicked() {
+                self.boolean_selection(op);
+            }
+        }
+    }
+
     /// Edit > Boolean: the first selected object is the base, the others are
     /// the tools (they're used up).
     pub(crate) fn boolean_selection(&mut self, op: Op) {

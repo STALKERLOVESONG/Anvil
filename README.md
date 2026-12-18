@@ -223,6 +223,7 @@ and/or Crown, plus their height, depth and color (shared with the Trim tool).
 
 ## Mesh booleans
 
+The **Union**, **Subtract** and **Intersect** buttons at the right end of the top toolbar, or
 Edit → Boolean (the first object you selected is the one that changes):
 
 - **Union** merges the other selected shapes into it.
