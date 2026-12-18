@@ -646,7 +646,16 @@ impl Renderer {
         // sun shadow map around where the camera looks (rebuilt only when needed)
         let shadow = if lg.on && lg.shadows {
             let step = lg.shadow_radius * 0.125;
-            let c = cam.pos + Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero() * lg.shadow_radius * 0.45;
+            // ahead of the camera, in one of 8 directions: turning doesn't
+            // redraw the map every frame (a big map takes tens of ms to draw)
+            let flat = Vec3::new(fwd.x, 0.0, fwd.z);
+            let ahead = if flat.length_squared() > 1e-6 {
+                let a = (flat.z.atan2(flat.x) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
+                Vec3::new(a.cos(), 0.0, a.sin())
+            } else {
+                Vec3::ZERO
+            };
+            let c = cam.pos + ahead * lg.shadow_radius * 0.45;
             let center = Vec3::new((c.x / step).round() * step, 0.0, (c.z / step).round() * step);
             let key = crate::lighting::shadow_key(scene, lg.sun, center, lg.shadow_radius, lg.shadow_res);
             match &self.shadow {

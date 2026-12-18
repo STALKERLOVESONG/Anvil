@@ -212,7 +212,10 @@ impl ShadowMap {
             // off the map: nothing to draw
             let (mnx, mxx) = (t[0].x.min(t[1].x).min(t[2].x), t[0].x.max(t[1].x).max(t[2].x));
             let (mny, mxy) = (t[0].y.min(t[1].y).min(t[2].y), t[0].y.max(t[1].y).max(t[2].y));
-            if mxx >= 0.0 && mxy >= 0.0 && mnx <= rf && mny <= rf {
+            // texels are sampled at their centers: a triangle between two
+            // centers draws nothing (most of a dense model, seen from afar)
+            let covers = (mnx - 0.5).ceil() <= (mxx - 0.5).floor() && (mny - 0.5).ceil() <= (mxy - 0.5).floor();
+            if mxx >= 0.0 && mxy >= 0.0 && mnx <= rf && mny <= rf && covers {
                 tris.push(t);
             }
         };
