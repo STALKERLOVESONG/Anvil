@@ -186,6 +186,14 @@ pub fn item_overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> V
             }
         }
     }
+    // a wearable: the game's sosig body around it, its attach link at the origin
+    if pr.show_body {
+        if let Some(link) = spec.wear_link() {
+            if let Some(w) = gun_ref::body_overlay(&link, (pr.gun_alpha * 0.6).clamp(0.08, 0.5), map, models) {
+                out.push(w);
+            }
+        }
+    }
     if pr.show_hands {
         let base_info = gun_ref::info(&spec.base);
         for t in spec.points.iter().filter(|t| t.point.is_grip() && selection.contains(&t.object)) {

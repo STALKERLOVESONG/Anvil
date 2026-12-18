@@ -301,6 +301,7 @@ class Walk:
         self.slide_is_handle = False
         self.fire_modes = []
         self.burst = 0
+        self.sosig_wear = None  # SosigWearable typetree: what a worn piece rides on
 
     def go(self, go_obj, parent: Xf, path: str, active: bool = True, root: bool = True):
         g = self.g
@@ -368,6 +369,8 @@ class Walk:
                     self.charging = (here, travel, tr.path_id, ref_id(ct.get("audioChargingHandle")))
             elif cls == "Recoil":
                 self.recoil = ct
+            elif cls == "SosigWearable" and self.sosig_wear is None:
+                self.sosig_wear = ct
             elif cls == "Magazine" and self.magazine is None:
                 self.magazine = (c, ct)
             elif cls in ("Attachment", "BayonetAttachment", "LaserAttachment") and self.attachment is None:
@@ -816,12 +819,48 @@ def export_item(g: Game, ref: str, out: str, textures: bool = True):
             info["bounds"] = {"center": gl_p(v3(b["m_Center"])), "size": [2 * float(b["m_Extent"][k]) for k in "xyz"]}
     except Exception:
         pass
+    wear = wearable_info(g, ref, w)
+    info["wear_read"] = True  # set when the extractor knows about wearables (absent: an older cache file)
+    if wear:
+        info["wearable"] = wear
     if w.magwell:
         xf, mt = w.magwell[0], w.magwell[1]
         info["magwell"] = {**pose_xf(xf), "dir": gl_p(xf.dir(v3(mt.get("_linearInsertionDirection", {"x": 0, "y": 1, "z": 0})))), "distance": mt.get("_linearInsertionDistance", 0.0)}
     with open(os.path.join(out, f"{safe(name)}.json"), "w") as f:
         json.dump(info, f, indent=1)
     return info
+
+
+WEAR_SLOTS = ["head", "face", "chest", "belt", "backpack", "ears", "gloves", "outfit"]  # ItemWearableDef.Slot
+WEAR_MODES = ["invisible", "this", "other"]  # ItemWearableDef.WearMode
+
+
+def wearable_info(g: Game, ref: str, w: "Walk"):
+    """A wearable's slot, how the game wears it and the sosig link it rides on (from its ItemWearableDef and the
+    prefab's SosigWearable), or None for anything that isn't worn."""
+    row = g.db.execute("SELECT cab, path_id FROM objects WHERE ref_id=? AND script_class='ItemDef' LIMIT 1", (ref,)).fetchone()
+    if not row:
+        return None
+    o = g.obj(*row)
+    for p in o.read_typetree().get("_propertiesList", []) or []:
+        po = g.follow(o, p)
+        if po is None:
+            continue
+        pt = po.read_typetree()
+        if "wearMode" not in pt or "slot" not in pt:
+            continue
+        slot, mode = int(pt["slot"]), int(pt["wearMode"])
+        out = {"slot": WEAR_SLOTS[slot] if 0 <= slot < len(WEAR_SLOTS) else str(slot),
+               "mode": WEAR_MODES[mode] if 0 <= mode < len(WEAR_MODES) else str(mode)}
+        sw = w.sosig_wear or {}
+        ha = sw.get("hardAttaches") or []
+        if ha:
+            link = int(ha[0].get("link", -1))
+            out["link"] = BODY_LINKS[link] if 0 <= link < len(BODY_LINKS) else str(link)
+        elif sw.get("skinners"):
+            out["link"] = "skinned"
+        return out
+    return None
 
 
 def prefab_file(key: str) -> str:
@@ -1024,6 +1063,40 @@ DEF_CLASSES = {
 }
 
 
+# The sosig links in SosigBody.links order (the game's SosigWearable.HardAttach.Link: what worn pieces ride on)
+BODY_LINKS = ["legs_lower", "legs_upper", "torso", "head"]
+
+
+def export_body(g: Game, out: str):
+    """The player's body as the hub mirror and other players see it (the game's standard sosig) for the Wearable
+    Maker: sosig_body.glb (the body mesh at rest, root at the feet) and sosig_body.json (where each link is, the
+    origin a hat, glasses or a backpack is worn at)."""
+    row = g.db.execute("SELECT cab, path_id FROM objects WHERE script_class='SosigBody' AND go_name='Sosig' LIMIT 1").fetchone()
+    if not row:
+        row = g.db.execute("SELECT cab, path_id FROM objects WHERE script_class='SosigBody' LIMIT 1").fetchone()
+    if not row:
+        raise SystemExit("No sosig body in the pack")
+    sb = g.obj(*row)
+    st = sb.read_typetree()
+    go = g.follow(sb, st["m_GameObject"])
+    w = Walk(g)
+    w.go(go, Xf(), "")
+    links = {}
+    for i, p in enumerate(st.get("links", []) or []):
+        mb = g.follow(sb, p)
+        if mb is None or i >= len(BODY_LINKS):
+            continue
+        at = w.at(mb, mb.read_typetree().get("m_GameObject"))
+        if at:
+            links[BODY_LINKS[i]] = pose_xf(at[0])
+    # just the body: no blob shadow or status icons
+    w.meshes = [m for m in w.meshes if "shadow" not in m[0].lower()]
+    write_glb(os.path.join(out, "sosig_body.glb"), w, g)
+    with open(os.path.join(out, "sosig_body.json"), "w") as f:
+        json.dump({"space": "gltf", "units": "meters", "model": "sosig_body.glb", "links": links}, f, indent=1)
+    print(f"sosig body: {len(w.meshes)} meshes, links {', '.join(links)}")
+
+
 def list_defs(g: Game, out: str):
     defs = {}
     for key, cls in DEF_CLASSES.items():
@@ -1047,10 +1120,11 @@ def main():
     ap.add_argument("--list-defs", action="store_true")
     ap.add_argument("--all-poses", action="store_true")
     ap.add_argument("--hands", action="store_true")
+    ap.add_argument("--body", action="store_true", help="the sosig body worn pieces sit on (Wearable Maker)")
     ap.add_argument("--setup", action="store_true", help="lists, every hand pose and the hands")
     a = ap.parse_args()
     if a.setup:
-        a.list_prefabs = a.list_poses = a.all_poses = a.hands = True
+        a.list_prefabs = a.list_poses = a.all_poses = a.hands = a.body = True
     os.makedirs(a.out, exist_ok=True)
     g = Game(a.viewer, a.pack or default_pack())
     for r in a.ref:
@@ -1081,6 +1155,8 @@ def main():
         print(f"{len(names)} pose names")
     if a.hands:
         export_hands(g, a.out)
+    if a.body:
+        export_body(g, a.out)
 
 
 if __name__ == "__main__":

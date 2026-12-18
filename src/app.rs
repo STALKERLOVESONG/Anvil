@@ -582,6 +582,9 @@ fn dist_point_segment(p: Vec3, a: Vec3, b: Vec3) -> (f32, Vec3) {
     ((p - q).length(), q)
 }
 
+/// The label id of a wearable's attach point (no object: clicking it selects nothing).
+const WEAR_LABEL_ID: u64 = u64::MAX - 7;
+
 impl AnvilApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::with_context(&cc.egui_ctx);
@@ -2110,6 +2113,23 @@ impl AnvilApp {
                             }
                         }
                     });
+                    ui.menu_button("Wearable Maker (new window)", |ui| {
+                        for (key, label) in crate::item_maker::WEAR_TEMPLATES {
+                            if ui.button(label).on_hover_text("A new window: a hat, glasses or backpack on the game's own wearable, worn where the game wears it, with the game's sosig body to fit it on").clicked() {
+                                ui.close_menu();
+                                self.open_item_window(ctx, &format!("wear:{key}"));
+                            }
+                        }
+                        if self.map.gun.is_none() && self.map.item.is_none() {
+                            ui.separator();
+                            if ui.button("Start a hat in this window (replaces this map)").clicked() {
+                                ui.close_menu();
+                                if self.confirm_discard() {
+                                    self.start_item("wear:hat");
+                                }
+                            }
+                        }
+                    });
                     }
                     ui.separator();
                     if ui.button("Quit").clicked() {
@@ -3070,13 +3090,24 @@ impl AnvilApp {
                     labels.push(crate::maker_ref::Label { id: t.object, pos: o.pos, color: t.point.color(), icon: t.point.icon(), name: t.point.label(), help: t.point.help() });
                 }
             }
+            // a wearable's attach point: the origin, where the game wears it
+            if let Some(w) = &spec.wear {
+                labels.push(crate::maker_ref::Label {
+                    id: WEAR_LABEL_ID,
+                    pos: glam::Vec3::ZERO,
+                    color: [120, 230, 140],
+                    icon: "AT",
+                    name: if w.slot.link() == "torso" { "Worn here (sosig torso)" } else { "Worn here (sosig head)" },
+                    help: w.slot.help(),
+                });
+            }
         }
         if labels.is_empty() {
             return;
         }
         let (cam, fov) = (self.cam, self.settings.fov);
         let clicked = resp.clicked_by(egui::PointerButton::Primary);
-        if let Some(id) = crate::maker_ref::paint_labels(painter, |p| cam.project(rect, fov, p), &labels, &self.selection, resp.hover_pos(), clicked) {
+        if let Some(id) = crate::maker_ref::paint_labels(painter, |p| cam.project(rect, fov, p), &labels, &self.selection, resp.hover_pos(), clicked).filter(|id| *id != WEAR_LABEL_ID) {
             self.selection = vec![id];
         }
     }
@@ -4124,6 +4155,8 @@ impl AnvilApp {
             "Anvil{} - {}{}",
             if self.map.gun.is_some() {
                 " Gun Maker"
+            } else if self.map.item.as_ref().is_some_and(|i| i.is_wearable()) {
+                " Wearable Maker"
             } else if self.map.item.is_some() {
                 " Item Maker"
             } else {

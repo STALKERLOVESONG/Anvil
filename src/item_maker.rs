@@ -25,6 +25,12 @@
 //!   models/<id>/<role>.glb    one model per part role, in the item's space
 //! ```
 //! Item files use glTF space: meters, Y up, right-handed, quaternions [x, y, z, w].
+//!
+//! **Wearables** (the Wearable Maker: hats, helmets, glasses, masks, backpacks) are items with a [`Wear`]: built
+//! on a game wearable, kind "wearable". The game wears a hat or glasses by attaching the item itself to the head of
+//! the player's sosig body (the one the hub mirror and other players see), a backpack to its torso, at the item's
+//! own origin. So a wearable map's origin is that attach point: the middle of the head (or of the torso) of the
+//! game's sosig, +Z the way the face looks. The same model is what you hold and drop.
 
 use crate::gun_maker::HandPose;
 use crate::map::{Map, Material, Object};
@@ -42,6 +48,80 @@ pub const METERS_PER_STUD: f32 = crate::gun_maker::METERS_PER_STUD;
 pub const ITEM_FORMAT: u32 = crate::gun_maker::ITEM_FORMAT;
 
 // ------------------------------------------------------------------ spec
+
+/// Where a wearable is worn: the game's `ItemWearableDef.Slot` (only those worn as the item itself on a link).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Slot {
+    Head,
+    Face,
+    Backpack,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 3] = [Slot::Head, Slot::Face, Slot::Backpack];
+
+    /// The JSON value (the game's slot name, lower case).
+    pub fn key(self) -> &'static str {
+        match self {
+            Slot::Head => "head",
+            Slot::Face => "face",
+            Slot::Backpack => "backpack",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Slot> {
+        Slot::ALL.into_iter().find(|s| s.key() == k.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Slot::Head => "Head (hats, helmets)",
+            Slot::Face => "Face (glasses, masks)",
+            Slot::Backpack => "Back (backpacks)",
+        }
+    }
+
+    /// The sosig link the game attaches it to (its origin is the item's origin).
+    pub fn link(self) -> &'static str {
+        match self {
+            Slot::Head | Slot::Face => "head",
+            Slot::Backpack => "torso",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            Slot::Head => "The head slot: one hat or helmet at a time. It sits on the middle of the sosig's head (the origin here); +Z is where the face looks.",
+            Slot::Face => "The face slot: glasses, goggles, masks. Worn with a hat. The same head point as hats; +Z is where the face looks.",
+            Slot::Backpack => "The back slot: backpacks. It rides on the middle of the sosig's torso (the origin here); it hangs behind, toward -Z.",
+        }
+    }
+
+    /// A guess from a game item's name (the game's own slot replaces it once its data is read).
+    pub fn guess(name: &str) -> Slot {
+        let n = name.to_ascii_lowercase();
+        if n.contains("backpack") || n.contains("bag") {
+            Slot::Backpack
+        } else if ["glasses", "mask", "eyepro", "shield", "goggle"].iter().any(|k| n.contains(k)) {
+            Slot::Face
+        } else {
+            Slot::Head
+        }
+    }
+}
+
+/// What makes an item a wearable.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wear {
+    pub slot: Slot,
+}
+
+impl Default for Wear {
+    fn default() -> Self {
+        Wear { slot: Slot::Head }
+    }
+}
 
 /// What kind of item it is. Informational for the loader (the base item decides how it behaves); it picks
 /// the spawner folder and sensible defaults.
@@ -275,6 +355,9 @@ pub struct ItemSpec {
     pub skins: Vec<crate::gun_maker::Skin>,
     /// Set on a new item: put the grips where the game has them once its data is read.
     pub layout_pending: bool,
+    /// Set on a wearable (the Wearable Maker): where it's worn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wear: Option<Wear>,
 }
 
 impl Default for ItemSpec {
@@ -295,6 +378,7 @@ impl Default for ItemSpec {
             mode: "custom".into(),
             skins: Vec::new(),
             layout_pending: false,
+            wear: None,
         }
     }
 }
@@ -329,6 +413,17 @@ impl ItemSpec {
     pub fn is_reskin(&self) -> bool {
         self.mode == "reskin"
     }
+
+    pub fn is_wearable(&self) -> bool {
+        self.wear.is_some()
+    }
+
+    /// The sosig link a wearable rides on: the base's own when its data is read, else its slot's.
+    pub fn wear_link(&self) -> Option<String> {
+        let w = self.wear.as_ref()?;
+        let from_base = crate::gun_ref::info(&self.base).and_then(|i| i.wearable.clone()).map(|r| r.link).filter(|l| !l.is_empty());
+        Some(from_base.unwrap_or_else(|| w.slot.link().to_string()))
+    }
 }
 
 // ------------------------------------------------------------------ templates
@@ -346,6 +441,60 @@ pub fn template_base(template: &str) -> (&'static str, Category, Storage, f32) {
         "grenade" => ("extref://footlong.base/Grenade_M67", Category::Throwable, st(PocketSize::Small, [1, 1]), 0.397),
         "misc" => ("extref://footlong.base/Item/LootItem_ExternalHDD", Category::Misc, st(PocketSize::Medium, [1, 2]), 0.27),
         _ => ("extref://footlong.base/KitchenKnife", Category::Melee, st(PocketSize::Medium, [2, 1]), 0.24),
+    }
+}
+
+/// Wearable Maker starts (key, menu label): each on a game wearable you can spawn.
+pub const WEAR_TEMPLATES: [(&str, &str); 5] = [("hat", "Hat (on the hard hat)"), ("helmet", "Helmet"), ("glasses", "Glasses"), ("mask", "Gas mask / face mask"), ("backpack", "Backpack")];
+
+/// A wearable start's game base, slot and mass (kg).
+pub fn wear_template_base(template: &str) -> (&'static str, Slot, f32) {
+    match template {
+        "helmet" => ("extref://footlong.base/SosigHeadwear_MediumHelmet", Slot::Head, 1.2),
+        "glasses" => ("extref://footlong.base/Item/SClothing_Glasses_Round", Slot::Face, 0.03),
+        "mask" => ("extref://footlong.base/SosigHeadwear_OperatorGasmask", Slot::Face, 0.6),
+        "backpack" => ("extref://footlong.base/Item/SosigBackpack_Bandito", Slot::Backpack, 1.0),
+        _ => ("extref://footlong.base/SosigHeadwear_HardHat", Slot::Head, 0.4),
+    }
+}
+
+/// A new wearable map: `start` is a [`WEAR_TEMPLATES`] key or a game wearable's RefId, optionally "reskin:" first.
+pub fn wear_template_map(start: &str) -> Map {
+    let (reskin, key) = match start.trim().strip_prefix("reskin:") {
+        Some(r) => (true, r.trim()),
+        None => (false, start.trim()),
+    };
+    let (base, slot, mass, template) = if WEAR_TEMPLATES.iter().any(|(k, _)| *k == key) {
+        let (b, s, m) = wear_template_base(key);
+        (b.to_string(), s, m, key.to_string())
+    } else {
+        (key.to_string(), Slot::guess(key), 0.0, String::new())
+    };
+    let mut map = template_map(&format!("{}{base}", if reskin { "reskin:" } else { "" }));
+    if !template.is_empty() {
+        let mut name = template.clone();
+        name[..1].make_ascii_uppercase();
+        map.name = format!("My {name}");
+    }
+    if let Some(spec) = map.item.as_mut() {
+        spec.display_name = map.name.clone();
+        spec.id = crate::export_mustard::slug(&map.name);
+        spec.template = template;
+        spec.category = Category::Misc;
+        spec.mass = mass;
+        // where it fits in an inventory is the base wearable's (pockets, backpack grids)
+        spec.storage = Storage { from_base: true, ..Storage::default() };
+        let slot = crate::gun_ref::info(&base).and_then(|i| i.wearable.clone()).and_then(|w| Slot::from_key(&w.slot)).unwrap_or(slot);
+        spec.wear = Some(Wear { slot });
+    }
+    map
+}
+
+/// `start` of a maker window: "wear:<template or RefId>" is a wearable, anything else an item.
+pub fn start_map(start: &str) -> Map {
+    match start.trim().strip_prefix("wear:") {
+        Some(w) => wear_template_map(w),
+        None => template_map(start),
     }
 }
 
@@ -558,6 +707,12 @@ pub fn item_json(map: &Map, spec: &ItemSpec, roles: &[Role], bounds: Option<(Vec
     if let Some(skins) = crate::gun_maker::skins_json(&spec.skins, &files) {
         v.as_object_mut().expect("object").insert("skins".into(), skins);
     }
+    if let Some(w) = &spec.wear {
+        let o = v.as_object_mut().expect("object");
+        o.insert("kind".into(), json!("wearable"));
+        o.insert("category".into(), json!("wearable"));
+        o.insert("wearable".into(), json!({ "slot": w.slot.key(), "link": spec.wear_link().unwrap_or_else(|| w.slot.link().to_string()) }));
+    }
     v
 }
 
@@ -595,10 +750,10 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache) -> Result<Vec<u8>, String>
         "format": "mustard",
         "formatVersion": 1,
         "type": "items",
-        "id": format!("anvil.item.{id}"),
+        "id": format!("anvil.{}.{id}", if spec.is_wearable() { "wearable" } else { "item" }),
         "name": spec.display_name,
         "version": "1.0.0",
-        "generator": format!("Anvil {} Item Maker", env!("CARGO_PKG_VERSION")),
+        "generator": format!("Anvil {} {}", env!("CARGO_PKG_VERSION"), if spec.is_wearable() { "Wearable Maker" } else { "Item Maker" }),
         "items": [format!("items/{id}.json")],
     });
     files.insert(0, (format!("items/{id}.json"), serde_json::to_vec_pretty(&item).unwrap_or_default(), true));
@@ -762,6 +917,70 @@ mod tests {
     }
 
     #[test]
+    fn wearable_starts_are_on_game_wearables() {
+        for (t, _) in WEAR_TEMPLATES {
+            let m = start_map(&format!("wear:{t}"));
+            let spec = m.item.as_ref().unwrap();
+            let w = spec.wear.as_ref().expect("a wearable");
+            assert!(spec.base.starts_with("extref://footlong.base/"), "{t}");
+            assert!(spec.storage.from_base, "{t}: the base wearable's inventory");
+            assert!(spec.parts.is_empty(), "{t}: no stand-in model");
+            assert_eq!(w.slot, wear_template_base(t).1, "{t}");
+        }
+        assert_eq!(start_map("wear:hat").item.unwrap().display_name, "My Hat");
+        assert_eq!(start_map("wear:backpack").item.unwrap().wear.unwrap().slot.link(), "torso");
+        let r = start_map("wear:reskin:extref://footlong.base/Item/SClothing_Glasses_Tiny").item.unwrap();
+        assert!(r.is_reskin());
+        assert_eq!(r.wear.unwrap().slot, Slot::Face);
+        assert!(start_map("knife").item.unwrap().wear.is_none());
+    }
+
+    #[test]
+    fn a_hat_exports_as_a_wearable_pack() {
+        let mut m = start_map("wear:hat");
+        let mut spec = m.item.clone().unwrap();
+        // the player's hat: a brim and a crown on top of the sosig's head (the origin)
+        for (size, pos) in [([36.0, 1.5, 36.0], [0.0, 10.0, 2.0]), ([22.0, 14.0, 22.0], [0.0, 17.0, 0.0])] {
+            let id = m.add(Object::brush(Shape::Box, Vec3::from(size), Vec3::from(pos), [200, 60, 40], Material::SmoothPlastic));
+            spec.set_role(id, Some(Role::Body));
+        }
+        m.item = Some(spec);
+        let issues = crate::item_maker_ui::item_issues(&m, m.item.as_ref().unwrap());
+        assert!(!issues.iter().any(|i| i.error), "a hat needs no grip point: {:?}", issues.iter().map(|i| &i.text).collect::<Vec<_>>());
+        let bytes = pack_bytes(&m, &mut ModelCache::default()).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut man = String::new();
+        za.by_name("manifest.json").unwrap().read_to_string(&mut man).unwrap();
+        let man: Value = serde_json::from_str(&man).unwrap();
+        assert_eq!(man["type"], "items");
+        assert_eq!(man["id"], "anvil.wearable.my_hat");
+        let mut item = String::new();
+        za.by_name("items/my_hat.json").unwrap().read_to_string(&mut item).unwrap();
+        let v: Value = serde_json::from_str(&item).unwrap();
+        assert_eq!(v["kind"], "wearable");
+        assert_eq!(v["wearable"]["slot"], "head");
+        assert_eq!(v["wearable"]["link"], "head");
+        assert_eq!(v["base"], "extref://footlong.base/SosigHeadwear_HardHat");
+        assert!(v["storage"].is_null(), "the base hat's inventory");
+        assert!(names_in(&mut za).contains(&"models/my_hat/body.glb".to_string()));
+        // above the head link, as the game's hats are
+        let y = v["bounds"]["center"][1].as_f64().unwrap();
+        assert!(y > 0.1 && y < 0.25, "{y}");
+    }
+
+    fn names_in(za: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>) -> Vec<String> {
+        za.file_names().map(String::from).collect()
+    }
+
+    #[test]
+    fn slot_follows_the_game_name() {
+        assert_eq!(Slot::guess("extref://footlong.base/SosigHeadwear_OldGasMask2"), Slot::Face);
+        assert_eq!(Slot::guess("extref://footlong.base/Item/SosigBackpack_Russo"), Slot::Backpack);
+        assert_eq!(Slot::guess("extref://footlong.base/SosigHeadwear_LightHelmet"), Slot::Head);
+        assert_eq!(Slot::from_key("face"), Some(Slot::Face));
+    }
+
+    #[test]
     fn item_spec_survives_save_and_load() {
         let m = sample_knife();
         let s = serde_json::to_string(&m).unwrap();
@@ -769,5 +988,9 @@ mod tests {
         assert_eq!(back.item, m.item);
         let plain = serde_json::to_string(&Map::default()).unwrap();
         assert!(!plain.contains("\"item\""));
+        let hat = start_map("wear:glasses");
+        let back: Map = serde_json::from_str(&serde_json::to_string(&hat).unwrap()).unwrap();
+        assert_eq!(back.item, hat.item);
+        assert!(!serde_json::to_string(&m).unwrap().contains("\"wear\""), "items keep their old save format");
     }
 }
