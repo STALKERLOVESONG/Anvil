@@ -1109,8 +1109,8 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache) -> Result<Vec<u8>, String>
 
 pub fn export(map: &Map, models: &mut ModelCache, path: &Path) -> Result<String, String> {
     let bytes = pack_bytes(map, models)?;
-    if bytes.len() as u64 > 150 * 1024 * 1024 {
-        return Err(format!("the pack is {} MB; Footlong packs can be at most 150 MB (use smaller textures)", bytes.len() / 1_048_576));
+    if bytes.len() as u64 > crate::export_mustard::MAX_PACK_BYTES {
+        return Err(format!("the pack is {} MB; Footlong packs can be at most 2 GB (use smaller textures)", bytes.len() / 1_048_576));
     }
     crate::fsx::write_atomic(path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(format!(

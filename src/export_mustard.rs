@@ -252,6 +252,9 @@ pub fn pack_bytes_for_file(map: &Map, models: &mut ModelCache, settings: &Settin
     Ok(zw.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
+/// Largest .mustard pack Anvil will write (H3VR2Lib accepts packs up to the same size).
+pub const MAX_PACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 /// Writes `<name>.mustard`. Returns a status line.
 pub fn export(map: &Map, models: &mut ModelCache, settings: &Settings, path: &Path) -> Result<String, String> {
     export_baked(map, models, settings, None, path)
@@ -261,8 +264,8 @@ pub fn export(map: &Map, models: &mut ModelCache, settings: &Settings, path: &Pa
 pub fn export_baked(map: &Map, models: &mut ModelCache, settings: &Settings, bake: Option<&crate::lightmap::LmBake>, path: &Path) -> Result<String, String> {
     let stem = path.file_stem().and_then(|n| n.to_str());
     let bytes = pack_bytes_for_file(map, models, settings, bake, stem)?;
-    if bytes.len() as u64 > 150 * 1024 * 1024 {
-        return Err(format!("the pack is {} MB; Footlong packs can be at most 150 MB (use smaller textures)", bytes.len() / 1_048_576));
+    if bytes.len() as u64 > MAX_PACK_BYTES {
+        return Err(format!("the pack is {} MB; Footlong packs can be at most 2 GB (use smaller textures)", bytes.len() / 1_048_576));
     }
     crate::fsx::write_atomic(path, &bytes).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     Ok(format!(
