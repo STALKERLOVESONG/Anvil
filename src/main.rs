@@ -12,6 +12,7 @@ mod clipboard;
 mod cloud;
 mod collide;
 mod content_ui;
+mod controls_ui;
 mod csg;
 mod edge_loops;
 mod editmode;

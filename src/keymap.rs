@@ -7,7 +7,7 @@
 //! toward the cursor; Classic flies only while the right mouse is held
 //! (Shift = faster) and dollies straight ahead.
 
-use egui::{InputState, Key};
+use eframe::egui::{InputState, Key};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -54,10 +54,6 @@ pub struct Chord {
 }
 
 impl Chord {
-    pub const fn new(key: Key) -> Self {
-        Chord { key, ctrl: false, shift: false, alt: false }
-    }
-
     /// "Ctrl+Shift+G", "F5", "[" … (`""` / `"none"` = no key).
     pub fn parse(s: &str) -> Option<Chord> {
         let s = s.trim();

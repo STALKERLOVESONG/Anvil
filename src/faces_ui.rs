@@ -147,7 +147,7 @@ impl AnvilApp {
                 changed |= tex_params_ui(ui, &mut ft.params, "face_params");
             }
         }
-        if ui.small_button("Open UV editor").on_hover_text("Drag the texture into place on these faces (Ctrl+U)").clicked() {
+        if ui.small_button("Open UV editor").on_hover_text(format!("Drag the texture into place on these faces ({})", self.keymap.text(crate::keymap::Action::UvEditor))).clicked() {
             self.uv.open = true;
         }
         if changed {

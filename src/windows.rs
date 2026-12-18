@@ -38,6 +38,7 @@ impl AnvilApp {
         let before = self.settings.clone();
         let mut add_model = false;
         egui::Window::new("Settings").open(&mut open).default_width(580.0).default_height(660.0).vscroll(true).show(ctx, |ui| {
+            self.controls_ui(ui);
             add_model = settings_ui(ui, &mut self.settings);
             ui.separator();
             ui.checkbox(&mut self.settings.footlong_tools, "Footlong (H3VR2) tools")
@@ -64,11 +65,13 @@ impl AnvilApp {
         });
         if !open {
             self.show_settings = false;
+            self.key_capture = None;
         }
         if add_model {
             self.add_models();
         }
         if self.settings != before {
+            self.keymap = self.settings.keymap();
             if let Err(e) = self.settings.save() {
                 self.status = e;
             }

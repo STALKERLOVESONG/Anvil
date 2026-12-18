@@ -2805,7 +2805,7 @@ impl AnvilApp {
                     ui.label("Texture settings");
                     ui.vertical(|ui| {
                         changed |= crate::faces_ui::tex_params_ui(ui, &mut o.tex_params, "obj_tex_params");
-                        if ui.small_button("Open UV editor").on_hover_text("Drag the texture into place (Ctrl+U)").clicked() {
+                        if ui.small_button("Open UV editor").on_hover_text(format!("Drag the texture into place ({})", self.keymap.text(crate::keymap::Action::UvEditor))).clicked() {
                             self.uv.open = true;
                         }
                         if !o.face_tex.is_empty() {
@@ -3016,46 +3016,80 @@ impl AnvilApp {
 
     fn help_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
-        egui::Window::new("Controls").open(&mut open).default_width(480.0).show(ctx, |ui| {
-            egui::Grid::new("help").num_columns(2).striped(true).show(ui, |ui| {
-                let rows = [
-                    ("1-0", "Select / Block / Wall / Building / Polygon / Door / Window / Prop / Decal / Light"),
-                    ("2D: scroll", "Zoom at cursor"),
-                    ("2D: right or middle drag", "Pan"),
-                    ("Drag (Select)", "Move selection (snaps to grid; Snap To Part plugin snaps to parts)"),
-                    ("Drag handles", "Resize selection"),
-                    ("Shift + drag", "Clone and move"),
-                    ("Shift / Ctrl + click", "Add to / remove from selection"),
-                    ("Object list: Shift + click", "Add or remove one object at a time"),
-                    ("Object list: Ctrl + click", "Select everything between the last clicked object and this one"),
-                    ("W / E / R / X", "Transform Gizmo: move / rotate / scale handles, local-global axes (Ctrl = no snap)"),
-                    ("Ctrl+G / Ctrl+Shift+G", "Group selection into a folder / ungroup"),
-                    ("Building tool", "Click corners, click the first point / double-click / Enter to close"),
-                    ("Ctrl+Shift+C", "Boolean: carve every Box brush the selected boxes overlap"),
-                    ("Tab", "Mesh edit mode (1 vertices, 2 edges, 3 faces, Alt+click a loop, Ctrl+E extrude, M merge, N flip, Del delete)"),
-                    ("F5", "Playtest (WASD, mouse, Space, Shift, Esc); with a playtest plugin, that plugin's"),
-                    ("Shift+F5", "Anvil's own playtest, even with a playtest plugin"),
-                    ("3D: hold right mouse", "Look around, WASD to fly, Q/E down/up, Shift faster"),
-                    ("3D: middle drag / scroll", "Pan / dolly"),
-                    ("[  ]", "Halve / double grid size"),
-                    ("Ctrl+Space", "Maximize the view under the mouse / back to four views"),
-                    ("Arrow keys", "Nudge selection by one grid step in the hovered view"),
-                    ("Ctrl+D", "Duplicate in place (the copies stay where the originals are, selected)"),
-                    ("Ctrl+C / Ctrl+X / Ctrl+V", "Copy / cut / paste objects (pastes where the mouse is; works between Anvil windows)"),
-                    ("Ctrl+H", "Make box hollow"),
-                    ("Del", "Delete"),
-                    ("H / U", "Hide selected / unhide all"),
-                    ("F", "Focus selection (or the whole map)"),
-                    ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-                    ("Double-click view title", "Maximize / restore that view"),
-                ];
-                for (k, v) in rows {
-                    ui.label(RichText::new(k).strong());
-                    ui.label(v);
-                    ui.end_row();
+        let km = self.keymap.clone();
+        let mut settings = false;
+        egui::Window::new("Controls").open(&mut open).default_width(520.0).default_height(560.0).vscroll(true).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Preset: {}", km.scheme.label())).strong());
+                if ui.button("Change keys…").on_hover_text("Settings > Controls & shortcuts").clicked() {
+                    settings = true;
                 }
             });
+            ui.label(RichText::new(km.scheme.hint()).small().weak());
+            let fly = if km.fly_without_mouse() { "mouse over the 3D view" } else { "hold right mouse" };
+            let speed = if km.shift_speed() < 1.0 { "slower" } else { "faster" };
+            let mouse = [
+                ("Right drag (3D)", "Look around".to_string()),
+                (
+                    "WASD / Q E",
+                    format!(
+                        "Fly ({fly}; Shift = {speed}). Keys: {} {} {} {} / {} {}",
+                        km.text(crate::keymap::Action::FlyForward),
+                        km.text(crate::keymap::Action::FlyLeft),
+                        km.text(crate::keymap::Action::FlyBack),
+                        km.text(crate::keymap::Action::FlyRight),
+                        km.text(crate::keymap::Action::FlyDown),
+                        km.text(crate::keymap::Action::FlyUp)
+                    ),
+                ),
+                ("Middle drag", "Pan".to_string()),
+                ("Scroll", if km.zoom_to_cursor() { "Zoom toward the cursor".to_string() } else { "Dolly forward / back (2D: zoom at the cursor)".to_string() }),
+                ("Drag (Select)", "Move the selection (snaps to the grid; hold Ctrl for free)".to_string()),
+                ("Drag handles", "Resize the selection".to_string()),
+                ("Shift + drag", "Clone and move".to_string()),
+                ("Shift / Ctrl + click", "Add to / remove from the selection".to_string()),
+                ("Object list", if km.list_ctrl_toggles() { "Ctrl+click adds or removes one, Shift+click selects a range" } else { "Shift+click adds or removes one, Ctrl+click selects a range" }.to_string()),
+                ("Double-click a view title", "Maximize / restore that view".to_string()),
+            ];
+            egui::CollapsingHeader::new("Mouse").default_open(true).show(ui, |ui| {
+                egui::Grid::new("help_mouse").num_columns(2).striped(true).show(ui, |ui| {
+                    for (k, v) in mouse {
+                        ui.label(RichText::new(k).strong());
+                        ui.label(v);
+                        ui.end_row();
+                    }
+                    for (k, v) in crate::keymap::FIXED {
+                        ui.label(RichText::new(*k).strong());
+                        ui.label(*v);
+                        ui.end_row();
+                    }
+                });
+            });
+            let mut groups: Vec<&str> = Vec::new();
+            for a in crate::keymap::Action::ALL {
+                if !groups.contains(&a.group()) {
+                    groups.push(a.group());
+                }
+            }
+            for g in groups {
+                egui::CollapsingHeader::new(g).id_salt(("help", g)).default_open(g != "Camera").show(ui, |ui| {
+                    egui::Grid::new(("help_grid", g)).num_columns(2).striped(true).show(ui, |ui| {
+                        for a in crate::keymap::Action::ALL.iter().filter(|a| a.group() == g) {
+                            let k = km.text(*a);
+                            if k.is_empty() {
+                                continue;
+                            }
+                            ui.label(RichText::new(k).strong().monospace());
+                            ui.label(a.label());
+                            ui.end_row();
+                        }
+                    });
+                });
+            }
         });
+        if settings {
+            self.show_settings = true;
+        }
         self.show_help = open;
     }
 
