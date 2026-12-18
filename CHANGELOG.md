@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Terrain
+- New **Terrain** tool: make a terrain, sculpt it (raise, lower, smooth, flatten, random
+  hills) and paint up to four texture layers that blend per pixel in the 3D view.
+- Terrains save, sync in Team Create, export (main layer per triangle) and convert to
+  editable meshes.
+
 ### Smooth shading
 - **Shading** in the Inspector: Flat, Auto (smooth below an angle, 60° by default) or Smooth,
   for any object. The 3D view now draws smooth shading (spheres, cylinders and imported

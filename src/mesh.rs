@@ -493,6 +493,7 @@ pub fn local_mesh(obj: &Object, cache: &mut ModelCache) -> Arc<TriMesh> {
         Kind::Mesh { verts, faces } => Arc::new(poly_trimesh(verts, faces)),
         Kind::Prop { model, .. } => cache.get(model).unwrap_or_else(|_| Arc::new(missing_model())),
         Kind::Decal { size } => Arc::new(decal_quad(*size)),
+        Kind::Terrain { cells, cell, heights, .. } => Arc::new(crate::terrain::terrain_mesh(*cells, *cell, heights)),
         Kind::Light { .. } => Arc::new(octahedron().scaled(Vec3::splat(1.2))),
         Kind::Spawn { size } => Arc::new(unit_box().scaled(*size)),
         Kind::Prompt { .. } => Arc::new(octahedron().scaled(Vec3::splat(0.9))),
@@ -626,6 +627,19 @@ impl SceneTex {
     }
 }
 
+/// A terrain's blended layers.
+pub struct Splat {
+    /// Each layer's slot in `WorldMesh::texs` (None = no texture on that layer).
+    pub slot: [Option<u16>; 4],
+    /// Layer UV = stud position / scale + offset.
+    pub scale: [Vec2; 4],
+    pub offset: [Vec2; 4],
+    /// Per vertex: how much of each layer (adds up to 1).
+    pub w: Vec<[f32; 4]>,
+    /// Per triangle: corner positions in studs on the ground (local X, Z, scaled).
+    pub st: Vec<[Vec2; 3]>,
+}
+
 /// Marks an untextured triangle in `WorldMesh::tri_tex`.
 pub const NO_TEX: u16 = u16::MAX;
 
@@ -649,6 +663,9 @@ pub struct WorldMesh {
     /// Smooth shading: per-triangle world corner normals (None = a flat
     /// triangle); empty when the whole object is flat.
     pub tri_cn: Vec<Option<[Vec3; 3]>>,
+    /// Terrain texture blending (the 3D view mixes the layers per pixel;
+    /// everything else uses `tri_tex`, the layer that shows most).
+    pub splat: Option<Arc<Splat>>,
     pub decal: bool,
     pub solid: bool,
     /// Throws a sun shadow (not lights, decals or spawn pads).
@@ -737,7 +754,44 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
     let mut tri_tbn = Vec::new();
     let mut texs: Vec<SceneTex> = Vec::new();
     let mut tri_tex = Vec::new();
-    if texdef.is_none() && obj.face_tex.is_empty() && !mesh.materials.is_empty() && mesh.uv.len() == mesh.pos.len() {
+    let mut splat = None;
+    if let Kind::Terrain { layers, splat: sp, .. } = &obj.kind {
+        let sc = obj.scale();
+        let rot = Mat3::from_quat(obj.rotation());
+        let w = crate::terrain::weights(sp, layers);
+        let mut slot = [None; 4];
+        let (mut scale, mut offset) = ([Vec2::ONE; 4], [Vec2::ZERO; 4]);
+        let mut any_normal = false;
+        for l in 0..4 {
+            if let Some(t) = find(layers[l]) {
+                slot[l] = Some(texs.len() as u16);
+                texs.push(SceneTex::from_def(t, obj.tex_params.tint));
+                let ps = t.scale * obj.tex_params.scale;
+                scale[l] = Vec2::new(if ps.x.abs() < 1e-4 { 1.0 } else { ps.x }, if ps.y.abs() < 1e-4 { 1.0 } else { ps.y });
+                offset[l] = t.offset + obj.tex_params.offset;
+                any_normal |= !t.normal_map.trim().is_empty();
+            }
+        }
+        if slot.iter().any(|x| x.is_some()) {
+            let mut st = Vec::with_capacity(mesh.tris.len());
+            for tr in &mesh.tris {
+                let lp = tr.map(|i| mesh.pos[i as usize] * sc);
+                let c = lp.map(|p| Vec2::new(p.x, p.z));
+                st.push(c);
+                let l = crate::terrain::dominant(&w, *tr);
+                let l = if slot[l].is_some() { l } else { slot.iter().position(|x| x.is_some()).unwrap_or(0) };
+                tri_tex.push(slot[l].unwrap_or(NO_TEX));
+                // the same top-down mapping floors get (box_uv)
+                tri_uv.push(c.map(|q| (q + offset[l]) / scale[l]));
+                let n = (lp[1] - lp[0]).cross(lp[2] - lp[0]).normalize_or_zero();
+                tri_tbn.push(Mat3::from_cols(rot * Vec3::X, rot * Vec3::NEG_Z, rot * n));
+            }
+            if !any_normal {
+                tri_tbn.clear();
+            }
+            splat = Some(Arc::new(Splat { slot, scale, offset, w, st }));
+        }
+    } else if texdef.is_none() && obj.face_tex.is_empty() && !mesh.materials.is_empty() && mesh.uv.len() == mesh.pos.len() {
         // a model with its own textures (e.g. an imported Half-Life prop)
         for (i, img) in mesh.materials.iter().enumerate() {
             let metal_f = mesh.material_metal.get(i).copied().unwrap_or(0.0);
@@ -827,6 +881,7 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
         tri_uv,
         tri_tbn,
         tri_cn,
+        splat,
         decal,
         solid,
         cast_shadow: !matches!(obj.kind, Kind::Light { .. } | Kind::Decal { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }),
@@ -934,7 +989,7 @@ impl SceneCache {
         let mut keep = std::collections::HashSet::with_capacity(map.objects.len());
         for o in map.objects.iter().filter(|o| !o.hidden) {
             keep.insert(o.id);
-            let textured = o.texture.is_some() || !o.face_tex.is_empty();
+            let textured = o.texture.is_some() || !o.face_tex.is_empty() || matches!(o.kind, Kind::Terrain { .. });
             if let Some((old, h, wm)) = self.items.get(&o.id) {
                 if old == o && (!textured || *h == th) {
                     out.push(wm.clone());

@@ -82,6 +82,14 @@ impl AnvilApp {
     /// Turns a brush into an editable polygon mesh.
     pub(crate) fn convert_to_mesh(&mut self, id: u64) -> bool {
         let Some(o) = self.map.get(id).cloned() else { return false };
+        if let Some(m) = crate::terrain::mesh_object(&o) {
+            self.push_undo();
+            if let Some(obj) = self.map.get_mut(id) {
+                *obj = m;
+            }
+            self.status = "Converted the terrain to an editable mesh (each square keeps its main texture). Tab enters edit mode.".into();
+            return true;
+        }
         let Kind::Brush { shape, size, steps, holes } = &o.kind else {
             self.status = "Only brushes can be converted to editable meshes".into();
             return false;
@@ -106,7 +114,7 @@ impl AnvilApp {
             self.status = "Select a mesh (or a brush to convert) first".into();
             return;
         };
-        let is_brush = matches!(self.map.get(id).map(|o| &o.kind), Some(Kind::Brush { .. }));
+        let is_brush = matches!(self.map.get(id).map(|o| &o.kind), Some(Kind::Brush { .. } | Kind::Terrain { .. }));
         if is_brush && !self.convert_to_mesh(id) {
             return;
         }

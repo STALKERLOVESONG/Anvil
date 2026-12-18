@@ -477,6 +477,24 @@ Edit one map together, live, like Roblox Team Create.
 - **Network paths:** Anvil never opens `\\server\share` paths from a map, so a map
   can't make Windows hand your login hash to someone else's server.
 
+## Terrain
+
+Tools → **Terrain** (in *Place*). **New terrain** makes a flat ground in front of the camera
+(64 × 64 squares of 4 studs by default; set both before clicking). **Add hills** throws
+rolling hills on the selected one.
+
+- **Sculpt:** hold the left button on the terrain in the 3D view. **Raise**, **Lower**,
+  **Smooth** or **Flatten** (to the height where the stroke started). Shift swaps raise and
+  lower. Radius and strength are below the buttons; a ring shows the brush.
+- **Paint:** give the terrain up to four texture **layers** (tool panel or Inspector), then
+  pick *Layer 1-4* and paint. Layers blend smoothly into each other, per pixel in the 3D
+  view. Free materials from the *Free PBR materials* plugin work well here.
+- Each stroke is one undo step.
+- **Edit as mesh (Tab)** turns a terrain into a normal editable mesh. Each square keeps its
+  main texture, and the blending is gone.
+- **Exports** get the terrain as a mesh, each triangle with the layer that shows most
+  there. Roblox gets it as wedge parts like any mesh (big terrains make many parts).
+
 ## Smooth shading
 
 Every object has a **Shading** setting in the Inspector:

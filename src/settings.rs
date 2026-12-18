@@ -109,6 +109,12 @@ pub struct Settings {
     pub text_depth: f32,
     /// Knife: true = cut into two objects, false = only add an edge.
     pub knife_split: bool,
+    /// Terrain tool: what the brush does, its size and strength, and new terrains' grid.
+    pub terrain_mode: crate::terrain::TerrainMode,
+    pub terrain_radius: f32,
+    pub terrain_strength: f32,
+    pub terrain_cells: u32,
+    pub terrain_cell: f32,
     /// GitHub "owner/name" to check for new releases (empty = off).
     pub update_repo: String,
     pub check_updates: bool,
@@ -261,6 +267,11 @@ impl Default for Settings {
             text_font_name: String::new(),
             text_height: 4.0,
             knife_split: true,
+            terrain_mode: crate::terrain::TerrainMode::Raise,
+            terrain_radius: 12.0,
+            terrain_strength: 0.5,
+            terrain_cells: 64,
+            terrain_cell: 4.0,
             update_repo: crate::updater::DEFAULT_REPO.into(),
             check_updates: true,
             trusted_plugins: Vec::new(),
