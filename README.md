@@ -43,7 +43,8 @@ Blender.
   fog and mipmapped textures. Five UI themes.
 - **Content:**
   - OBJ / STL / glTF models with thumbnails.
-  - Half-Life / Source content (VPK, GMA, MDL, VTF), and a Sketchfab browser plugin.
+  - Half-Life / Source content (VPK, GMA, MDL, VTF), a Sketchfab browser plugin, and a
+    free PBR materials plugin (Poly Haven / ambientCG, CC0).
 - **Roblox:**
   - `.rbxmx` and command-bar Luau export, and Open Cloud upload.
   - MaterialVariants with normal / roughness / metalness maps.
@@ -252,6 +253,22 @@ Plugins → **Sketchfab** → *Open window*.
 3. Downloading needs your own Sketchfab API token (sketchfab.com → Settings → Password &
    API). It's saved encrypted for your Windows account.
 4. Check each model's license on its page before you use it.
+
+## Free PBR materials (plugin)
+
+Plugins → **Free PBR materials** → *Open window*. Search **Poly Haven** or **ambientCG**
+(pick the site and a 1K or 2K size at the top), then click **Download** on a material.
+
+- The material lands in the map's **Textures** window with its color, normal and roughness
+  pictures (and metalness for metals), selected and ready to drag onto walls or Apply.
+- Every material on both sites is **CC0**: free for any use, no credit needed. No account
+  or key either.
+- Poly Haven pictures download one by one. ambientCG's come as a zip, unpacked in the
+  background. The files stay in the plugin's folder.
+- One undo step removes the material again.
+
+Plugins can add a downloaded material with `import_texture(name, color, normal,
+roughness, metalness)`: paths of pictures in the plugin's folder, `""` for a missing map.
 
 Plugins of the new **panel** kind can have their own windows, and can reach the websites
 they list (HTTPS only, shown before you allow the plugin). They can only download, unzip

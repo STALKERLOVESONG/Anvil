@@ -174,7 +174,7 @@ impl AnvilApp {
         }
     }
 
-    fn apply_plugin_imports(&mut self, out: &Outcome) {
+    pub(crate) fn apply_plugin_imports(&mut self, out: &Outcome) {
         for (path, name) in &out.imports {
             if !self.settings.model_library.iter().any(|e| e.path == *path) {
                 self.settings.model_library.push(crate::settings::ModelEntry { path: path.clone(), name: name.clone(), ..Default::default() });
@@ -188,6 +188,20 @@ impl AnvilApp {
         }
         if !out.imports.is_empty() {
             let _ = self.settings.save();
+        }
+        if !out.textures.is_empty() {
+            self.push_undo();
+            for t in &out.textures {
+                let mut def = crate::map::TextureDef::new(t.name.clone(), t.color.clone());
+                def.normal_map = t.normal.clone();
+                def.roughness_map = t.roughness.clone();
+                def.metalness_map = t.metalness.clone();
+                def.metallic = !t.metalness.is_empty();
+                let id = self.map.add_texture(def);
+                self.active_texture = Some(id);
+                self.status = format!("Added the {} material to the map's textures (Textures window). Drag it onto a wall, or select objects and Apply.", t.name);
+            }
+            self.show_textures = true;
         }
     }
 
