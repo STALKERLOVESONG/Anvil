@@ -1048,6 +1048,11 @@ impl AnvilApp {
 
     pub(crate) fn focus(&mut self) {
         let Some((mn, mx)) = self.selection_bounds() else { return };
+        self.focus_box(mn, mx);
+    }
+
+    /// Points the 3D camera and the 2D views at a box (map units).
+    pub(crate) fn focus_box(&mut self, mn: Vec3, mx: Vec3) {
         let c = (mn + mx) * 0.5;
         let r = ((mx - mn).length() * 0.5).max(1.0);
         self.cam.pos = c - self.cam.forward() * (r * 1.9 + 3.0);

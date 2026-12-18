@@ -32,6 +32,11 @@ impl AnvilApp {
         self.selection = self.map.objects.iter().map(|o| o.id).collect();
         self.focus();
         self.selection.clear();
+        // a wearable: the whole head (or torso) it's worn on, not just its grab points
+        if let Some(w) = self.map.item.as_ref().and_then(|s| s.wear.as_ref()) {
+            let (mn, mx) = if w.slot.link() == "torso" { (Vec3::new(-30.0, -45.0, -50.0), Vec3::new(30.0, 45.0, 25.0)) } else { (Vec3::new(-22.0, -20.0, -22.0), Vec3::new(22.0, 38.0, 24.0)) };
+            self.focus_box(mn, mx);
+        }
         self.status = if self.map.item.as_ref().is_some_and(|s| s.is_wearable()) {
             "Wearable Maker: 1 stud = 1 cm, Y up. The origin is where the game wears it (the middle of the sosig's head, or its torso for backpacks), +Z the way the face looks. Line your model up on the body, then Export wearable.".into()
         } else {
