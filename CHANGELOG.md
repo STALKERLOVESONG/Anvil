@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2
+
+### Changes
+- **Footlong packs can be up to 2 GB** (was 150 MB) for levels, guns and items.
+  FootlongMods 1.4.10 or newer is needed on the headset to load packs over 150 MB.
+
 ## 1.2.1
 
 ### Fixes
