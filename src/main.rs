@@ -44,6 +44,7 @@ mod maker_ref;
 mod map;
 mod mcp;
 mod mesh;
+mod mesh_convert;
 mod mesh_csg;
 mod mesh_openings;
 mod model_alpha;

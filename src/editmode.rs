@@ -82,17 +82,50 @@ impl AnvilApp {
     /// Turns a brush into an editable polygon mesh.
     pub(crate) fn convert_to_mesh(&mut self, id: u64) -> bool {
         let Some(o) = self.map.get(id).cloned() else { return false };
-        let Kind::Brush { shape, size, steps, holes } = &o.kind else {
-            self.status = "Only brushes can be converted to editable meshes".into();
-            return false;
+        let converted = match &o.kind {
+            Kind::Brush { shape, size, steps, holes } => {
+                let (verts, faces) = if *shape == Shape::Box && holes.is_empty() { box_poly(*size) } else { weld(&brush_mesh(*shape, *size, *steps, holes)) };
+                let mut c = o.clone();
+                c.kind = Kind::Mesh { verts, faces };
+                Ok(c)
+            }
+            Kind::Prop { .. } | Kind::Decal { .. } => {
+                // the textures it may add belong to the same undo step
+                self.push_undo();
+                match self.editable_version(&o) {
+                    Ok(c) => {
+                        if let Some(obj) = self.map.get_mut(id) {
+                            *obj = c;
+                        }
+                        let what = if matches!(o.kind, Kind::Decal { .. }) { "decal" } else { "model" };
+                        self.status = format!("Converted the {what} to an editable mesh (textures kept; Ctrl+Z undoes). Tab enters edit mode.");
+                        return true;
+                    }
+                    Err(e) => {
+                        if let Some(before) = self.undo.pop() {
+                            self.map = before;
+                        }
+                        self.status = e;
+                        return false;
+                    }
+                }
+            }
+            _ => Err("Only brushes, props and decals can be converted to editable meshes".to_string()),
         };
-        let (verts, faces) = if *shape == Shape::Box && holes.is_empty() { box_poly(*size) } else { weld(&brush_mesh(*shape, *size, *steps, holes)) };
-        self.push_undo();
-        if let Some(obj) = self.map.get_mut(id) {
-            obj.kind = Kind::Mesh { verts, faces };
+        match converted {
+            Ok(c) => {
+                self.push_undo();
+                if let Some(obj) = self.map.get_mut(id) {
+                    *obj = c;
+                }
+                self.status = "Converted to an editable mesh. Tab enters edit mode.".into();
+                true
+            }
+            Err(e) => {
+                self.status = e;
+                false
+            }
         }
-        self.status = "Converted to an editable mesh. Tab enters edit mode.".into();
-        true
     }
 
     pub(crate) fn toggle_edit(&mut self) {
@@ -103,15 +136,15 @@ impl AnvilApp {
             return;
         }
         let Some(&id) = self.selection.first() else {
-            self.status = "Select a mesh (or a brush to convert) first".into();
+            self.status = "Select a mesh, brush, model or decal first".into();
             return;
         };
-        let is_brush = matches!(self.map.get(id).map(|o| &o.kind), Some(Kind::Brush { .. }));
-        if is_brush && !self.convert_to_mesh(id) {
+        let convert = matches!(self.map.get(id).map(|o| &o.kind), Some(Kind::Brush { .. } | Kind::Prop { .. } | Kind::Decal { .. }));
+        if convert && !self.convert_to_mesh(id) {
             return;
         }
         if !matches!(self.map.get(id).map(|o| &o.kind), Some(Kind::Mesh { .. })) {
-            self.status = "Only meshes and brushes can be edited by vertex / face".into();
+            self.status = "Only brushes, meshes, props (models) and decals can be edited by vertex / face".into();
             return;
         }
         self.selection = vec![id];

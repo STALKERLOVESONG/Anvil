@@ -479,7 +479,10 @@ Edit one map together, live, like Roblox Team Create.
 
 ## Mesh editing (Tab)
 
-Select a mesh and press Tab. A brush is converted to an editable mesh first.
+Select a mesh and press Tab. Brushes, **models (props)** and **decals** are converted to an
+editable mesh first; models and decals keep their textures exactly (each face gets the
+model's picture and UVs), and Ctrl+Z undoes the conversion. The Faces tool and the Knife
+take models and decals too.
 
 - **1**: vertex mode. **2**: face mode.
 - Click or marquee to select, drag to move (snaps to the grid). Use the Front and Side views to move things vertically.
