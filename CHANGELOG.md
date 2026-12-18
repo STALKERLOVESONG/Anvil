@@ -25,6 +25,15 @@
 - **Import map model** reads the file in the background while the options show, and builds
   the props' meshes in the background after Import (also when opening a map that uses them).
 
+## 1.2.1
+
+### Fixes
+- **Maps keep their textures when files move.** A map saved by an Anvil run from somewhere
+  else (straight out of a .zip / .rar, another PC, or a moved folder) pointed every texture
+  and prop at a folder that no longer existed, and exports silently left them out. Opening a
+  map now finds them again in this Anvil's folders, next to the map, or in an opened
+  package (.anvilpak) by file name.
+
 ## 1.2.0
 
 ### Importing

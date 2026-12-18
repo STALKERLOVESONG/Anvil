@@ -3,7 +3,7 @@
 
 use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Primitive brush shapes. Every one of them maps onto a Roblox part type
 /// (or a small group of parts) so exports stay native.
@@ -623,12 +623,122 @@ impl Map {
         let mut map: Map = serde_json::from_str(&text).map_err(|e| format!("Not a valid Anvil map: {e}"))?;
         let max = map.objects.iter().map(|o| o.id).chain(map.folders.iter().map(|f| f.id)).chain(map.textures.iter().map(|t| t.id)).max().unwrap_or(0);
         map.next_id = map.next_id.max(max);
+        map.relocate_files(path.parent());
         Ok(map)
+    }
+
+    /// Saved file paths that no longer exist, found again: textures and prop models are kept as absolute paths, so a
+    /// map saved by an Anvil run from somewhere else (another PC, a moved folder, or straight out of a .zip / .rar,
+    /// whose temporary folder is gone by the next day) pointed at nothing, and every export silently left those
+    /// textures out. Returns how many paths were found again.
+    pub fn relocate_files(&mut self, map_dir: Option<&Path>) -> usize {
+        let mut n = 0;
+        let mut fix = |p: &mut String| {
+            if let Some(found) = relocate(p, map_dir) {
+                *p = found;
+                n += 1;
+            }
+        };
+        for t in &mut self.textures {
+            fix(&mut t.image);
+            fix(&mut t.normal_map);
+            fix(&mut t.roughness_map);
+            fix(&mut t.metalness_map);
+        }
+        for o in &mut self.objects {
+            if let Kind::Prop { model, .. } = &mut o.kind {
+                fix(model);
+            }
+        }
+        n
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         // all or nothing: a crash mid-save leaves the last good file
         crate::fsx::write_atomic(path, text.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))
+    }
+}
+
+/// Anvil's own folders next to anvil.exe that a saved path can point into.
+const ANVIL_DIRS: [&str; 6] = ["packages", "content", "materials", "models", "gltf_textures", "plugins"];
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Where a missing file `p` is now, if anywhere: the same place under this Anvil's folders (or the map's own), a
+/// package opened under another name (`packages/<name>/...`), or a package's texture with the same file name.
+/// `None` when `p` is empty, still exists, or can't be found.
+pub fn relocate(p: &str, map_dir: Option<&Path>) -> Option<String> {
+    if p.trim().is_empty() || Path::new(p).exists() {
+        return None;
+    }
+    let norm = p.replace('\\', "/");
+    let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+    let exe = exe_dir();
+    let packages = exe.join("packages");
+    let mut cands: Vec<PathBuf> = Vec::new();
+    // each place an Anvil folder name appears, the last first: what follows is relative to that Anvil
+    for i in (0..parts.len()).rev() {
+        if !ANVIL_DIRS.iter().any(|d| parts[i].eq_ignore_ascii_case(d)) {
+            continue;
+        }
+        let rel: PathBuf = parts[i..].iter().collect();
+        cands.push(exe.join(&rel));
+        if let Some(d) = map_dir {
+            cands.push(d.join(&rel));
+        }
+        if parts[i].eq_ignore_ascii_case("packages") && parts.len() > i + 2 {
+            let rest: PathBuf = parts[i + 2..].iter().collect();
+            if let Ok(rd) = std::fs::read_dir(&packages) {
+                cands.extend(rd.flatten().map(|e| e.path().join(&rest)));
+            }
+        }
+    }
+    let name = parts.last().copied().unwrap_or("");
+    if let Some(d) = map_dir {
+        cands.push(d.join(name));
+    }
+    if let Some(c) = cands.into_iter().find(|c| c.is_file()) {
+        return Some(c.to_string_lossy().to_string());
+    }
+    // a package stores its files flat as `<hash>_<name>`: the same file name in any opened package
+    if name.is_empty() {
+        return None;
+    }
+    let want = format!("_{}", name.to_ascii_lowercase());
+    let bare = name.to_ascii_lowercase();
+    let rd = std::fs::read_dir(&packages).ok()?;
+    for pkg in rd.flatten() {
+        for sub in ["assets/textures", "assets/models", "assets"] {
+            let Ok(files) = std::fs::read_dir(pkg.path().join(sub)) else { continue };
+            for f in files.flatten() {
+                let n = f.file_name().to_string_lossy().to_ascii_lowercase();
+                if (n.ends_with(&want) || n == bare) && f.path().is_file() {
+                    return Some(f.path().to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod relocate_tests {
+    use super::relocate;
+
+    #[test]
+    fn stale_package_path_is_found_next_to_the_map() {
+        let dir = std::env::temp_dir().join(format!("anvil_relocate_{}", std::process::id()));
+        let tex = dir.join("packages").join("Hotdog__1_").join("assets").join("textures");
+        std::fs::create_dir_all(&tex).unwrap();
+        std::fs::write(tex.join("1bbfb80d_512.png"), b"x").unwrap();
+        let stale = r"C:\Users\Someone\AppData\Local\Temp\Rar$EXa1.2.rartemp\Anvil\packages\Hotdog__1_\assets/textures/1bbfb80d_512.png";
+        let found = relocate(stale, Some(&dir)).expect("found");
+        assert!(std::path::Path::new(&found).is_file(), "{found}");
+        assert_eq!(relocate(&found, Some(&dir)), None, "an existing path is left alone");
+        assert_eq!(relocate("", Some(&dir)), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
