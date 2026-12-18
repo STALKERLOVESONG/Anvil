@@ -1514,6 +1514,7 @@ impl AnvilApp {
                 self.path = Some(p.clone());
                 self.dirty = refit > 0;
                 self.reset_after_load();
+                self.warm_map_parts();
                 self.add_recent(&p);
                 self.status = if refit > 0 {
                     format!("Opened {} (fixed {refit} floor / ceiling piece(s) of older buildings so they line up with the walls; save to keep it)", p.display())
@@ -3041,11 +3042,16 @@ impl AnvilApp {
                 }
                 Layout::Single(s) => vec![(s, full)],
             };
+            let prof = std::env::var_os("ANVIL_PROFILE").is_some();
             for (slot, r) in rects {
+                let t = std::time::Instant::now();
                 if slot == 0 {
                     self.view_3d(ui, r, &scene);
                 } else {
                     self.view_2d(ui, slot - 1, r, &scene);
+                }
+                if prof {
+                    eprintln!("VIEW {slot}: {:?}", t.elapsed());
                 }
             }
         });

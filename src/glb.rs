@@ -84,7 +84,16 @@ pub fn mesh_to_glb(m: &TriMesh, scale: f32, name: &str) -> Vec<u8> {
             let mi = *mat_index.entry(*key).or_insert_with(|| {
                 let path = m.materials.get(*key as usize)?;
                 let bytes = std::fs::read(path).ok()?;
-                let mime = if path.to_ascii_lowercase().ends_with(".jpg") || path.to_ascii_lowercase().ends_with(".jpeg") { "image/jpeg" } else { "image/png" };
+                // glTF holds PNG / JPEG only: anything else (FBX-embedded TGA / BMP) becomes PNG
+                let (bytes, mime) = match image::guess_format(&bytes) {
+                    Ok(image::ImageFormat::Png) => (bytes, "image/png"),
+                    Ok(image::ImageFormat::Jpeg) => (bytes, "image/jpeg"),
+                    _ => {
+                        let mut out = std::io::Cursor::new(Vec::new());
+                        crate::texture::open_image(path)?.write_to(&mut out, image::ImageFormat::Png).ok()?;
+                        (out.into_inner(), "image/png")
+                    }
+                };
                 let iv = bin.push(&bytes, None);
                 images.push(json!({ "bufferView": iv, "mimeType": mime }));
                 gl_textures.push(json!({ "source": images.len() - 1 }));

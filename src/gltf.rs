@@ -245,7 +245,9 @@ impl UvXf {
         let mut x = UvXf { set: info["texCoord"].as_u64().unwrap_or(0) as usize, ..Default::default() };
         let t = &info["extensions"]["KHR_texture_transform"];
         if t.is_object() {
-            let v2 = |k: &str, d: f32| t[k].as_array().filter(|a| a.len() == 2).map(|a| Vec2::new(a[0].as_f64().unwrap_or(d as f64) as f32, a[1].as_f64().unwrap_or(d as f64) as f32)).unwrap_or(Vec2::splat(d));
+            let v2 = |k: &str, d: f32| {
+                t[k].as_array().filter(|a| a.len() == 2).map(|a| Vec2::new(a[0].as_f64().unwrap_or(d as f64) as f32, a[1].as_f64().unwrap_or(d as f64) as f32)).unwrap_or(Vec2::splat(d))
+            };
             x.offset = v2("offset", 0.0);
             x.scale = v2("scale", 1.0);
             x.rotation = t["rotation"].as_f64().unwrap_or(0.0) as f32;
@@ -285,9 +287,7 @@ fn base_info(mat: &Value) -> &Value {
 /// TEXCOORD_1 is a texture set, as in many Sketchfab models, not a lightmap).
 fn textures_use_other_sets(json: &Value) -> bool {
     json["materials"].as_array().into_iter().flatten().any(|m| {
-        [base_info(m), &m["normalTexture"], &m["occlusionTexture"], &m["emissiveTexture"], &m["pbrMetallicRoughness"]["metallicRoughnessTexture"]]
-            .iter()
-            .any(|t| t.is_object() && UvXf::of(t).set != 0)
+        [base_info(m), &m["normalTexture"], &m["occlusionTexture"], &m["emissiveTexture"], &m["pbrMetallicRoughness"]["metallicRoughnessTexture"]].iter().any(|t| t.is_object() && UvXf::of(t).set != 0)
     })
 }
 

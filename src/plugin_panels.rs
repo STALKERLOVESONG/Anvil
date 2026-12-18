@@ -50,6 +50,10 @@ pub(crate) struct Warmed {
     mesh: Result<crate::mesh::TriMesh, String>,
     textures: Vec<(String, Option<std::sync::Arc<crate::texture::TexImage>>)>,
     max_dim: u32,
+    /// Levels of detail built with the mesh (map model parts), None = build when drawn.
+    lods: Option<Vec<crate::mesh::Lod>>,
+    /// Only the objects showing this model need rebuilding (map model parts).
+    quiet: bool,
 }
 
 impl AnvilApp {
@@ -148,28 +152,84 @@ impl AnvilApp {
                     }
                 }
             }
-            let _ = tx.send(Warmed { path: p, mesh: m, textures: texs, max_dim });
+            let _ = tx.send(Warmed { path: p, mesh: m, textures: texs, max_dim, lods: None, quiet: false });
+        });
+    }
+
+    /// Loads the props of whole-map model files (File > Import map model) on
+    /// one background thread, so a big map opens and imports without the
+    /// editor freezing while every part is built. Until a part arrives its
+    /// prop shows the "getting ready" placeholder. Pictures are decoded there too.
+    pub(crate) fn warm_map_parts(&mut self) {
+        let mut paths: Vec<String> = Vec::new();
+        for o in &self.map.objects {
+            if let crate::map::Kind::Prop { model, .. } = &o.kind {
+                if crate::scene_import::part_file(model).is_some() && self.models.peek(model).is_none_or(|r| r.is_err()) && !paths.contains(model) {
+                    paths.push(model.clone());
+                }
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+        for p in &paths {
+            self.models.set_pending(p);
+        }
+        let (tx, max_dim) = (self.warm_tx.clone(), self.textures.max_dim());
+        std::thread::spawn(move || {
+            use rayon::prelude::*;
+            let mut seen = std::collections::HashSet::new();
+            for chunk in paths.chunks(32) {
+                let done: Vec<Warmed> = chunk
+                    .par_iter()
+                    .map(|p| {
+                        let m = crate::mesh::load_model(p);
+                        let lods = m.as_ref().ok().and_then(crate::mesh::model_lods);
+                        Warmed { path: p.clone(), mesh: m, textures: Vec::new(), max_dim, lods, quiet: true }
+                    })
+                    .collect();
+                for mut w in done {
+                    if let Ok(m) = &w.mesh {
+                        for img in m.materials.iter().chain(&m.material_normals).filter(|s| !s.is_empty()) {
+                            if seen.insert(img.clone()) {
+                                w.textures.push((img.clone(), crate::texture::load(img, max_dim)));
+                            }
+                        }
+                    }
+                    if tx.send(w).is_err() {
+                        return;
+                    }
+                }
+            }
         });
     }
 
     pub(crate) fn poll_warmed(&mut self, ctx: &egui::Context) {
-        let mut any = false;
+        let (mut any, mut all) = (false, false);
         while let Ok(w) = self.warm_rx.try_recv() {
             any = true;
             for (img, t) in w.textures {
                 self.textures.put(&img, t, w.max_dim);
             }
             match w.mesh {
-                Ok(m) => self.models.insert(&w.path, m),
+                Ok(m) => self.models.insert_with_lods(&w.path, m, w.lods),
                 Err(e) => {
                     self.status = format!("Couldn't open {}: {e}", w.path);
                     self.models.set_failed(&w.path, e);
                 }
             }
-            self.forget_thumb(&w.path);
+            if w.quiet {
+                // just the props showing it: the rest of the scene stays as built
+                self.scene_cache.forget_model(&w.path);
+            } else {
+                all = true;
+                self.forget_thumb(&w.path);
+            }
+        }
+        if all {
+            self.scene_cache.clear();
         }
         if any {
-            self.scene_cache.clear();
             ctx.request_repaint();
         }
     }

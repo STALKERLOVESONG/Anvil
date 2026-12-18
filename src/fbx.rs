@@ -521,6 +521,10 @@ struct Ctx<'a> {
     embedded: HashMap<String, &'a Node>,
     /// The .fbx's file stem (Autodesk tools extract embedded media to `<stem>.fbm`).
     stem: String,
+    /// How many materials the file has.
+    material_count: usize,
+    /// Pictures in the folders around the .fbx (read once, when needed).
+    nearby: std::cell::OnceCell<Vec<PathBuf>>,
     /// Pictures the file names that weren't found.
     missing: std::cell::RefCell<Vec<String>>,
 }
@@ -570,6 +574,70 @@ impl Ctx<'_> {
             }
         }
         self.find_image(&names)
+    }
+
+    /// Folders a model's pictures usually sit in: next to the .fbx, a textures
+    /// folder beside or above it (Sketchfab's source/ + textures/ layout).
+    fn picture_dirs(&self) -> Vec<PathBuf> {
+        vec![
+            self.dir.clone(),
+            self.dir.join("textures"),
+            self.dir.join("Textures"),
+            self.dir.join("..").join("textures"),
+            self.dir.join("..").join("Textures"),
+            self.dir.join(format!("{}.fbm", self.stem)),
+        ]
+    }
+
+    /// Pictures for a material that links none: files named after it
+    /// ("Ruger_Base_color.png" for "Ruger", "DefaultMaterial_Normal.png"), or,
+    /// when the file has a single material, the one base color picture around.
+    /// Returns (color, normal).
+    fn pictures_by_name(&self, material: &str) -> (String, String) {
+        let files = self.nearby.get_or_init(|| {
+            let mut v: Vec<PathBuf> = Vec::new();
+            // "textures" and "Textures" are one folder on Windows: list each picture once
+            let mut seen = std::collections::HashSet::new();
+            for d in self.picture_dirs() {
+                let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                for e in rd.flatten().take(500) {
+                    let p = e.path();
+                    let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if p.is_file()
+                        && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "tga" | "bmp")
+                        && seen.insert(std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone()).to_string_lossy().to_ascii_lowercase())
+                    {
+                        v.push(p);
+                    }
+                }
+            }
+            v
+        });
+        let stem = |p: &PathBuf| p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase().replace([' ', '-', '.'], "_");
+        let is_color = |s: &str| ["basecolor", "base_color", "albedo", "diffuse", "_diff", "_color", "_col"].iter().any(|t| s.contains(t)) && !s.contains("normal");
+        let is_normal = |s: &str| s.contains("normal") || s.ends_with("_nrm") || s.ends_with("_n") || s.contains("_nrm_");
+        let m = material.trim().to_ascii_lowercase().replace([' ', '-', '.'], "_");
+        let named = |s: &str| !m.is_empty() && (s.starts_with(&format!("{m}_")) || s.contains(&format!("_{m}_")));
+        let pick = |want: &dyn Fn(&str) -> bool, by_name: bool| files.iter().find(|p| want(&stem(p)) && (!by_name || named(&stem(p)))).map(|p| p.to_string_lossy().to_string());
+        let mut color = pick(&is_color, true);
+        let mut normal = pick(&is_normal, true);
+        if color.is_none() && self.material_count <= 1 {
+            // only from a textures folder: a loose picture beside the model could be anything
+            let in_tex_dir =
+                |p: &PathBuf| p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("textures") || n.to_ascii_lowercase().ends_with(".fbm"));
+            let colors: Vec<&PathBuf> = files.iter().filter(|p| in_tex_dir(p) && is_color(&stem(p))).collect();
+            if colors.len() == 1 {
+                color = Some(colors[0].to_string_lossy().to_string());
+                let normals: Vec<&PathBuf> = files.iter().filter(|p| in_tex_dir(p) && is_normal(&stem(p))).collect();
+                if normals.len() == 1 {
+                    normal = Some(normals[0].to_string_lossy().to_string());
+                }
+            }
+        }
+        match color {
+            Some(c) => (c, normal.unwrap_or_default()),
+            None => (String::new(), String::new()),
+        }
     }
 
     /// The first of `names` that exists: as written (relative to the .fbx, or
@@ -627,7 +695,7 @@ impl Ctx<'_> {
 
 /// A Video node's embedded picture: raw bytes in binary files, base64 text
 /// (possibly split over several strings) in ASCII ones.
-fn video_bytes(video: &Node) -> Option<std::borrow::Cow<'_, [u8]>> {
+pub(crate) fn video_bytes(video: &Node) -> Option<std::borrow::Cow<'_, [u8]>> {
     let c = video.child("Content")?;
     match c.props.first()? {
         Prop::R(b) if !b.is_empty() => Some(std::borrow::Cow::Borrowed(b.as_slice())),
@@ -699,6 +767,18 @@ fn material_look(cx: &Ctx, mat: &Node) -> Look {
             Slot::Metal => metal_map = f,
             Slot::Alpha => l.alpha = l.alpha.max(1),
             _ => {}
+        }
+    }
+    // no picture linked (Sketchfab "source" downloads, Substance exports):
+    // pictures named after the material, next to the model
+    if l.image.is_empty() {
+        let (c, n) = cx.pictures_by_name(&l.name);
+        if !c.is_empty() {
+            l.image = c;
+            if l.normal.is_empty() {
+                l.normal = n;
+            }
+            l.color = [1.0; 3];
         }
     }
     // 3ds Max puts normal maps on Bump; a real bump (height) map isn't used
@@ -959,7 +1039,9 @@ pub fn load_scene(path: &str) -> Result<Scene, String> {
         }
     }
     let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-    let cx = Ctx { dir, path: path.to_string(), cache: crate::gltf::cache_dir(), objects, parents, kids, blender, embedded, stem, missing: Default::default() };
+    let material_count = objects_node.children.iter().filter(|n| n.name == "Material").count();
+    let cx =
+        Ctx { dir, path: path.to_string(), cache: crate::gltf::cache_dir(), objects, parents, kids, blender, embedded, stem, material_count, nearby: Default::default(), missing: Default::default() };
 
     // models in file order, each with its parent model
     let models: Vec<&Node> = objects_node.children.iter().filter(|n| n.name == "Model" && n.id().is_some()).collect();

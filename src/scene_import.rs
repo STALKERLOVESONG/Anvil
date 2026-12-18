@@ -472,9 +472,20 @@ pub fn part_file(model: &str) -> Option<String> {
     split_part_path(model).map(|(f, _, _)| f)
 }
 
+/// The path a file's props name (canonical, without `\\?\`).
+fn canonical(path: &Path) -> String {
+    std::fs::canonicalize(path).map(|p| strip_verbatim(&p)).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().to_string()
+}
+
+/// Reads a file into the scene cache ahead of `import` (on a background
+/// thread: a big FBX takes seconds).
+pub fn preload(path: &Path) -> Result<(), String> {
+    scene(&canonical(path)).map(|_| ())
+}
+
 /// Adds the file's nodes to `map`. Returns what came in.
 pub fn import(map: &mut Map, path: &Path, o: &ImportOpts, spawn_size: Vec3) -> Result<Report, String> {
-    let file = std::fs::canonicalize(path).map(|p| strip_verbatim(&p)).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().to_string();
+    let file = canonical(path);
     let (s, keys) = scene(&file)?;
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("import").to_string();
     let mut r = Report { missing_textures: s.missing.clone(), ..Default::default() };
@@ -1124,6 +1135,126 @@ pub(crate) mod tests {
         assert_eq!((r.meshes, r.collision_only), (2, 1), "{r:?}");
         let f = world_of(&map, "Floor", &mut models);
         assert!((f.max.x - 1.0 / METERS_PER_STUD).abs() < 1e-3);
+    }
+
+    /// One textured quad model (UVs, one material) plus the extra objects and
+    /// connections a test adds, as a binary FBX.
+    fn quad_model_fbx(mat_name: &str, extra: Vec<N>, extra_conns: Vec<N>) -> Vec<u8> {
+        let verts = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut objs = vec![model(101, "Quad", "Mesh", [0.0; 3], [0.0; 3], [1.0; 3]), geometry(201, "Quad", &verts, &[vec![0, 1, 2, 3]], false, &[0]), material(301, mat_name, [0.8, 0.8, 0.8])];
+        objs.extend(extra);
+        let oo = |c: i64, pa: i64| n("C", vec![s("OO"), P::L(c), P::L(pa)], vec![]);
+        let mut conns = vec![oo(101, 0), oo(201, 101), oo(301, 101)];
+        conns.extend(extra_conns);
+        let header = n("FBXHeaderExtension", vec![], vec![n("FBXVersion", vec![P::I(7400)], vec![])]);
+        file(7400, &[header, n("Objects", vec![], objs), n("Connections", vec![], conns)])
+    }
+
+    fn texture_node(id: i64, file: &str, rel: &str) -> N {
+        n("Texture", vec![P::L(id), s("tex\u{0}\u{1}Texture"), s("")], vec![n("FileName", vec![s(file)], vec![]), n("RelativeFilename", vec![s(rel)], vec![])])
+    }
+
+    fn video_node(id: i64, file: &str, content: Option<Vec<u8>>) -> N {
+        let mut kids = vec![n("Type", vec![s("Clip")], vec![]), n("Filename", vec![s(file)], vec![]), n("RelativeFilename", vec![s(file)], vec![])];
+        if let Some(c) = content {
+            kids.push(n("Content", vec![P::R(c)], vec![]));
+        }
+        n("Video", vec![P::L(id), s("vid\u{0}\u{1}Video"), s("Clip")], kids)
+    }
+
+    /// A fresh folder per test (models + textures laid out the Sketchfab way).
+    fn case_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("anvil_fbx_model_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("source")).unwrap();
+        std::fs::create_dir_all(d.join("textures")).unwrap();
+        d
+    }
+
+    /// An FBX dropped in as a plain model (Add models, Gun / Item Maker) loads
+    /// in one piece with its texture, UVs matched to the positions.
+    fn assert_textured(m: &TriMesh, picture: &str) {
+        assert!(!m.materials.is_empty(), "no material slots");
+        assert!(m.materials[0].replace('\\', "/").ends_with(picture), "slot 0 is {:?}, wanted {picture}", m.materials[0]);
+        assert!(Path::new(&m.materials[0]).is_file());
+        assert_eq!(m.uv.len(), m.pos.len(), "UVs must match positions or the textures are dropped");
+        // FBX V points up, Anvil's pictures down: the quad's (0,0) corner is at the bottom of the picture
+        let i = m.pos.iter().position(|p| p.length() < 1e-4).unwrap();
+        assert!((m.uv[i] - glam::Vec2::new(0.0, 1.0)).length() < 1e-4, "{:?}", m.uv[i]);
+    }
+
+    #[test]
+    fn fbx_model_finds_pictures_named_after_its_material() {
+        // Sketchfab "source" download: source/Ruger.fbx + textures/Ruger_Base_color.png, no texture links
+        let d = case_dir("byname");
+        std::fs::write(d.join("textures/Ruger_Base_color.png"), png_bytes()).unwrap();
+        std::fs::write(d.join("textures/Ruger_Normal_OpenGL.png"), png_bytes()).unwrap();
+        std::fs::write(d.join("textures/Clip_Base_color.png"), png_bytes()).unwrap();
+        let f = d.join("source/Ruger.fbx");
+        std::fs::write(&f, quad_model_fbx("Ruger", vec![], vec![])).unwrap();
+        let m = crate::mesh::load_model(&f.to_string_lossy()).unwrap();
+        assert_textured(&m, "Ruger_Base_color.png");
+        assert!(m.material_normals[0].ends_with("Ruger_Normal_OpenGL.png"), "{:?}", m.material_normals);
+        // and it reaches the renderer
+        let mut map = Map::default();
+        map.add(Object::new(Kind::Prop { model: f.to_string_lossy().to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+        let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut crate::mesh::ModelCache::default());
+        assert_eq!(wm.texs.len(), 1);
+        assert_eq!(wm.tri_uv.len(), wm.mesh.tris.len());
+    }
+
+    #[test]
+    fn fbx_model_with_a_broken_texture_link_uses_the_textures_folder() {
+        // the texture points at a folder on the author's PC ("."): one material,
+        // one base color picture in textures/ -> that's the one
+        let d = case_dir("broken");
+        std::fs::write(d.join("textures/hoodie_Mat_BaseColor.png"), png_bytes()).unwrap();
+        std::fs::write(d.join("textures/hoodie_Mat_NormalOpenGL.png"), png_bytes()).unwrap();
+        std::fs::write(d.join("textures/hoodie_Mat_Roughness.png"), png_bytes()).unwrap();
+        let oo = |c: i64, pa: i64| n("C", vec![s("OO"), P::L(c), P::L(pa)], vec![]);
+        let op = n("C", vec![s("OP"), P::L(401), P::L(301), s("DiffuseColor")], vec![]);
+        let f = d.join("source/hoodie.fbx");
+        std::fs::write(
+            &f,
+            quad_model_fbx("TT_checker_512x512_UV_GRID", vec![texture_node(401, "D:\\,MyProjects\\hudi\\bake", "."), video_node(501, "D:\\,MyProjects\\hudi\\bake", None)], vec![op, oo(501, 401)]),
+        )
+        .unwrap();
+        let m = crate::mesh::load_model(&f.to_string_lossy()).unwrap();
+        assert_textured(&m, "hoodie_Mat_BaseColor.png");
+        assert!(m.material_normals[0].ends_with("hoodie_Mat_NormalOpenGL.png"));
+    }
+
+    #[test]
+    fn fbx_embedded_picture_is_shared_by_every_texture_naming_it() {
+        // Maya / Max write the picture's bytes once; a second Video for the same file is empty
+        let d = case_dir("embedded");
+        let oo = |c: i64, pa: i64| n("C", vec![s("OO"), P::L(c), P::L(pa)], vec![]);
+        let op = |c: i64| n("C", vec![s("OP"), P::L(c), P::L(301), s("DiffuseColor")], vec![]);
+        let extra = vec![
+            texture_node(402, "C:/artist/wood.png", "wood.png"),
+            video_node(502, "C:/artist/wood.png", None),
+            // an unrelated texture slot elsewhere holds the bytes
+            texture_node(403, "C:/artist/WOOD.PNG", "WOOD.PNG"),
+            video_node(503, "C:/artist/WOOD.PNG", Some(png_bytes())),
+        ];
+        let f = d.join("source/embedded.fbx");
+        std::fs::write(&f, quad_model_fbx("Wood", extra, vec![op(402), oo(502, 402), oo(503, 403)])).unwrap();
+        let m = crate::mesh::load_model(&f.to_string_lossy()).unwrap();
+        assert!(!m.materials.is_empty() && Path::new(&m.materials[0]).is_file(), "{:?}", m.materials);
+        assert_eq!(m.uv.len(), m.pos.len());
+    }
+
+    #[test]
+    fn ascii_fbx_embedded_picture_is_base64() {
+        let png = png_bytes();
+        let b64 = crate::team::b64_encode(&png);
+        let half = b64.len() / 2;
+        let v = crate::fbx::Node {
+            name: "Video".into(),
+            props: vec![crate::fbx::Prop::I(9)],
+            children: vec![crate::fbx::Node { name: "Content".into(), props: vec![crate::fbx::Prop::S(b64[..half].into()), crate::fbx::Prop::S(b64[half..].into())], children: vec![] }],
+        };
+        assert_eq!(crate::fbx::video_bytes(&v).as_deref(), Some(png.as_slice()));
     }
 
     #[test]

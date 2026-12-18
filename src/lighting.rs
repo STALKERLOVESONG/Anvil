@@ -198,9 +198,7 @@ pub struct ShadowMap {
 
 impl ShadowMap {
     pub fn build(scene: &[Arc<WorldMesh>], sun: Vec3, center: Vec3, radius: f32, res: usize) -> ShadowMap {
-        let az = -sun.normalize_or_zero();
-        let ax = if az.y.abs() > 0.99 { Vec3::X } else { Vec3::Y.cross(az).normalize() };
-        let ay = az.cross(ax);
+        let (ax, ay, az) = shadow_axes(sun);
         let res = res.clamp(64, 8192);
         let texel = radius * 2.0 / res as f32;
         let to_tex = |p: Vec3| {
@@ -209,24 +207,50 @@ impl ShadowMap {
         };
         // casters in shadow-map space
         let mut tris: Vec<[Vec3; 3]> = Vec::new();
+        let rf = res as f32;
+        let mut push = |t: [Vec3; 3]| {
+            // off the map: nothing to draw
+            let (mnx, mxx) = (t[0].x.min(t[1].x).min(t[2].x), t[0].x.max(t[1].x).max(t[2].x));
+            let (mny, mxy) = (t[0].y.min(t[1].y).min(t[2].y), t[0].y.max(t[1].y).max(t[2].y));
+            if mxx >= 0.0 && mxy >= 0.0 && mnx <= rf && mny <= rf {
+                tris.push(t);
+            }
+        };
         for wm in scene.iter().filter(|w| w.cast_shadow && w.alpha >= 0.5) {
-            // cheap reject: the object's bounding sphere must reach the area
-            let c = (wm.min + wm.max) * 0.5;
-            let r = (wm.max - wm.min).length() * 0.5;
-            let d = c - center;
-            if d.dot(ax).abs() > radius + r || d.dot(ay).abs() > radius + r {
+            if !reaches(wm, center, ax, ay, radius) {
                 continue;
             }
-            for t in &wm.mesh.tris {
-                tris.push([to_tex(wm.pos[t[0] as usize]), to_tex(wm.pos[t[1] as usize]), to_tex(wm.pos[t[2] as usize])]);
+            // a detailed model casts from its simplest version whose merged
+            // vertices stay within a shadow texel (it looks the same)
+            match wm.lods.iter().rev().find(|l| l.cell * wm.lod_scale <= texel * 0.75) {
+                Some(l) => {
+                    for (_, t) in &l.tris {
+                        push([to_tex(wm.pos[t[0] as usize]), to_tex(wm.pos[t[1] as usize]), to_tex(wm.pos[t[2] as usize])]);
+                    }
+                }
+                None => {
+                    for t in &wm.mesh.tris {
+                        push([to_tex(wm.pos[t[0] as usize]), to_tex(wm.pos[t[1] as usize]), to_tex(wm.pos[t[2] as usize])]);
+                    }
+                }
             }
         }
         let mut depth = vec![f32::INFINITY; res * res];
         let rows = (res / (rayon::current_num_threads() * 4)).clamp(8, 256);
+        // which triangles touch each band of rows, so a band only looks at those
+        let nb = res.div_ceil(rows);
+        let mut bins: Vec<Vec<u32>> = vec![Vec::new(); nb];
+        for (i, t) in tris.iter().enumerate() {
+            let lo = (t[0].y.min(t[1].y).min(t[2].y).floor().max(0.0) as usize / rows).min(nb - 1);
+            let hi = (t[0].y.max(t[1].y).max(t[2].y).ceil().max(0.0) as usize / rows).min(nb - 1);
+            for b in &mut bins[lo..=hi] {
+                b.push(i as u32);
+            }
+        }
         depth.par_chunks_mut(res * rows).enumerate().for_each(|(bi, band)| {
             let y0 = bi * rows;
             let y1 = y0 + band.len() / res;
-            for t in &tris {
+            for t in bins[bi].iter().map(|&i| &tris[i as usize]) {
                 let (a, b, c) = (t[0], t[1], t[2]);
                 let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
                 if area.abs() < 1e-9 {
@@ -296,11 +320,28 @@ impl ShadowMap {
     }
 }
 
-/// Cache key for a shadow map: changes when anything that casts moves.
+/// The axes of the shadow map for a sun direction (across, up, along the light).
+fn shadow_axes(sun: Vec3) -> (Vec3, Vec3, Vec3) {
+    let az = -sun.normalize_or_zero();
+    let ax = if az.y.abs() > 0.99 { Vec3::X } else { Vec3::Y.cross(az).normalize() };
+    (ax, az.cross(ax), az)
+}
+
+/// Whether an object's bounding sphere reaches the shadow map's square.
+fn reaches(wm: &WorldMesh, center: Vec3, ax: Vec3, ay: Vec3, radius: f32) -> bool {
+    let c = (wm.min + wm.max) * 0.5;
+    let r = (wm.max - wm.min).length() * 0.5;
+    let d = c - center;
+    d.dot(ax).abs() <= radius + r && d.dot(ay).abs() <= radius + r
+}
+
+/// Cache key for a shadow map: changes when anything that casts into it moves.
 pub fn shadow_key(scene: &[Arc<WorldMesh>], sun: Vec3, center: Vec3, radius: f32, res: usize) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |v: u64| h = (h ^ v).wrapping_mul(0x100_0000_01b3);
-    for w in scene {
+    // only what can cast into the map: moving something far away keeps it
+    let (ax, ay, _) = shadow_axes(sun);
+    for w in scene.iter().filter(|w| w.cast_shadow && w.alpha >= 0.5 && reaches(w, center, ax, ay, radius)) {
         mix(Arc::as_ptr(w) as usize as u64);
         mix(w.min.x.to_bits() as u64 ^ ((w.max.z.to_bits() as u64) << 32));
     }

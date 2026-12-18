@@ -6456,3 +6456,169 @@ fn render_enhanced_samples() {
         shoot("enhanced", enh, &mut textures);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Imported model textures and big imported maps
+// ---------------------------------------------------------------------------
+
+/// A detailed textured model (too many edges for a wireframe, so its outline
+/// box is added) keeps its textures: the box corners get UVs too.
+#[test]
+fn dense_textured_model_keeps_its_textures() {
+    let dir = out_dir("dense_model");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 40, 40, 255])).save(dir.join("red.png")).unwrap();
+    std::fs::write(dir.join("grid.mtl"), "newmtl red\nmap_Kd red.png\n").unwrap();
+    let n = 90; // 90 x 90 quads: ~24k unique edges
+    let mut obj = String::from("mtllib grid.mtl\nusemtl red\n");
+    for y in 0..=n {
+        for x in 0..=n {
+            obj += &format!("v {x} 0 {y}\nvt {} {}\n", x as f32 / n as f32, y as f32 / n as f32);
+        }
+    }
+    let at = |x: usize, y: usize| y * (n + 1) + x + 1;
+    for y in 0..n {
+        for x in 0..n {
+            let (a, b, c, d) = (at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1));
+            obj += &format!("f {a}/{a} {d}/{d} {c}/{c} {b}/{b}\n");
+        }
+    }
+    let path = dir.join("grid.obj");
+    std::fs::write(&path, obj).unwrap();
+    let m = crate::mesh::load_model(&path.to_string_lossy()).unwrap();
+    assert!(m.pos.len() > (n + 1) * (n + 1), "the outline box was added (dense model)");
+    assert_eq!(m.uv.len(), m.pos.len());
+    let mut map = Map::default();
+    map.add(Object::new(Kind::Prop { model: path.to_string_lossy().to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+    let mut models = ModelCache::default();
+    let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut models);
+    assert_eq!(wm.texs.len(), 1, "the picture reaches the 3D view");
+    assert!(wm.texs[0].image.ends_with("red.png"));
+    // and the exported level / Blender glb
+    let glb = crate::blender_export::scene_glb(&map, &mut models, 0.28);
+    let jl = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + jl]).unwrap();
+    assert_eq!(doc["images"].as_array().map(|a| a.len()), Some(1), "the picture is in the exported glb");
+    assert!(doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_u64());
+}
+
+/// glTF pictures read the UV set they name and their KHR_texture_transform;
+/// TEXCOORD_1 is a lightmap only when no picture reads it (Sketchfab models
+/// keep texture sets there).
+#[test]
+fn gltf_texcoord_and_texture_transform() {
+    use crate::gltf::UvXf;
+    let x = UvXf::of(&serde_json::json!({ "index": 0, "texCoord": 1, "extensions": { "KHR_texture_transform": { "offset": [0.5, 0.25], "scale": [2.0, 2.0] } } }));
+    assert_eq!(x.set, 1);
+    assert!((x.apply(Vec2::new(0.25, 0.25)) - Vec2::new(1.0, 0.75)).length() < 1e-5);
+    let r = UvXf::of(&serde_json::json!({ "index": 0, "extensions": { "KHR_texture_transform": { "rotation": std::f64::consts::FRAC_PI_2 } } }));
+    // the spec's rotation: (u, v) -> (cos u + sin v, -sin u + cos v)
+    assert!((r.apply(Vec2::new(1.0, 0.0)) - Vec2::new(0.0, -1.0)).length() < 1e-5);
+    assert_eq!(UvXf::of(&serde_json::json!({ "index": 3 })).apply(Vec2::new(0.3, 0.7)), Vec2::new(0.3, 0.7));
+
+    // a glb whose picture reads TEXCOORD_1 (scaled 2x) and whose TEXCOORD_0 is junk
+    let dir = out_dir("gltf_uvset");
+    let mut bin: Vec<u8> = Vec::new();
+    let f = |v: &[f32], bin: &mut Vec<u8>| v.iter().for_each(|x| bin.extend(x.to_le_bytes()));
+    f(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &mut bin); // 0..36 positions
+    f(&[9.0, 9.0, 9.0, 9.0, 9.0, 9.0], &mut bin); // 36..60 TEXCOORD_0
+    f(&[0.0, 0.0, 0.5, 0.0, 0.0, 0.5], &mut bin); // 60..84 TEXCOORD_1
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 200, 10, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let img_off = bin.len();
+    bin.extend(&png);
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let json = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": [{ "mesh": 0 }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": 60, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": img_off, "byteLength": png.len() }
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" }
+        ],
+        "images": [{ "bufferView": 3, "mimeType": "image/png" }],
+        "textures": [{ "source": 0 }],
+        "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0, "texCoord": 1, "extensions": { "KHR_texture_transform": { "scale": [2.0, 2.0] } } } } }],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2 }, "material": 0 }] }]
+    });
+    let mut js = serde_json::to_vec(&json).unwrap();
+    while js.len() % 4 != 0 {
+        js.push(b' ');
+    }
+    let mut glb = Vec::new();
+    glb.extend(b"glTF");
+    glb.extend(2u32.to_le_bytes());
+    glb.extend(((12 + 8 + js.len() + 8 + bin.len()) as u32).to_le_bytes());
+    glb.extend((js.len() as u32).to_le_bytes());
+    glb.extend(b"JSON");
+    glb.extend(&js);
+    glb.extend((bin.len() as u32).to_le_bytes());
+    glb.extend(b"BIN\0");
+    glb.extend(&bin);
+    let path = dir.join("uvset.glb");
+    std::fs::write(&path, glb).unwrap();
+    let m = crate::mesh::load_model(&path.to_string_lossy()).unwrap();
+    assert!(std::path::Path::new(&m.materials[0]).is_file(), "the embedded picture is saved");
+    assert_eq!(&m.uv[..3], &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)], "TEXCOORD_1, scaled 2x");
+    assert!(m.uv2.is_empty(), "TEXCOORD_1 is the picture's set here, not a lightmap");
+}
+
+/// Mounted Source props show their textures in the content browser preview.
+#[test]
+fn source_prop_preview_has_textures() {
+    let model = crate::source::SourceModel {
+        pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+        normal: vec![Vec3::Z; 3],
+        uv: vec![Vec2::ZERO, Vec2::X, Vec2::Y],
+        tris: vec![[0, 1, 2]],
+        tri_mat: vec![0],
+        materials: vec!["models/props_c17/FurnitureCouch001a".into()],
+    };
+    let m = crate::thumbs::source_mesh(&model, 1.0);
+    assert_eq!(m.materials, vec![crate::thumbs::source_tex_key("models/props_c17/FurnitureCouch001a")]);
+    assert_eq!(m.uv.len(), m.pos.len());
+    // a picture put in the cache under that key is what the preview draws
+    let mut tc = crate::texture::TexCache::default();
+    let md = tc.max_dim();
+    tc.put(&m.materials[0], Some(std::sync::Arc::new(crate::texture::TexImage::new(2, 2, vec![255; 16]))), md);
+    let mut cache = ModelCache::default();
+    cache.insert("mdl:test", m);
+    let mut map = Map::default();
+    map.add(Object::new(Kind::Prop { model: "mdl:test".into(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+    let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut cache);
+    assert_eq!(wm.texs.len(), 1);
+    assert!(tc.get(&wm.texs[0].image).is_some());
+}
+
+/// The sun's shadow map drawn from simpler versions of detailed models and
+/// only the triangles each row band needs still shadows the same place.
+#[test]
+fn shadow_map_of_a_detailed_model() {
+    // a dense 40 x 40 roof (LODs) high over the origin
+    let mut m = TriMesh::default();
+    let n = 60;
+    for y in 0..n {
+        for x in 0..n {
+            let (x0, z0, s) = (x as f32 * 0.5 - 15.0, y as f32 * 0.5 - 15.0, 0.5);
+            m.quad(Vec3::new(x0, 10.0, z0), Vec3::new(x0, 10.0, z0 + s), Vec3::new(x0 + s, 10.0, z0 + s), Vec3::new(x0 + s, 10.0, z0));
+        }
+    }
+    let mut cache = ModelCache::default();
+    cache.insert("roof", m);
+    let mut map = Map::default();
+    map.add(Object::new(Kind::Prop { model: "roof".into(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+    let scene = crate::mesh::SceneCache::default().build(&map, &mut cache);
+    assert!(!scene[0].lods.is_empty());
+    let sm = crate::lighting::ShadowMap::build(&scene, Vec3::Y, Vec3::ZERO, 40.0, 512);
+    assert!(sm.light(Vec3::new(0.0, 0.0, 0.0), Vec3::Y, false) < 0.01, "under the roof: shadow");
+    assert!(sm.light(Vec3::new(30.0, 0.0, 0.0), Vec3::Y, false) > 0.99, "beside it: sun");
+}

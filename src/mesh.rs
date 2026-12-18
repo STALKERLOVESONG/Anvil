@@ -452,6 +452,20 @@ impl ModelCache {
         self.lods.remove(path);
     }
 
+    /// A mesh loaded elsewhere, with its levels of detail already built there.
+    pub fn insert_with_lods(&mut self, path: &str, m: TriMesh, lods: Option<Vec<Lod>>) {
+        let m = Arc::new(m);
+        self.items.insert(path.to_string(), Ok(m.clone()));
+        match lods {
+            Some(l) => {
+                self.lods.insert(path.to_string(), (Arc::as_ptr(&m) as usize, Arc::new(l)));
+            }
+            None => {
+                self.lods.remove(path);
+            }
+        }
+    }
+
     /// The model is being loaded elsewhere: show the placeholder until
     /// `insert` (or `set_failed`) arrives, instead of loading it here.
     pub fn set_pending(&mut self, path: &str) {
@@ -485,6 +499,12 @@ impl ModelCache {
         self.lods.insert(path.to_string(), (key, l.clone()));
         l
     }
+}
+
+/// Levels of detail of a model, as `ModelCache::lods_for` builds them (for
+/// building them off the UI thread), None when it's too simple for any.
+pub fn model_lods(m: &TriMesh) -> Option<Vec<Lod>> {
+    (m.tris.len() >= LOD_MIN_TRIS).then(|| local_lods(m))
 }
 
 fn local_lods(m: &TriMesh) -> Vec<Lod> {
@@ -884,6 +904,11 @@ impl SceneCache {
         }
         self.items.retain(|id, _| keep.contains(id));
         out
+    }
+
+    /// Forget the objects showing model `path` (it was just loaded or changed).
+    pub fn forget_model(&mut self, path: &str) {
+        self.items.retain(|_, (o, _, _)| !matches!(&o.kind, Kind::Prop { model, .. } if model == path));
     }
 
     /// Forget everything (e.g. after a model file changed on disk).
