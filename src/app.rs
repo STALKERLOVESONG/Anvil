@@ -1614,7 +1614,7 @@ impl AnvilApp {
     }
 
     pub(crate) fn add_models(&mut self) {
-        let Some(files) = rfd::FileDialog::new().add_filter("3D model", &["obj", "stl", "glb", "gltf"]).pick_files() else { return };
+        let Some(files) = rfd::FileDialog::new().add_filter("3D model", &["obj", "fbx", "stl", "glb", "gltf"]).pick_files() else { return };
         for f in files {
             let path = f.to_string_lossy().to_string();
             self.models.forget(&path);

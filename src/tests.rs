@@ -3795,6 +3795,171 @@ fn bench_real_map() {
     }
 }
 
+/// Profiles a whole-map model file the way the editor uses it: read, import,
+/// build the scene, draw the 3D view, pick, drag one object.
+/// ANVIL_FBX=path cargo test --release bench_import_map_model -- --ignored --nocapture
+#[test]
+#[ignore]
+fn bench_import_map_model() {
+    use crate::view3d::{pick_ray, Camera, RenderOpts, Renderer};
+    let Ok(path) = std::env::var("ANVIL_FBX") else { return };
+    let t = std::time::Instant::now();
+    let (s, _) = crate::scene_import::scene(&path).unwrap();
+    let parts_with_mesh = s.parts.iter().filter(|p| p.mesh.is_some()).count();
+    let file_tris: usize = s.parts.iter().filter_map(|p| p.mesh.as_ref()).map(|m| m.tris.len()).sum();
+    let textured: usize = s.parts.iter().filter_map(|p| p.mesh.as_ref()).filter(|m| m.materials.iter().any(|t| !t.is_empty())).count();
+    println!("MODEL read in {:?}: {} parts, {} with meshes ({} textured), {} triangles, {} missing pictures", t.elapsed(), s.parts.len(), parts_with_mesh, textured, file_tris, s.missing.len());
+    let mut map = Map::default();
+    let t = std::time::Instant::now();
+    let r = crate::scene_import::import(&mut map, std::path::Path::new(&path), &crate::scene_import::ImportOpts::default(), Vec3::new(6.0, 0.2, 6.0)).unwrap();
+    println!("MODEL import {:?}: {}", t.elapsed(), r.summary());
+    let mut models = ModelCache::default();
+    let mut sc = crate::mesh::SceneCache::default();
+    let t = std::time::Instant::now();
+    let scene = sc.build(&map, &mut models);
+    println!("MODEL first scene build {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let scene2 = sc.build(&map, &mut models);
+    println!("MODEL cached scene build {:?}", t.elapsed());
+    drop(scene2);
+    let tris: usize = scene.iter().map(|w| w.mesh.tris.len()).sum();
+    let mut heavy: Vec<(usize, String)> = map.objects.iter().zip(scene.iter()).map(|(o, w)| (w.mesh.tris.len(), o.name.clone())).collect();
+    heavy.sort_by(|a, b| b.0.cmp(&a.0));
+    println!("MODEL scene {} objects, {} triangles, heaviest {:?}", scene.len(), tris, &heavy[..heavy.len().min(6)]);
+    let mut imgs: Vec<&str> = scene.iter().flat_map(|w| w.texs.iter().map(|t| t.image.as_str())).filter(|i| !i.is_empty()).collect();
+    imgs.sort_unstable();
+    imgs.dedup();
+    println!("MODEL {} distinct pictures", imgs.len());
+    let (mn, mx) = scene.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), w| (a.min(w.min), b.max(w.max)));
+    let c = (mn + mx) * 0.5;
+    let ext = (mx - mn) * 0.5;
+    println!("MODEL bounds {mn} {mx}");
+    // dragging one object: one rebuild per frame
+    if let Some(i) = heavy.first().and_then(|h| map.objects.iter().position(|o| o.name == h.1)) {
+        let t = std::time::Instant::now();
+        for k in 0..5 {
+            map.objects[i].pos.x += 0.5 * (k as f32 + 1.0);
+            let _ = sc.build(&map, &mut models);
+        }
+        println!("MODEL drag the heaviest object: {:?} per frame", t.elapsed() / 5);
+    }
+    let scene = sc.build(&map, &mut models);
+    let ctx = eframe::egui::Context::default();
+    let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(1310.0, 890.0));
+    let mut tc = crate::texture::TexCache::default();
+    let st = crate::settings::Settings::default();
+    let sun = crate::lighting::sun_dir(st.sun_azimuth, st.sun_elevation);
+    let t = std::time::Instant::now();
+    for i in &imgs {
+        tc.get(i);
+    }
+    println!("MODEL pictures loaded in {:?}", t.elapsed());
+    let views = [
+        ("overview", c + Vec3::new(-ext.x, ext.y.max(20.0) + 20.0, -ext.z) * 1.2, c),
+        ("street", Vec3::new(c.x, mn.y + 6.0, c.z), Vec3::new(c.x + 50.0, mn.y + 5.0, c.z + 80.0)),
+        ("corner", Vec3::new(mn.x + 4.0, mn.y + 8.0, mn.z + 4.0), c),
+    ];
+    for q in [0u8, 1] {
+        for (name, eye, at) in views {
+            let cam = Camera::looking_at(eye, at);
+            let opts = RenderOpts {
+                fov: 70.0,
+                grid: 1.0,
+                plane_y: 0.0,
+                show_grid: true,
+                outlines: true,
+                bg: [58, 66, 80],
+                scale: 1.0,
+                filter: true,
+                lighting: crate::lighting::preset(q, sun, true, st.fog_distance, true),
+            };
+            let mut r = Renderer::default();
+            r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+            let n = 4;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                r.invalidate();
+                r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+            }
+            println!("MODEL light {q} {name}: {:?} per frame", t.elapsed() / n);
+            let (w, h, px) = r.pixels();
+            write_png(&out_dir("model").join(format!("{name}_q{q}.png")), w, h, px);
+        }
+    }
+    // picking: one ray per frame under the mouse
+    let t = std::time::Instant::now();
+    let mut hits = 0;
+    for (_, eye, at) in views {
+        for k in 0..10 {
+            let d = (at - eye).normalize() + Vec3::new(k as f32 * 0.01, 0.0, 0.0);
+            hits += pick_ray(&scene, eye, d.normalize()).is_some() as usize;
+        }
+    }
+    println!("MODEL pick: {:?} per ray ({hits} hits)", t.elapsed() / 30);
+
+    // the whole editor (menus, outliner, inspector, 3D + three 2D views), headless
+    let ctx = eframe::egui::Context::default();
+    let mut app = crate::app::AnvilApp::with_context(&ctx);
+    app.map = map.clone();
+    app.cam = Camera::looking_at(views[1].1, views[1].2);
+    // the 2D views zoomed out to show the whole map
+    for v in app.views.iter_mut() {
+        let (ua, _, va, _, _) = v.axes();
+        v.center = v.to_uv(c);
+        v.zoom = 900.0 / (ext[ua].max(ext[va]) * 2.0);
+    }
+    let (med, worst) = editor_frames(&mut app, &ctx, 6, |_, _| {});
+    println!("MODEL editor, still: median {med:.1} ms, worst {worst:.1} ms");
+    let (med, worst) = editor_frames(&mut app, &ctx, 12, |a, i| a.cam.yaw += 0.02 * (i as f32 + 1.0));
+    println!("MODEL editor, turning the camera: median {med:.1} ms, worst {worst:.1} ms");
+    let heavy_id = map.objects.iter().find(|o| o.name == heavy[0].1).map(|o| o.id).unwrap();
+    app.selection = vec![heavy_id];
+    let (med, worst) = editor_frames(&mut app, &ctx, 12, |a, _| {
+        if let Some(o) = a.map.objects.iter_mut().find(|o| o.id == heavy_id) {
+            o.pos.x += 0.25;
+        }
+    });
+    println!("MODEL editor, moving the heaviest object: median {med:.1} ms, worst {worst:.1} ms");
+    let (med, worst) = editor_frames(&mut app, &ctx, 12, |a, i| {
+        for v in a.views.iter_mut() {
+            v.center.x += 3.0 * (i as f32 + 1.0);
+        }
+    });
+    println!("MODEL editor, panning the 2D views: median {med:.1} ms, worst {worst:.1} ms");
+}
+
+/// What real model files turn into (ANVIL_REAL_MODELS = paths split by ';'):
+/// triangles, each material's picture and whether it exists, UV ranges, and
+/// whether the textures reach the renderer.
+#[test]
+#[ignore]
+fn diag_real_models() {
+    let Ok(list) = std::env::var("ANVIL_REAL_MODELS") else { return };
+    for p in list.split(';').filter(|p| !p.trim().is_empty()) {
+        let t = std::time::Instant::now();
+        let m = match crate::mesh::load_model(p) {
+            Ok(m) => m,
+            Err(e) => {
+                println!("DIAG {p}: ERROR {e}");
+                continue;
+            }
+        };
+        let (umn, umx) = m.uv.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), u| (a.min(*u), b.max(*u)));
+        println!("DIAG {p}: {} tris, {} verts, {} uvs (range {umn}..{umx}), {} uv2, loaded in {:?}", m.tris.len(), m.pos.len(), m.uv.len(), m.uv2.len(), t.elapsed());
+        for (i, img) in m.materials.iter().enumerate() {
+            let used = m.tri_mat.iter().filter(|s| **s as usize == i).count();
+            println!("DIAG   slot {i} ({used} tris): '{img}' exists={} normal='{}'", std::path::Path::new(img).is_file(), m.material_normals.get(i).cloned().unwrap_or_default());
+        }
+        let mut map = Map::default();
+        map.add(Object::new(Kind::Prop { model: p.to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200, 200, 200], Material::Plastic));
+        let mut models = ModelCache::default();
+        let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut models);
+        let mut tc = crate::texture::TexCache::default();
+        let loaded = wm.texs.iter().filter(|t| tc.get(&t.image).is_some()).count();
+        println!("DIAG   renderer: {} texture slots ({loaded} load), {} per-triangle UVs", wm.texs.len(), wm.tri_uv.len());
+    }
+}
+
 /// Which per-pixel feature costs what, on a real map (ANVIL_MAP).
 #[test]
 #[ignore]

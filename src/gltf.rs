@@ -223,6 +223,74 @@ fn save_embedded(bytes: &[u8], model: &str, idx: u64, cache: &Path) -> String {
     p.to_string_lossy().to_string()
 }
 
+/// How a material's picture sits on the mesh: which UV set it reads
+/// (`texCoord`) and its KHR_texture_transform (offset, rotation, scale).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct UvXf {
+    pub set: usize,
+    pub offset: Vec2,
+    pub rotation: f32,
+    pub scale: Vec2,
+}
+
+impl Default for UvXf {
+    fn default() -> Self {
+        UvXf { set: 0, offset: Vec2::ZERO, rotation: 0.0, scale: Vec2::ONE }
+    }
+}
+
+impl UvXf {
+    /// A texture info object (`baseColorTexture` etc.) -> its UV set and transform.
+    pub(crate) fn of(info: &Value) -> UvXf {
+        let mut x = UvXf { set: info["texCoord"].as_u64().unwrap_or(0) as usize, ..Default::default() };
+        let t = &info["extensions"]["KHR_texture_transform"];
+        if t.is_object() {
+            let v2 = |k: &str, d: f32| t[k].as_array().filter(|a| a.len() == 2).map(|a| Vec2::new(a[0].as_f64().unwrap_or(d as f64) as f32, a[1].as_f64().unwrap_or(d as f64) as f32)).unwrap_or(Vec2::splat(d));
+            x.offset = v2("offset", 0.0);
+            x.scale = v2("scale", 1.0);
+            x.rotation = t["rotation"].as_f64().unwrap_or(0.0) as f32;
+            if let Some(s) = t["texCoord"].as_u64() {
+                x.set = s as usize;
+            }
+        }
+        x
+    }
+
+    fn is_identity(&self) -> bool {
+        self.offset == Vec2::ZERO && self.rotation == 0.0 && self.scale == Vec2::ONE
+    }
+
+    /// The spec's order: scale, then rotate, then offset.
+    pub(crate) fn apply(&self, uv: Vec2) -> Vec2 {
+        if self.is_identity() {
+            return uv;
+        }
+        let s = uv * self.scale;
+        let (sn, cs) = self.rotation.sin_cos();
+        Vec2::new(cs * s.x + sn * s.y, -sn * s.x + cs * s.y) + self.offset
+    }
+}
+
+/// The base color texture info of a material (metal/rough or spec/gloss kind).
+fn base_info(mat: &Value) -> &Value {
+    let a = &mat["pbrMetallicRoughness"]["baseColorTexture"];
+    if a.is_object() {
+        a
+    } else {
+        &mat["extensions"]["KHR_materials_pbrSpecularGlossiness"]["diffuseTexture"]
+    }
+}
+
+/// Whether any texture of the file reads a UV set other than the first (then
+/// TEXCOORD_1 is a texture set, as in many Sketchfab models, not a lightmap).
+fn textures_use_other_sets(json: &Value) -> bool {
+    json["materials"].as_array().into_iter().flatten().any(|m| {
+        [base_info(m), &m["normalTexture"], &m["occlusionTexture"], &m["emissiveTexture"], &m["pbrMetallicRoughness"]["metallicRoughnessTexture"]]
+            .iter()
+            .any(|t| t.is_object() && UvXf::of(t).set != 0)
+    })
+}
+
 /// A material's picture: the metal/rough `baseColorTexture`, or the
 /// `diffuseTexture` of the older specular/glossiness kind (many Sketchfab
 /// models use that one).
@@ -309,9 +377,9 @@ fn node_matrix(n: &Value) -> Mat4 {
 
 /// The file's materials as empty-mesh slots (plus a last "no material" slot),
 /// with each one's linear color and name.
-fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>, Vec<String>) {
+fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>, Vec<String>, Vec<UvXf>) {
     let mut m = TriMesh::default();
-    let (mut colors, mut names) = (Vec::new(), Vec::new());
+    let (mut colors, mut names, mut xfs) = (Vec::new(), Vec::new(), Vec::new());
     let mats = g.json["materials"].as_array().cloned().unwrap_or_default();
     for mat in &mats {
         let tex = g.image_file(base_texture(mat), path, cache);
@@ -326,6 +394,7 @@ fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>
         });
         colors.push(color.map(|c| [c[0], c[1], c[2]]).unwrap_or([0.8; 3]));
         names.push(mat["name"].as_str().unwrap_or("").to_string());
+        xfs.push(UvXf::of(base_info(mat)));
         m.material_normals.push(g.image_file(mat["normalTexture"]["index"].as_u64(), path, cache));
         m.material_alpha.push(match mat["alphaMode"].as_str() {
             Some("MASK") => 1,
@@ -346,7 +415,8 @@ fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>
     m.material_rough.push(0.85);
     colors.push([0.8; 3]);
     names.push(String::new());
-    (m, colors, names)
+    xfs.push(UvXf::default());
+    (m, colors, names, xfs)
 }
 
 /// The scene's root nodes (all nodes when the file names no scene).
@@ -361,21 +431,27 @@ fn roots(g: &Gltf) -> Vec<usize> {
 }
 
 /// Appends a node's triangle primitives to `m` (positions through `xf`).
-fn add_primitives(g: &Gltf, mesh: &Value, xf: Mat4, no_mat: u16, m: &mut TriMesh, uvs: &mut Vec<Vec2>, uv2: &mut Vec<Vec2>, any_uv2: &mut bool) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn add_primitives(g: &Gltf, mesh: &Value, xf: Mat4, no_mat: u16, uv_xf: &[UvXf], m: &mut TriMesh, uvs: &mut Vec<Vec2>, uv2: &mut Vec<Vec2>, any_uv2: &mut bool) -> Result<(), String> {
     let flip = xf.determinant() < 0.0;
+    // TEXCOORD_1 is a lightmap layout only when no texture reads it
+    let lightmap_set = !textures_use_other_sets(&g.json);
     for prim in mesh["primitives"].as_array().into_iter().flatten() {
         if prim["mode"].as_u64().unwrap_or(4) != 4 {
             continue; // only triangle lists
         }
         let Some(pos) = prim["attributes"]["POSITION"].as_u64().and_then(|a| g.floats(a as usize)) else { continue };
-        let uv = prim["attributes"]["TEXCOORD_0"].as_u64().and_then(|a| g.floats(a as usize));
-        let lm = prim["attributes"]["TEXCOORD_1"].as_u64().and_then(|a| g.floats(a as usize));
+        let mat = prim["material"].as_u64().map(|x| x as u16).unwrap_or(no_mat);
+        // the picture's own UV set and placement (texCoord, KHR_texture_transform)
+        let t = uv_xf.get(mat as usize).copied().unwrap_or_default();
+        let uv = prim["attributes"][format!("TEXCOORD_{}", t.set)].as_u64().or_else(|| prim["attributes"]["TEXCOORD_0"].as_u64()).and_then(|a| g.floats(a as usize));
+        let lm = if lightmap_set { prim["attributes"]["TEXCOORD_1"].as_u64().and_then(|a| g.floats(a as usize)) } else { None };
         let base = m.pos.len() as u32;
         for p in &pos {
             m.pos.push(xf.transform_point3(Vec3::new(p[0], p[1], p[2])));
         }
         match &uv {
-            Some(u) if u.len() == pos.len() => uvs.extend(u.iter().map(|t| Vec2::new(t[0], t[1]))),
+            Some(u) if u.len() == pos.len() => uvs.extend(u.iter().map(|r| t.apply(Vec2::new(r[0], r[1])))),
             _ => uvs.extend(std::iter::repeat_n(Vec2::ZERO, pos.len())),
         }
         match &lm {
@@ -389,7 +465,6 @@ fn add_primitives(g: &Gltf, mesh: &Value, xf: Mat4, no_mat: u16, m: &mut TriMesh
             Some(a) => g.indices(a as usize).ok_or("bad index data")?,
             None => (0..pos.len() as u32).collect(),
         };
-        let mat = prim["material"].as_u64().map(|x| x as u16).unwrap_or(no_mat);
         for t in idx.chunks_exact(3) {
             if t.iter().any(|i| *i as usize >= pos.len()) {
                 continue;
@@ -410,7 +485,7 @@ pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
     use crate::scene_import::{Part, PartLight, Scene};
     let g = Gltf::open(path)?;
     let cache = cache_dir();
-    let (mats, colors, names) = read_materials(&g, path, &cache);
+    let (mats, colors, names, uv_xf) = read_materials(&g, path, &cache);
     let no_mat = (mats.materials.len() - 1) as u16;
     let lights = g.json["extensions"]["KHR_lights_punctual"]["lights"].as_array().cloned().unwrap_or_default();
     let mut parts: Vec<Part> = Vec::new();
@@ -434,7 +509,7 @@ pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
                 ..Default::default()
             };
             let (mut uvs, mut uv2, mut any2) = (Vec::new(), Vec::new(), false);
-            add_primitives(&g, &g.json["meshes"][mi as usize], Mat4::IDENTITY, no_mat, &mut m, &mut uvs, &mut uv2, &mut any2)?;
+            add_primitives(&g, &g.json["meshes"][mi as usize], Mat4::IDENTITY, no_mat, &uv_xf, &mut m, &mut uvs, &mut uv2, &mut any2)?;
             total += m.tris.len();
             if total > MAX_TRIS * 2 {
                 return Err("This file has too many triangles for a map".into());
@@ -477,7 +552,7 @@ pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
 pub fn load(path: &str) -> Result<TriMesh, String> {
     let g = Gltf::open(path)?;
     let cache = cache_dir();
-    let (mut m, _, _) = read_materials(&g, path, &cache);
+    let (mut m, _, _, uv_xf) = read_materials(&g, path, &cache);
     let no_mat = (m.materials.len() - 1) as u16;
     // walk the scene
     let mut stack: Vec<(usize, Mat4, u32)> = roots(&g).into_iter().map(|i| (i, Mat4::IDENTITY, 0)).collect();
@@ -492,7 +567,7 @@ pub fn load(path: &str) -> Result<TriMesh, String> {
             stack.push((c as usize, world, depth + 1));
         }
         let Some(mi) = node["mesh"].as_u64() else { continue };
-        add_primitives(&g, &g.json["meshes"][mi as usize], world, no_mat, &mut m, &mut uvs, &mut uv2, &mut any2)?;
+        add_primitives(&g, &g.json["meshes"][mi as usize], world, no_mat, &uv_xf, &mut m, &mut uvs, &mut uv2, &mut any2)?;
     }
     if m.tris.is_empty() {
         return Err("No triangle meshes in this glTF".into());

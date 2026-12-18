@@ -13,8 +13,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const THUMB: usize = 96;
-/// Bump when thumbnails should be redrawn (look changed).
-const VERSION: u32 = 1;
+/// Bump when thumbnails should be redrawn (look changed). 2: textured
+/// Source props, and detailed models keep their textures.
+const VERSION: u32 = 2;
 
 #[derive(Default)]
 pub(crate) struct Thumbs {
@@ -70,9 +71,37 @@ fn prop_scene(path: &str, models: &mut ModelCache) -> Vec<Arc<WorldMesh>> {
     build_scene(&m, models)
 }
 
-/// TriMesh from a Source model (geometry only, for the content browser preview).
+/// TriMesh from a Source model for the content browser preview. Each material
+/// slot is named `vtf:<material>`; `source_textures` puts those pictures into
+/// the texture cache.
 pub fn source_mesh(model: &crate::source::SourceModel, scale: f32) -> TriMesh {
-    TriMesh { pos: model.pos.iter().map(|p| *p * scale).collect(), tris: model.tris.clone(), ..Default::default() }
+    let mut m = TriMesh { pos: model.pos.iter().map(|p| *p * scale).collect(), tris: model.tris.clone(), ..Default::default() };
+    if model.uv.len() == model.pos.len() && !model.materials.is_empty() {
+        m.uv = model.uv.clone();
+        m.tri_mat = model.tri_mat.iter().map(|s| (*s).min(model.materials.len() as u16 - 1)).collect();
+        for mat in &model.materials {
+            m.materials.push(source_tex_key(mat));
+            m.material_normals.push(String::new());
+            m.material_alpha.push(0);
+        }
+    }
+    m
+}
+
+/// The texture cache key of a mounted material's picture.
+pub fn source_tex_key(mat: &str) -> String {
+    format!("vtf:{}", crate::source::norm(mat))
+}
+
+/// Decodes a Source model's material pictures from the mounted content into
+/// the texture cache (under `source_tex_key`), for previews.
+pub fn source_textures(m: &dyn crate::mount::Content, model: &crate::source::SourceModel, textures: &mut TexCache) {
+    let max = textures.max_dim().min(512);
+    for mat in &model.materials {
+        let key = source_tex_key(mat);
+        let img = crate::mount::preview_material(m, mat, max).ok().map(|rgba| Arc::new(crate::texture::TexImage::new(rgba.w as usize, rgba.h as usize, rgba.data)));
+        textures.put(&key, img, textures.max_dim());
+    }
 }
 
 impl AnvilApp {
@@ -137,6 +166,7 @@ impl AnvilApp {
         self.thumb_from(ctx, &key, true, move |app| {
             let m = app.mounts.clone()?;
             let model = crate::source::load_mdl(&|x| m.read(x), &crate::source::norm(&r)).ok()?;
+            source_textures(&*m, &model, &mut app.textures);
             let mut cache = ModelCache::default();
             let k = format!("mdl:{r}");
             cache.insert(&k, source_mesh(&model, app.settings.source_scale));

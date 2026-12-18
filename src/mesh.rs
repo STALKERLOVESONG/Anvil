@@ -267,7 +267,8 @@ pub fn load_model(path: &str) -> Result<TriMesh, String> {
         "obj" => load_obj(path)?,
         "stl" => load_stl(path)?,
         "glb" | "gltf" => crate::gltf::load(path)?,
-        _ => return Err(format!("Unsupported model format '.{ext}' (use .obj, .stl, .glb or .gltf)")),
+        "fbx" => crate::scene_import::load_whole(path)?,
+        _ => return Err(format!("Unsupported model format '.{ext}' (use .obj, .fbx, .stl, .glb or .gltf)")),
     };
     if m.tris.is_empty() {
         return Err("Model has no triangles".into());
@@ -280,7 +281,16 @@ pub fn load_model(path: &str) -> Result<TriMesh, String> {
             let mut bb = TriMesh::default();
             bb.add_box(mn, mx);
             let base = m.pos.len() as u32;
+            let n = bb.pos.len();
             m.pos.extend(bb.pos);
+            // the box corners need UVs too, or the model's textures are dropped
+            // (`world_mesh` only uses UVs that match the positions one for one)
+            if !m.uv.is_empty() {
+                m.uv.extend(std::iter::repeat_n(Vec2::ZERO, n));
+            }
+            if !m.uv2.is_empty() {
+                m.uv2.extend(std::iter::repeat_n(Vec2::ZERO, n));
+            }
             m.edges = bb.edges.iter().map(|e| [e[0] + base, e[1] + base]).collect();
         }
     }

@@ -231,6 +231,70 @@ pub fn load_part(model_path: &str) -> Result<TriMesh, String> {
     Ok(m)
 }
 
+/// A whole scene file (an FBX model) as one mesh, the way glTF models load:
+/// every node in place (meters, Y up), materials merged into shared slots.
+pub fn load_whole(path: &str) -> Result<TriMesh, String> {
+    let (s, _) = scene(path)?;
+    let mut out = TriMesh::default();
+    // slot key (picture, normal map, transparency, metal/rough picture, color) -> merged slot
+    let mut slots: HashMap<(String, String, u8, String, [u32; 3]), u16> = HashMap::new();
+    let mut colors: Vec<[f32; 3]> = Vec::new();
+    let mut any_uv2 = false;
+    for p in &s.parts {
+        let Some(m) = &p.mesh else { continue };
+        let x = p.world * s.local_fix;
+        let base = out.pos.len() as u32;
+        out.pos.extend(m.pos.iter().map(|q| x.transform_point3(*q)));
+        let uv_ok = m.uv.len() == m.pos.len();
+        out.uv.extend((0..m.pos.len()).map(|i| if uv_ok { m.uv[i] } else { glam::Vec2::ZERO }));
+        any_uv2 |= m.uv2.len() == m.pos.len();
+        out.uv2.extend((0..m.pos.len()).map(|i| m.uv2.get(i).copied().unwrap_or(glam::Vec2::ZERO)));
+        let flip = x.determinant() < 0.0;
+        let mut remap: HashMap<u16, u16> = HashMap::new();
+        for (ti, t) in m.tris.iter().enumerate() {
+            out.tris.push(if flip { [base + t[0], base + t[2], base + t[1]] } else { [base + t[0], base + t[1], base + t[2]] });
+            let local = m.tri_mat.get(ti).copied().unwrap_or(0);
+            let slot = *remap.entry(local).or_insert_with(|| {
+                let i = local as usize;
+                let color = p.colors.get(i).copied().unwrap_or([0.8; 3]);
+                let key = (
+                    m.materials.get(i).cloned().unwrap_or_default(),
+                    m.material_normals.get(i).cloned().unwrap_or_default(),
+                    m.material_alpha.get(i).copied().unwrap_or(0),
+                    m.material_mr.get(i).cloned().unwrap_or_default(),
+                    color.map(|c| (c * 255.0) as u32),
+                );
+                *slots.entry(key.clone()).or_insert_with(|| {
+                    out.materials.push(key.0);
+                    out.material_normals.push(key.1);
+                    out.material_alpha.push(key.2);
+                    out.material_mr.push(key.3);
+                    out.material_metal.push(m.material_metal.get(i).copied().unwrap_or(0.0));
+                    out.material_rough.push(m.material_rough.get(i).copied().unwrap_or(0.85));
+                    colors.push(color);
+                    (out.materials.len() - 1) as u16
+                })
+            });
+            out.tri_mat.push(slot);
+        }
+    }
+    if out.tris.is_empty() {
+        return Err("No meshes in this file".into());
+    }
+    if !any_uv2 {
+        out.uv2.clear();
+    }
+    if out.materials.is_empty() {
+        out.tri_mat.clear();
+    }
+    finish_materials(&mut out, &colors);
+    if out.materials.is_empty() {
+        out.uv.clear();
+        out.tri_mat.clear();
+    }
+    Ok(out)
+}
+
 /// Untextured slots show their color: a small picture of it when other slots
 /// have pictures or the colors differ; one color only = the object's color.
 fn finish_materials(m: &mut TriMesh, colors: &[[f32; 3]]) {

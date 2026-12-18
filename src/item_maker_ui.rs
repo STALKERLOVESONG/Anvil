@@ -381,7 +381,7 @@ impl AnvilApp {
     }
 
     fn import_item_model(&mut self, role: Role) {
-        let Some(f) = rfd::FileDialog::new().add_filter("3D model (meters)", &["glb", "gltf", "obj", "stl"]).pick_file() else { return };
+        let Some(f) = rfd::FileDialog::new().add_filter("3D model (meters)", &["glb", "gltf", "fbx", "obj", "stl"]).pick_file() else { return };
         let path = f.to_string_lossy().to_string();
         self.models.forget(&path);
         self.scene_cache.clear();
