@@ -106,9 +106,13 @@ pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: 
                 continue;
             }
             let n = n.normalize();
-            let _ = writeln!(obj, "vn {} {} {}", n.x, n.y, n.z);
-            let ni = nbase + nn;
-            nn += 1;
+            // smooth shading: one normal per corner where the object is smooth here
+            let cn = wm.tri_cn.get(ti).copied().flatten().unwrap_or([n; 3]);
+            for c in cn {
+                let _ = writeln!(obj, "vn {} {} {}", c.x, c.y, c.z);
+            }
+            let ni = [nbase + nn, nbase + nn + 1, nbase + nn + 2];
+            nn += 3;
             let vi = [vbase + t[0] as usize, vbase + t[1] as usize, vbase + t[2] as usize];
             let key = match wm.tri_tex.get(ti) {
                 Some(k) => own_mats.get(*k as usize).cloned().unwrap_or_else(|| mat.clone()),
@@ -121,9 +125,9 @@ pub fn export(map: &Map, cache: &mut ModelCache, settings: &Settings, obj_path: 
                 }
                 let t0 = tbase + tn;
                 tn += 3;
-                let _ = writeln!(faces, "f {}/{}/{ni} {}/{}/{ni} {}/{}/{ni}", vi[0], t0, vi[1], t0 + 1, vi[2], t0 + 2);
+                let _ = writeln!(faces, "f {}/{}/{} {}/{}/{} {}/{}/{}", vi[0], t0, ni[0], vi[1], t0 + 1, ni[1], vi[2], t0 + 2, ni[2]);
             } else {
-                let _ = writeln!(faces, "f {}//{ni} {}//{ni} {}//{ni}", vi[0], vi[1], vi[2]);
+                let _ = writeln!(faces, "f {}//{} {}//{} {}//{}", vi[0], ni[0], vi[1], ni[1], vi[2], ni[2]);
             }
         }
         for (m, f) in &faces {

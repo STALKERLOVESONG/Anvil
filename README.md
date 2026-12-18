@@ -477,6 +477,19 @@ Edit one map together, live, like Roblox Team Create.
 - **Network paths:** Anvil never opens `\\server\share` paths from a map, so a map
   can't make Windows hand your login hash to someone else's server.
 
+## Smooth shading
+
+Every object has a **Shading** setting in the Inspector:
+
+- **Flat:** every face shaded on its own (low-poly look).
+- **Auto** (the default, 60°): faces that meet at less than the angle are shaded as one
+  smooth surface, and sharper edges stay crisp. So spheres, cylinders and imported models
+  look round, and boxes stay sharp.
+- **Smooth:** the whole object is shaded as one smooth surface.
+
+The 3D view, lighting bake and the Unity, Blender and Footlong exports all use the same
+normals. It applies to the whole selection at once.
+
 ## Mesh editing (Tab)
 
 Select a mesh and press Tab. A brush is converted to an editable mesh first.

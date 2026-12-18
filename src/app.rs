@@ -2615,7 +2615,7 @@ impl AnvilApp {
         }
         let mut shared = None;
         if let Some(o) = self.map.get_mut(id) {
-            let shared_before = (o.color, o.material, o.transparency, o.collide, o.anchored, o.folder, o.texture);
+            let shared_before = (o.color, o.material, o.transparency, o.collide, o.anchored, o.folder, o.texture, o.smooth_angle);
             egui::Grid::new("insp_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                 ui.label("Name");
                 changed |= ui.text_edit_singleline(&mut o.name).changed();
@@ -2801,8 +2801,15 @@ impl AnvilApp {
                     changed |= ui.checkbox(&mut o.anchored, "Anchored").changed();
                 });
                 ui.end_row();
+                if !matches!(o.kind, Kind::Light { .. } | Kind::Decal { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }) {
+                    ui.label("Shading").on_hover_text(
+                        "Smooth: faces that meet at less than the angle are shaded as one smooth surface (sharper edges stay crisp). Also used by the Unity, Blender and Footlong exports.",
+                    );
+                    changed |= shading_edit(ui, &mut o.smooth_angle);
+                    ui.end_row();
+                }
             });
-            let shared_after = (o.color, o.material, o.transparency, o.collide, o.anchored, o.folder, o.texture);
+            let shared_after = (o.color, o.material, o.transparency, o.collide, o.anchored, o.folder, o.texture, o.smooth_angle);
             if shared_after != shared_before {
                 shared = Some(shared_after);
             }
@@ -2827,9 +2834,10 @@ impl AnvilApp {
         if n == 1 {
             self.text_inspector(ui, id);
         }
-        if let Some((c, m, t, col, anc, folder, tex)) = shared {
+        if let Some((c, m, t, col, anc, folder, tex, smooth)) = shared {
             for sid in self.selection.clone() {
                 if let Some(o) = self.map.get_mut(sid) {
+                    o.smooth_angle = smooth;
                     o.color = c;
                     o.material = m;
                     o.transparency = t;
@@ -4369,6 +4377,28 @@ impl AnvilApp {
             self.gizmo_local = !self.gizmo_local;
         }
     }
+}
+
+/// Flat / Smooth / Auto (angle) for `Object::smooth_angle`; true when changed.
+pub(crate) fn shading_edit(ui: &mut egui::Ui, angle: &mut f32) -> bool {
+    let before = *angle;
+    ui.horizontal(|ui| {
+        if ui.selectable_label(*angle <= 0.0, "Flat").on_hover_text("Every face shaded on its own (crisp, low-poly look)").clicked() {
+            *angle = 0.0;
+        }
+        if ui.selectable_label(*angle > 0.0 && *angle < 180.0, "Auto").on_hover_text("Smooth where faces meet at less than the angle; sharper edges stay hard").clicked()
+            && (*angle <= 0.0 || *angle >= 180.0)
+        {
+            *angle = crate::map::AUTO_SMOOTH;
+        }
+        if ui.selectable_label(*angle >= 180.0, "Smooth").on_hover_text("Everything shaded as one smooth surface").clicked() {
+            *angle = 180.0;
+        }
+        if *angle > 0.0 && *angle < 180.0 {
+            ui.add(egui::DragValue::new(angle).speed(1.0).range(1.0..=179.0).suffix("°"));
+        }
+    });
+    *angle != before
 }
 
 /// The selection after clicking `id` in the object list:
