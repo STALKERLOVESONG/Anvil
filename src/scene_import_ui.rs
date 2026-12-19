@@ -13,6 +13,10 @@ pub(crate) struct SceneImportUi {
     /// The picked file, waiting for the options window's Import.
     pending: Option<PathBuf>,
     opts: Option<ImportOpts>,
+    /// The picked file being read in the background (while the options show).
+    reading: Option<(PathBuf, Receiver<Result<(), String>>)>,
+    /// Import pressed before the file was read: import when it is.
+    go_when_read: Option<(PathBuf, ImportOpts)>,
     /// The last import's result (missing textures and the like).
     report: Option<(String, scene_import::Report)>,
 }
@@ -36,6 +40,34 @@ impl AnvilApp {
         self.scene_import.pick = Some(rx);
     }
 
+    /// Starts reading `path` on a background thread (the slow part of a big
+    /// FBX), so pressing Import afterwards doesn't freeze the editor.
+    fn start_reading(&mut self, path: PathBuf) {
+        if self.scene_import.reading.as_ref().is_some_and(|(p, _)| *p == path) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(scene_import::preload(&p));
+        });
+        self.scene_import.reading = Some((path, rx));
+    }
+
+    /// Is `path` read (or did reading it fail, which the import then reports)?
+    fn read_done(&mut self, path: &PathBuf) -> bool {
+        match &self.scene_import.reading {
+            Some((p, rx)) if p == path => match rx.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => false,
+                _ => {
+                    self.scene_import.reading = None;
+                    true
+                }
+            },
+            _ => true,
+        }
+    }
+
     pub(crate) fn import_scene_now(&mut self, path: PathBuf, opts: ImportOpts) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("model").to_string();
         let mut map = self.map.clone();
@@ -52,6 +84,8 @@ impl AnvilApp {
                 self.push_undo();
                 self.map = map;
                 self.scene_cache.clear();
+                // its meshes are built in the background (a big map would freeze here)
+                self.warm_map_parts();
                 self.selection = r.ids.iter().copied().filter(|id| self.map.get(*id).is_some_and(|o| !o.hidden)).collect();
                 self.focus();
                 self.status = format!("Imported {name}: {}", r.summary());
@@ -70,12 +104,27 @@ impl AnvilApp {
                         if crate::texture::is_network_path(&p.to_string_lossy()) {
                             self.status = "Copy the file to this PC first (network files aren't opened)".into();
                         } else {
+                            self.start_reading(p.clone());
                             self.scene_import.pending = Some(p);
                         }
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
                 Err(_) => self.scene_import.pick = None,
+            }
+        }
+        if let Some((path, opts)) = self.scene_import.go_when_read.clone() {
+            if self.read_done(&path) {
+                self.scene_import.go_when_read = None;
+                self.import_scene_now(path, opts);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                egui::Window::new("Import map model").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(format!("Reading {}…", path.file_name().and_then(|n| n.to_str()).unwrap_or("")));
+                    });
+                });
             }
         }
         if let Some(path) = self.scene_import.pending.clone() {
@@ -101,7 +150,7 @@ impl AnvilApp {
             self.scene_import.opts = Some(opts);
             if go {
                 self.scene_import.pending = None;
-                self.import_scene_now(path, opts);
+                self.scene_import.go_when_read = Some((path, opts));
             } else if cancel {
                 self.scene_import.pending = None;
             }

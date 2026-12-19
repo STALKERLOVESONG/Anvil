@@ -3795,6 +3795,171 @@ fn bench_real_map() {
     }
 }
 
+/// Profiles a whole-map model file the way the editor uses it: read, import,
+/// build the scene, draw the 3D view, pick, drag one object.
+/// ANVIL_FBX=path cargo test --release bench_import_map_model -- --ignored --nocapture
+#[test]
+#[ignore]
+fn bench_import_map_model() {
+    use crate::view3d::{pick_ray, Camera, RenderOpts, Renderer};
+    let Ok(path) = std::env::var("ANVIL_FBX") else { return };
+    let t = std::time::Instant::now();
+    let (s, _) = crate::scene_import::scene(&path).unwrap();
+    let parts_with_mesh = s.parts.iter().filter(|p| p.mesh.is_some()).count();
+    let file_tris: usize = s.parts.iter().filter_map(|p| p.mesh.as_ref()).map(|m| m.tris.len()).sum();
+    let textured: usize = s.parts.iter().filter_map(|p| p.mesh.as_ref()).filter(|m| m.materials.iter().any(|t| !t.is_empty())).count();
+    println!("MODEL read in {:?}: {} parts, {} with meshes ({} textured), {} triangles, {} missing pictures", t.elapsed(), s.parts.len(), parts_with_mesh, textured, file_tris, s.missing.len());
+    let mut map = Map::default();
+    let t = std::time::Instant::now();
+    let r = crate::scene_import::import(&mut map, std::path::Path::new(&path), &crate::scene_import::ImportOpts::default(), Vec3::new(6.0, 0.2, 6.0)).unwrap();
+    println!("MODEL import {:?}: {}", t.elapsed(), r.summary());
+    let mut models = ModelCache::default();
+    let mut sc = crate::mesh::SceneCache::default();
+    let t = std::time::Instant::now();
+    let scene = sc.build(&map, &mut models);
+    println!("MODEL first scene build {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let scene2 = sc.build(&map, &mut models);
+    println!("MODEL cached scene build {:?}", t.elapsed());
+    drop(scene2);
+    let tris: usize = scene.iter().map(|w| w.mesh.tris.len()).sum();
+    let mut heavy: Vec<(usize, String)> = map.objects.iter().zip(scene.iter()).map(|(o, w)| (w.mesh.tris.len(), o.name.clone())).collect();
+    heavy.sort_by(|a, b| b.0.cmp(&a.0));
+    println!("MODEL scene {} objects, {} triangles, heaviest {:?}", scene.len(), tris, &heavy[..heavy.len().min(6)]);
+    let mut imgs: Vec<&str> = scene.iter().flat_map(|w| w.texs.iter().map(|t| t.image.as_str())).filter(|i| !i.is_empty()).collect();
+    imgs.sort_unstable();
+    imgs.dedup();
+    println!("MODEL {} distinct pictures", imgs.len());
+    let (mn, mx) = scene.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), w| (a.min(w.min), b.max(w.max)));
+    let c = (mn + mx) * 0.5;
+    let ext = (mx - mn) * 0.5;
+    println!("MODEL bounds {mn} {mx}");
+    // dragging one object: one rebuild per frame
+    if let Some(i) = heavy.first().and_then(|h| map.objects.iter().position(|o| o.name == h.1)) {
+        let t = std::time::Instant::now();
+        for k in 0..5 {
+            map.objects[i].pos.x += 0.5 * (k as f32 + 1.0);
+            let _ = sc.build(&map, &mut models);
+        }
+        println!("MODEL drag the heaviest object: {:?} per frame", t.elapsed() / 5);
+    }
+    let scene = sc.build(&map, &mut models);
+    let ctx = eframe::egui::Context::default();
+    let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(1310.0, 890.0));
+    let mut tc = crate::texture::TexCache::default();
+    let st = crate::settings::Settings::default();
+    let sun = crate::lighting::sun_dir(st.sun_azimuth, st.sun_elevation);
+    let t = std::time::Instant::now();
+    for i in &imgs {
+        tc.get(i);
+    }
+    println!("MODEL pictures loaded in {:?}", t.elapsed());
+    let views = [
+        ("overview", c + Vec3::new(-ext.x, ext.y.max(20.0) + 20.0, -ext.z) * 1.2, c),
+        ("street", Vec3::new(c.x, mn.y + 6.0, c.z), Vec3::new(c.x + 50.0, mn.y + 5.0, c.z + 80.0)),
+        ("corner", Vec3::new(mn.x + 4.0, mn.y + 8.0, mn.z + 4.0), c),
+    ];
+    for q in [0u8, 1] {
+        for (name, eye, at) in views {
+            let cam = Camera::looking_at(eye, at);
+            let opts = RenderOpts {
+                fov: 70.0,
+                grid: 1.0,
+                plane_y: 0.0,
+                show_grid: true,
+                outlines: true,
+                bg: [58, 66, 80],
+                scale: 1.0,
+                filter: true,
+                lighting: crate::lighting::preset(q, sun, true, st.fog_distance, true),
+            };
+            let mut r = Renderer::default();
+            r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+            let n = 4;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                r.invalidate();
+                r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+            }
+            println!("MODEL light {q} {name}: {:?} per frame", t.elapsed() / n);
+            let (w, h, px) = r.pixels();
+            write_png(&out_dir("model").join(format!("{name}_q{q}.png")), w, h, px);
+        }
+    }
+    // picking: one ray per frame under the mouse
+    let t = std::time::Instant::now();
+    let mut hits = 0;
+    for (_, eye, at) in views {
+        for k in 0..10 {
+            let d = (at - eye).normalize() + Vec3::new(k as f32 * 0.01, 0.0, 0.0);
+            hits += pick_ray(&scene, eye, d.normalize()).is_some() as usize;
+        }
+    }
+    println!("MODEL pick: {:?} per ray ({hits} hits)", t.elapsed() / 30);
+
+    // the whole editor (menus, outliner, inspector, 3D + three 2D views), headless
+    let ctx = eframe::egui::Context::default();
+    let mut app = crate::app::AnvilApp::with_context(&ctx);
+    app.map = map.clone();
+    app.cam = Camera::looking_at(views[1].1, views[1].2);
+    // the 2D views zoomed out to show the whole map
+    for v in app.views.iter_mut() {
+        let (ua, _, va, _, _) = v.axes();
+        v.center = v.to_uv(c);
+        v.zoom = 900.0 / (ext[ua].max(ext[va]) * 2.0);
+    }
+    let (med, worst) = editor_frames(&mut app, &ctx, 6, |_, _| {});
+    println!("MODEL editor, still: median {med:.1} ms, worst {worst:.1} ms");
+    let (med, worst) = editor_frames(&mut app, &ctx, 12, |a, i| a.cam.yaw += 0.02 * (i as f32 + 1.0));
+    println!("MODEL editor, turning the camera: median {med:.1} ms, worst {worst:.1} ms");
+    let heavy_id = map.objects.iter().find(|o| o.name == heavy[0].1).map(|o| o.id).unwrap();
+    app.selection = vec![heavy_id];
+    let (med, worst) = editor_frames(&mut app, &ctx, 12, |a, _| {
+        if let Some(o) = a.map.objects.iter_mut().find(|o| o.id == heavy_id) {
+            o.pos.x += 0.25;
+        }
+    });
+    println!("MODEL editor, moving the heaviest object: median {med:.1} ms, worst {worst:.1} ms");
+    let (med, worst) = editor_frames(&mut app, &ctx, 12, |a, i| {
+        for v in a.views.iter_mut() {
+            v.center.x += 3.0 * (i as f32 + 1.0);
+        }
+    });
+    println!("MODEL editor, panning the 2D views: median {med:.1} ms, worst {worst:.1} ms");
+}
+
+/// What real model files turn into (ANVIL_REAL_MODELS = paths split by ';'):
+/// triangles, each material's picture and whether it exists, UV ranges, and
+/// whether the textures reach the renderer.
+#[test]
+#[ignore]
+fn diag_real_models() {
+    let Ok(list) = std::env::var("ANVIL_REAL_MODELS") else { return };
+    for p in list.split(';').filter(|p| !p.trim().is_empty()) {
+        let t = std::time::Instant::now();
+        let m = match crate::mesh::load_model(p) {
+            Ok(m) => m,
+            Err(e) => {
+                println!("DIAG {p}: ERROR {e}");
+                continue;
+            }
+        };
+        let (umn, umx) = m.uv.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), u| (a.min(*u), b.max(*u)));
+        println!("DIAG {p}: {} tris, {} verts, {} uvs (range {umn}..{umx}), {} uv2, loaded in {:?}", m.tris.len(), m.pos.len(), m.uv.len(), m.uv2.len(), t.elapsed());
+        for (i, img) in m.materials.iter().enumerate() {
+            let used = m.tri_mat.iter().filter(|s| **s as usize == i).count();
+            println!("DIAG   slot {i} ({used} tris): '{img}' exists={} normal='{}'", std::path::Path::new(img).is_file(), m.material_normals.get(i).cloned().unwrap_or_default());
+        }
+        let mut map = Map::default();
+        map.add(Object::new(Kind::Prop { model: p.to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200, 200, 200], Material::Plastic));
+        let mut models = ModelCache::default();
+        let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut models);
+        let mut tc = crate::texture::TexCache::default();
+        let loaded = wm.texs.iter().filter(|t| tc.get(&t.image).is_some()).count();
+        println!("DIAG   renderer: {} texture slots ({loaded} load), {} per-triangle UVs", wm.texs.len(), wm.tri_uv.len());
+    }
+}
+
 /// Which per-pixel feature costs what, on a real map (ANVIL_MAP).
 #[test]
 #[ignore]
@@ -6559,4 +6724,169 @@ mod mesh_everything {
         let (count, _) = crate::knife::knife_cut(&mut m, Vec3::new(10.0, 0.0, 0.0), Vec3::X, &[id2], true);
         assert_eq!(count, 1, "the converted decal cuts in two");
     }
+
+// ---------------------------------------------------------------------------
+// Imported model textures and big imported maps
+// ---------------------------------------------------------------------------
+
+/// A detailed textured model (too many edges for a wireframe, so its outline
+/// box is added) keeps its textures: the box corners get UVs too.
+#[test]
+fn dense_textured_model_keeps_its_textures() {
+    let dir = out_dir("dense_model");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 40, 40, 255])).save(dir.join("red.png")).unwrap();
+    std::fs::write(dir.join("grid.mtl"), "newmtl red\nmap_Kd red.png\n").unwrap();
+    let n = 90; // 90 x 90 quads: ~24k unique edges
+    let mut obj = String::from("mtllib grid.mtl\nusemtl red\n");
+    for y in 0..=n {
+        for x in 0..=n {
+            obj += &format!("v {x} 0 {y}\nvt {} {}\n", x as f32 / n as f32, y as f32 / n as f32);
+        }
+    }
+    let at = |x: usize, y: usize| y * (n + 1) + x + 1;
+    for y in 0..n {
+        for x in 0..n {
+            let (a, b, c, d) = (at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1));
+            obj += &format!("f {a}/{a} {d}/{d} {c}/{c} {b}/{b}\n");
+        }
+    }
+    let path = dir.join("grid.obj");
+    std::fs::write(&path, obj).unwrap();
+    let m = crate::mesh::load_model(&path.to_string_lossy()).unwrap();
+    assert!(m.pos.len() > (n + 1) * (n + 1), "the outline box was added (dense model)");
+    assert_eq!(m.uv.len(), m.pos.len());
+    let mut map = Map::default();
+    map.add(Object::new(Kind::Prop { model: path.to_string_lossy().to_string(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+    let mut models = ModelCache::default();
+    let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut models);
+    assert_eq!(wm.texs.len(), 1, "the picture reaches the 3D view");
+    assert!(wm.texs[0].image.ends_with("red.png"));
+    // and the exported level / Blender glb
+    let glb = crate::blender_export::scene_glb(&map, &mut models, 0.28);
+    let jl = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + jl]).unwrap();
+    assert_eq!(doc["images"].as_array().map(|a| a.len()), Some(1), "the picture is in the exported glb");
+    assert!(doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_u64());
+}
+
+/// glTF pictures read the UV set they name and their KHR_texture_transform;
+/// TEXCOORD_1 is a lightmap only when no picture reads it (Sketchfab models
+/// keep texture sets there).
+#[test]
+fn gltf_texcoord_and_texture_transform() {
+    use crate::gltf::UvXf;
+    let x = UvXf::of(&serde_json::json!({ "index": 0, "texCoord": 1, "extensions": { "KHR_texture_transform": { "offset": [0.5, 0.25], "scale": [2.0, 2.0] } } }));
+    assert_eq!(x.set, 1);
+    assert!((x.apply(Vec2::new(0.25, 0.25)) - Vec2::new(1.0, 0.75)).length() < 1e-5);
+    let r = UvXf::of(&serde_json::json!({ "index": 0, "extensions": { "KHR_texture_transform": { "rotation": std::f64::consts::FRAC_PI_2 } } }));
+    // the spec's rotation: (u, v) -> (cos u + sin v, -sin u + cos v)
+    assert!((r.apply(Vec2::new(1.0, 0.0)) - Vec2::new(0.0, -1.0)).length() < 1e-5);
+    assert_eq!(UvXf::of(&serde_json::json!({ "index": 3 })).apply(Vec2::new(0.3, 0.7)), Vec2::new(0.3, 0.7));
+
+    // a glb whose picture reads TEXCOORD_1 (scaled 2x) and whose TEXCOORD_0 is junk
+    let dir = out_dir("gltf_uvset");
+    let mut bin: Vec<u8> = Vec::new();
+    let f = |v: &[f32], bin: &mut Vec<u8>| v.iter().for_each(|x| bin.extend(x.to_le_bytes()));
+    f(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], &mut bin); // 0..36 positions
+    f(&[9.0, 9.0, 9.0, 9.0, 9.0, 9.0], &mut bin); // 36..60 TEXCOORD_0
+    f(&[0.0, 0.0, 0.5, 0.0, 0.0, 0.5], &mut bin); // 60..84 TEXCOORD_1
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 200, 10, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let img_off = bin.len();
+    bin.extend(&png);
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let json = serde_json::json!({
+        "asset": { "version": "2.0" },
+        "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": [{ "mesh": 0 }],
+        "buffers": [{ "byteLength": bin.len() }],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": 60, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": img_off, "byteLength": png.len() }
+        ],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" }
+        ],
+        "images": [{ "bufferView": 3, "mimeType": "image/png" }],
+        "textures": [{ "source": 0 }],
+        "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0, "texCoord": 1, "extensions": { "KHR_texture_transform": { "scale": [2.0, 2.0] } } } } }],
+        "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2 }, "material": 0 }] }]
+    });
+    let mut js = serde_json::to_vec(&json).unwrap();
+    while js.len() % 4 != 0 {
+        js.push(b' ');
+    }
+    let mut glb = Vec::new();
+    glb.extend(b"glTF");
+    glb.extend(2u32.to_le_bytes());
+    glb.extend(((12 + 8 + js.len() + 8 + bin.len()) as u32).to_le_bytes());
+    glb.extend((js.len() as u32).to_le_bytes());
+    glb.extend(b"JSON");
+    glb.extend(&js);
+    glb.extend((bin.len() as u32).to_le_bytes());
+    glb.extend(b"BIN\0");
+    glb.extend(&bin);
+    let path = dir.join("uvset.glb");
+    std::fs::write(&path, glb).unwrap();
+    let m = crate::mesh::load_model(&path.to_string_lossy()).unwrap();
+    assert!(std::path::Path::new(&m.materials[0]).is_file(), "the embedded picture is saved");
+    assert_eq!(&m.uv[..3], &[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)], "TEXCOORD_1, scaled 2x");
+    assert!(m.uv2.is_empty(), "TEXCOORD_1 is the picture's set here, not a lightmap");
+}
+
+/// Mounted Source props show their textures in the content browser preview.
+#[test]
+fn source_prop_preview_has_textures() {
+    let model = crate::source::SourceModel {
+        pos: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+        normal: vec![Vec3::Z; 3],
+        uv: vec![Vec2::ZERO, Vec2::X, Vec2::Y],
+        tris: vec![[0, 1, 2]],
+        tri_mat: vec![0],
+        materials: vec!["models/props_c17/FurnitureCouch001a".into()],
+    };
+    let m = crate::thumbs::source_mesh(&model, 1.0);
+    assert_eq!(m.materials, vec![crate::thumbs::source_tex_key("models/props_c17/FurnitureCouch001a")]);
+    assert_eq!(m.uv.len(), m.pos.len());
+    // a picture put in the cache under that key is what the preview draws
+    let mut tc = crate::texture::TexCache::default();
+    let md = tc.max_dim();
+    tc.put(&m.materials[0], Some(std::sync::Arc::new(crate::texture::TexImage::new(2, 2, vec![255; 16]))), md);
+    let mut cache = ModelCache::default();
+    cache.insert("mdl:test", m);
+    let mut map = Map::default();
+    map.add(Object::new(Kind::Prop { model: "mdl:test".into(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+    let wm = crate::mesh::world_mesh(&map.objects[0], &map.textures, &mut cache);
+    assert_eq!(wm.texs.len(), 1);
+    assert!(tc.get(&wm.texs[0].image).is_some());
+}
+
+/// The sun's shadow map drawn from simpler versions of detailed models and
+/// only the triangles each row band needs still shadows the same place.
+#[test]
+fn shadow_map_of_a_detailed_model() {
+    // a dense 40 x 40 roof (LODs) high over the origin
+    let mut m = TriMesh::default();
+    let n = 60;
+    for y in 0..n {
+        for x in 0..n {
+            let (x0, z0, s) = (x as f32 * 0.5 - 15.0, y as f32 * 0.5 - 15.0, 0.5);
+            m.quad(Vec3::new(x0, 10.0, z0), Vec3::new(x0, 10.0, z0 + s), Vec3::new(x0 + s, 10.0, z0 + s), Vec3::new(x0 + s, 10.0, z0));
+        }
+    }
+    let mut cache = ModelCache::default();
+    cache.insert("roof", m);
+    let mut map = Map::default();
+    map.add(Object::new(Kind::Prop { model: "roof".into(), scale: Vec3::ONE, roblox_mesh_id: String::new() }, Vec3::ZERO, [200; 3], Material::Plastic));
+    let scene = crate::mesh::SceneCache::default().build(&map, &mut cache);
+    assert!(!scene[0].lods.is_empty());
+    let sm = crate::lighting::ShadowMap::build(&scene, Vec3::Y, Vec3::ZERO, 40.0, 512);
+    assert!(sm.light(Vec3::new(0.0, 0.0, 0.0), Vec3::Y, false) < 0.01, "under the roof: shadow");
+    assert!(sm.light(Vec3::new(30.0, 0.0, 0.0), Vec3::Y, false) > 0.99, "beside it: sun");
 }

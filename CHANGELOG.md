@@ -23,6 +23,29 @@
 - **Footlong packs can be up to 2 GB** (was 150 MB) for levels, guns and items.
   FootlongMods 1.4.10 or newer is needed on the headset to load packs over 150 MB.
 
+### Importing
+- **FBX models** can be added like any other model (Add models, Gun Maker, Item Maker), with
+  their embedded or linked textures.
+- **Detailed textured models keep their textures.** Models with too many edges for a
+  wireframe (most Sketchfab downloads, big map parts) used to lose every texture in the
+  3D view, thumbnails and exports.
+- **Sketchfab "source" downloads** (`source/*.fbx` + `textures/`): pictures named after a
+  material (`Ruger_Base_color.png`, `DefaultMaterial_Normal.png`) are used when the FBX
+  doesn't link them; a single-material model with a broken link takes the base color
+  picture in its textures folder.
+- **FBX embedded textures**: a picture embedded once is used by every texture that names it,
+  ASCII FBX embedded pictures (base64) are read, and `<name>.fbm` folders are searched.
+- **glTF**: pictures read the UV set they name (`texCoord`) and `KHR_texture_transform`;
+  TEXCOORD_1 is only taken as lightmap UVs when no picture uses it.
+- **Mounted Source props** show their textures in the content browser preview.
+
+### Speed
+- **Big imported maps**: the sun shadow map draws detailed models from their simpler
+  versions and each strip only from the triangles that reach it; turning the camera or
+  moving an object on a 3.6 million triangle map is several times faster.
+- **Import map model** reads the file in the background while the options show, and builds
+  the props' meshes in the background after Import (also when opening a map that uses them).
+
 ## 1.2.1
 
 ### Fixes
