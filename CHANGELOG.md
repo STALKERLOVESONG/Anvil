@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## Unreleased
+
+### Editing
+- **Union / Subtract / Intersect buttons** at the right end of the top toolbar (they light up
+  once two or more objects are selected; the first selected is the one that changes).
+
 ### Controls
 - **Roblox Studio-style controls** are the new default: WASD / Q E fly the 3D camera whenever
   the mouse is over it (Shift = slower), scroll zooms toward the cursor, `,` / `.` orbit the

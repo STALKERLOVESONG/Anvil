@@ -2405,6 +2405,8 @@ impl AnvilApp {
                     if ui.selectable_label(quad, "4 views").on_hover_text("3D, Top, Front and Side (Ctrl+Space)").clicked() {
                         self.layout = Layout::Quad;
                     }
+                    ui.separator();
+                    self.boolean_toolbar(ui);
                 });
             });
         });
