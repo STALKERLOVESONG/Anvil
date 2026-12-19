@@ -3204,6 +3204,171 @@ mod plugin_web_api {
             assert!(!transient(e), "{e}");
         }
     }
+
+    /// The Free PBR materials plugin, clicked through for both sites with
+    /// canned replies: search, download, unpack, and the material lands in
+    /// the texture library with its color, normal and roughness pictures.
+    #[test]
+    fn pbr_materials_end_to_end() {
+        use crate::map::Map;
+        use std::io::Write;
+        let mut host = crate::plugins::PluginHost::new();
+        let _ = std::fs::remove_file(host.dir.join("pbr_materials.rhai"));
+        host.install_builtins();
+        host.reload();
+        let idx = host.plugins.iter().position(|p| p.file == "pbr_materials.rhai").expect("bundled PBR plugin loads");
+        let (map, models) = (Map::default(), crate::mesh::ModelCache::default());
+        let log_start = host.log.len();
+        let jpg = |c: u8| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(8, 8, image::Rgb([c, c, c])).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+            out.into_inner()
+        };
+        let ev = |host: &mut crate::plugins::PluginHost, id: &str, v: &str| host.panel_event(idx, &map, &models, 1.0, id, v);
+        let wait = |host: &mut crate::plugins::PluginHost| {
+            let t = std::time::Instant::now();
+            loop {
+                let (_, out) = host.panel(idx, &map, &models, 1.0);
+                if !out.textures.is_empty() || t.elapsed() > std::time::Duration::from_secs(10) {
+                    return out.textures;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        };
+        let root = plugin_dir("pbr_materials.rhai");
+
+        // Poly Haven: search gives slugs, each map is its own picture
+        mock("https://api.polyhaven.com/search?t=textures&limit=24&q=red%20brick", br#"{"query":"red brick","results":[{"slug":"red_brick_03","score":0.6},{"slug":"brick_4","score":0.5}]}"#);
+        let dl = "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick_03";
+        let files = serde_json::json!({
+            "Diffuse": { "1k": { "jpg": { "url": format!("{dl}/red_brick_03_diff_1k.jpg") } } },
+            "nor_gl": { "1k": { "jpg": { "url": format!("{dl}/red_brick_03_nor_gl_1k.jpg") } } },
+            "Rough": { "1k": { "jpg": { "url": format!("{dl}/red_brick_03_rough_1k.jpg") } } },
+            "arm": { "1k": { "jpg": { "url": format!("{dl}/red_brick_03_arm_1k.jpg") } } }
+        });
+        mock("https://api.polyhaven.com/files/red_brick_03", files.to_string().as_bytes());
+        for (n, c) in [("diff", 180u8), ("nor_gl", 128), ("rough", 200)] {
+            mock(&format!("{dl}/red_brick_03_{n}_1k.jpg"), &jpg(c));
+        }
+        ev(&mut host, "q", "red brick");
+        let out = ev(&mut host, "search", "");
+        assert!(out.status.is_none(), "{:?}", out.status);
+        let (w, _) = host.panel(idx, &map, &models, 1.0);
+        let rows: Vec<&Vec<Widget>> = w.iter().filter_map(|x| if let Widget::Row(i) = x { Some(i) } else { None }).collect();
+        assert!(rows.iter().any(|r| r.iter().any(|i| matches!(i, Widget::Button { id, .. } if id == "dl:red_brick_03"))), "{w:?}");
+        assert!(rows.iter().any(|r| r.iter().any(|i| matches!(i, Widget::Label { text, .. } if text == "Red Brick 03"))));
+        assert!(rows.iter().any(|r| r.iter().any(|i| matches!(i, Widget::Label { text, .. } if text.contains("Powered by Poly Haven")))), "the credit Poly Haven asks for");
+        ev(&mut host, "dl:red_brick_03", "");
+        let got = wait(&mut host);
+        assert_eq!(got.len(), 1, "log {:?}", &host.log[log_start..]);
+        let t = &got[0];
+        assert_eq!(t.name, "Red Brick 03");
+        for p in [&t.color, &t.normal, &t.roughness] {
+            assert!(inside(std::path::Path::new(p), &root) && std::path::Path::new(p).is_file(), "{p}");
+        }
+        assert!(t.color.contains("color") && t.normal.contains("normal") && t.roughness.contains("roughness"));
+        assert!(t.metalness.is_empty(), "no metal map for brick");
+
+        // ambientCG: one zip per material at the chosen size
+        let zip_url = "https://ambientcg.com/get?file=Metal049A_1K-JPG.zip";
+        let found = serde_json::json!({ "foundAssets": [
+            { "assetId": "Metal049A", "displayName": "Metal 049 A",
+              "previewImage": { "256-PNG": "https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-PNG/Metal049A.png" },
+              "downloadFolders": { "default": { "downloadFiletypeCategories": { "zip": { "downloads": [
+                  { "attribute": "2K-JPG", "downloadLink": "https://ambientcg.com/get?file=Metal049A_2K-JPG.zip" },
+                  { "attribute": "1K-JPG", "downloadLink": zip_url } ] } } } } },
+            { "assetId": "NoDownloads", "displayName": "Nothing to get" }
+        ]});
+        mock("https://ambientcg.com/api/v2/full_json?type=Material&limit=24&include=downloadData,previewData&q=red%20brick", found.to_string().as_bytes());
+        let mut zip = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut zip);
+            for (n, c) in [
+                ("Metal049A_1K-JPG_Color.jpg", 150u8),
+                ("Metal049A_1K-JPG_NormalGL.jpg", 128),
+                ("Metal049A_1K-JPG_NormalDX.jpg", 120),
+                ("Metal049A_1K-JPG_Roughness.jpg", 90),
+                ("Metal049A_1K-JPG_Metalness.jpg", 250),
+            ] {
+                z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(&jpg(c)).unwrap();
+            }
+            z.start_file("Metal049A.png", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"preview").unwrap();
+            z.finish().unwrap();
+        }
+        mock(zip_url, zip.get_ref());
+        ev(&mut host, "src:ambientcg", "");
+        let (w, _) = host.panel(idx, &map, &models, 1.0);
+        let rows: Vec<&Vec<Widget>> = w.iter().filter_map(|x| if let Widget::Row(i) = x { Some(i) } else { None }).collect();
+        assert!(rows.iter().any(|r| r.iter().any(|i| matches!(i, Widget::Button { id, .. } if id == "dl:Metal049A"))), "{w:?}");
+        assert!(!rows.iter().any(|r| r.iter().any(|i| matches!(i, Widget::Button { id, .. } if id == "dl:NoDownloads"))), "skips assets without a download");
+        ev(&mut host, "dl:Metal049A", "");
+        let got = wait(&mut host);
+        assert_eq!(got.len(), 1, "log {:?}", &host.log[log_start..]);
+        let t = &got[0];
+        assert_eq!(t.name, "Metal 049 A");
+        assert!(t.color.ends_with("_Color.jpg") && t.normal.ends_with("_NormalGL.jpg") && t.roughness.ends_with("_Roughness.jpg") && t.metalness.ends_with("_Metalness.jpg"), "{t:?}");
+        assert!(inside(std::path::Path::new(&t.color), &root));
+
+        // nothing went wrong along the way
+        let errors: Vec<&String> = host.log[log_start..].iter().filter(|l| !l.starts_with("Loaded ")).collect();
+        assert!(errors.is_empty(), "log {errors:?}");
+    }
+
+    /// The real sites (run by hand: `cargo test pbr_materials_live -- --ignored`):
+    /// searches both, downloads the first hit of each and checks the pictures load.
+    #[test]
+    #[ignore]
+    fn pbr_materials_live() {
+        let mut host = crate::plugins::PluginHost::new();
+        let _ = std::fs::remove_file(host.dir.join("pbr_materials.rhai"));
+        host.install_builtins();
+        host.reload();
+        let idx = host.plugins.iter().position(|p| p.file == "pbr_materials.rhai").unwrap();
+        let (map, models) = (crate::map::Map::default(), crate::mesh::ModelCache::default());
+        host.panel_event(idx, &map, &models, 1.0, "q", "brick");
+        for src in ["src:polyhaven", "src:ambientcg"] {
+            host.panel_event(idx, &map, &models, 1.0, src, "");
+            let (w, _) = host.panel(idx, &map, &models, 1.0);
+            let first = w
+                .iter()
+                .find_map(|x| if let Widget::Row(i) = x { i.iter().find_map(|i| if let Widget::Button { id, .. } = i { id.starts_with("dl:").then(|| id.clone()) } else { None }) } else { None })
+                .unwrap_or_else(|| panic!("{src}: no results; log {:?}", host.log));
+            host.panel_event(idx, &map, &models, 1.0, &first, "");
+            let t = std::time::Instant::now();
+            let got = loop {
+                let (_, out) = host.panel(idx, &map, &models, 1.0);
+                if !out.textures.is_empty() {
+                    break out.textures;
+                }
+                assert!(t.elapsed() < std::time::Duration::from_secs(120), "{src}: timed out; log {:?}", host.log);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            };
+            let m = &got[0];
+            eprintln!("{src}: {m:?}");
+            for p in [&m.color, &m.normal, &m.roughness] {
+                assert!(!p.is_empty(), "{src}: {m:?}");
+                image::open(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+            }
+        }
+    }
+
+    /// import_texture only takes pictures from the plugin's own folder.
+    #[test]
+    fn import_texture_is_fenced() {
+        let mut host = crate::plugins::PluginHost::new();
+        let src = "fn info() { #{ name: \"Tex test\", kind: \"command\" } }\nfn run() { if import_texture(\"x\", \"C:/Windows/win.ini\", \"\", \"\", \"\") { status(\"took it\"); } }\n";
+        let file = "tex_fence_test.rhai";
+        std::fs::write(host.dir.join(file), src).unwrap();
+        host.approve(&crate::plugins::trust_key(file, src.as_bytes()));
+        host.reload();
+        let idx = host.plugins.iter().position(|p| p.file == file).expect("test plugin loads");
+        let out = host.run_command(idx, &crate::map::Map::default(), &crate::mesh::ModelCache::default(), &[], 1.0, Default::default());
+        let _ = std::fs::remove_file(host.dir.join(file));
+        assert!(out.textures.is_empty() && out.status.is_none(), "{:?}", out.status);
+        assert!(host.log.iter().any(|l| l.contains("import_texture")), "{:?}", host.log);
+    }
 }
 
 #[test]
@@ -7072,4 +7237,31 @@ mod modeling_tools {
         let Kind::Mesh { faces, .. } = &app.map.get(id).unwrap().kind else { panic!() };
         assert_eq!(faces.len(), 6, "undo steps back through both");
     }
+
+/// A material a plugin downloaded lands in the map's textures with all its
+/// maps, selected and shown, as one undo step.
+#[test]
+fn plugin_material_joins_the_texture_library() {
+    let ctx = eframe::egui::Context::default();
+    let mut app = crate::app::AnvilApp::with_context(&ctx);
+    let before = app.map.textures.len();
+    let out = crate::plugins::Outcome {
+        textures: vec![crate::plugins::TexImport {
+            name: "Metal 049 A".into(),
+            color: "C:/p/Metal049A_1K-JPG_Color.jpg".into(),
+            normal: "C:/p/Metal049A_1K-JPG_NormalGL.jpg".into(),
+            roughness: "C:/p/Metal049A_1K-JPG_Roughness.jpg".into(),
+            metalness: "C:/p/Metal049A_1K-JPG_Metalness.jpg".into(),
+        }],
+        ..Default::default()
+    };
+    app.apply_plugin_imports(&out);
+    assert_eq!(app.map.textures.len(), before + 1);
+    let t = app.map.textures.last().unwrap();
+    assert_eq!((t.name.as_str(), t.image.as_str()), ("Metal 049 A", "C:/p/Metal049A_1K-JPG_Color.jpg"));
+    assert!(t.normal_map.ends_with("NormalGL.jpg") && t.roughness_map.ends_with("Roughness.jpg") && t.metalness_map.ends_with("Metalness.jpg") && t.metallic);
+    assert_eq!(app.active_texture, Some(t.id));
+    assert!(app.show_textures);
+    app.undo();
+    assert_eq!(app.map.textures.len(), before, "one undo step");
 }

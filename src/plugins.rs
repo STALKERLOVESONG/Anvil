@@ -27,8 +27,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-pub const BUILTIN: [(&str, &str); 5] = [
+pub const BUILTIN: [(&str, &str); 6] = [
     ("sketchfab.rhai", include_str!("../plugins/sketchfab.rhai")),
+    ("pbr_materials.rhai", include_str!("../plugins/pbr_materials.rhai")),
     ("transform_gizmo.rhai", include_str!("../plugins/transform_gizmo.rhai")),
     ("align_sizes.rhai", include_str!("../plugins/align_sizes.rhai")),
     ("snap_to_part.rhai", include_str!("../plugins/snap_to_part.rhai")),
@@ -184,6 +185,7 @@ struct Ctx {
     gizmo_local: bool,
     hosts: Vec<String>,
     imports: Vec<(String, String)>,
+    textures: Vec<TexImport>,
     programs: bool,
     plugin_name: String,
 }
@@ -200,6 +202,19 @@ pub struct Outcome {
     pub status: Option<String>,
     /// Models the plugin wants in the library: (file, display name).
     pub imports: Vec<(String, String)>,
+    /// Textures the plugin wants in the map's texture library.
+    pub textures: Vec<TexImport>,
+}
+
+/// A downloaded material for the texture library (`import_texture`): image
+/// files in the plugin's folder ("" = that map isn't there).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TexImport {
+    pub name: String,
+    pub color: String,
+    pub normal: String,
+    pub roughness: String,
+    pub metalness: String,
 }
 
 impl Outcome {
@@ -553,6 +568,21 @@ fn build_engine(ctx: &Rc<RefCell<Ctx>>) -> Engine {
             c.borrow_mut().imports.push((path.to_string(), name.chars().take(80).collect()));
             true
         });
+        let c = ctx.clone();
+        e.register_fn("import_texture", move |name: &str, color: &str, normal: &str, roughness: &str, metalness: &str| -> bool {
+            let root = w::plugin_dir(&c.borrow().plugin);
+            let ok = |path: &str| {
+                let p = std::path::Path::new(path);
+                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+                path.is_empty() || (w::inside(p, &root) && p.is_file() && ["png", "jpg", "jpeg", "bmp", "tga"].contains(&ext.as_str()))
+            };
+            if color.is_empty() || ![color, normal, roughness, metalness].iter().all(|p| ok(p)) {
+                c.borrow_mut().log.push(format!("import_texture: {name}: the pictures must be images in this plugin's folder"));
+                return false;
+            }
+            c.borrow_mut().textures.push(TexImport { name: name.chars().take(80).collect(), color: color.into(), normal: normal.into(), roughness: roughness.into(), metalness: metalness.into() });
+            true
+        });
         // folders you pick and programs you allow (only `programs: true` plugins)
         fn refuse(c: &std::rc::Rc<std::cell::RefCell<Ctx>>, what: &str) -> bool {
             let mut x = c.borrow_mut();
@@ -885,6 +915,7 @@ impl PluginHost {
         c.programs = self.plugins.get(idx).is_some_and(|p| p.programs);
         c.plugin_name = self.plugins.get(idx).map(|p| p.name.clone()).unwrap_or_default();
         c.imports.clear();
+        c.textures.clear();
     }
 
     /// A panel plugin's window contents.
@@ -925,6 +956,7 @@ impl PluginHost {
             selection: (c.sel_changed || c.changed).then(|| c.selection.clone()),
             status: c.status.take(),
             imports: std::mem::take(&mut c.imports),
+            textures: std::mem::take(&mut c.textures),
         }
     }
 

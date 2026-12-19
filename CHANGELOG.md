@@ -46,6 +46,11 @@
 - **Import map model** reads the file in the background while the options show, and builds
   the props' meshes in the background after Import (also when opening a map that uses them).
 
+### Free PBR materials plugin
+- New bundled panel plugin: search Poly Haven or ambientCG and download CC0 materials (1K/2K)
+  straight into the map's textures, with normal, roughness and metalness maps.
+- Plugins can call `import_texture(name, color, normal, roughness, metalness)`.
+
 ## 1.2.1
 
 ### Fixes
