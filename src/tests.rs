@@ -6726,6 +6726,8 @@ mod controls {
         app.keymap = app.settings.keymap();
         press(&ctx, &mut app, egui::Key::W, egui::Modifiers::NONE);
         assert_eq!(app.gizmo_mode, 0, "Classic: W = move handles");
+    }
+}
 
 mod mesh_everything {
     use super::*;
@@ -6889,6 +6891,7 @@ mod mesh_everything {
         let (count, _) = crate::knife::knife_cut(&mut m, Vec3::new(10.0, 0.0, 0.0), Vec3::X, &[id2], true);
         assert_eq!(count, 1, "the converted decal cuts in two");
     }
+}
 
 // ---------------------------------------------------------------------------
 // Imported model textures and big imported maps
@@ -7054,6 +7057,7 @@ fn shadow_map_of_a_detailed_model() {
     let sm = crate::lighting::ShadowMap::build(&scene, Vec3::Y, Vec3::ZERO, 40.0, 512);
     assert!(sm.light(Vec3::new(0.0, 0.0, 0.0), Vec3::Y, false) < 0.01, "under the roof: shadow");
     assert!(sm.light(Vec3::new(30.0, 0.0, 0.0), Vec3::Y, false) > 0.99, "beside it: sun");
+}
 
 mod smooth_shading {
     use super::*;
@@ -7137,6 +7141,8 @@ mod smooth_shading {
         let faces = text.lines().filter(|l| l.starts_with("f ")).count();
         // a flat cylinder side has one normal per side; smooth corners point many ways
         assert!(normals.len() > faces / 2, "{} distinct normals for {faces} triangles", normals.len());
+    }
+}
 
 mod modeling_tools {
     use super::*;
@@ -7237,6 +7243,7 @@ mod modeling_tools {
         let Kind::Mesh { faces, .. } = &app.map.get(id).unwrap().kind else { panic!() };
         assert_eq!(faces.len(), 6, "undo steps back through both");
     }
+}
 
 /// A material a plugin downloaded lands in the map's textures with all its
 /// maps, selected and shown, as one undo step.

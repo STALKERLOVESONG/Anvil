@@ -687,9 +687,10 @@ fn exe_dir() -> PathBuf {
 
 /// Where a missing file `p` is now, if anywhere: the same place under this Anvil's folders (or the map's own), a
 /// package opened under another name (`packages/<name>/...`), or a package's texture with the same file name.
-/// `None` when `p` is empty, still exists, or can't be found.
+/// `None` when `p` is empty, still exists, is relative (those are looked up from Anvil's folders when used), or
+/// can't be found for certain.
 pub fn relocate(p: &str, map_dir: Option<&Path>) -> Option<String> {
-    if p.trim().is_empty() || Path::new(p).exists() {
+    if p.trim().is_empty() || Path::new(p).exists() || !is_absolute_anywhere(p) {
         return None;
     }
     let norm = p.replace('\\', "/");
@@ -721,12 +722,14 @@ pub fn relocate(p: &str, map_dir: Option<&Path>) -> Option<String> {
     if let Some(c) = cands.into_iter().find(|c| c.is_file()) {
         return Some(c.to_string_lossy().to_string());
     }
-    // a package stores its files flat as `<hash>_<name>`: the same file name in any opened package
+    // a package stores its files flat as `<hash>_<name>`: the same file name in an opened package, but only when
+    // exactly one file matches (two packages with a "wood.png" could be anything: leave the path as it was)
     if name.is_empty() {
         return None;
     }
     let want = format!("_{}", name.to_ascii_lowercase());
     let bare = name.to_ascii_lowercase();
+    let mut found: Option<PathBuf> = None;
     let rd = std::fs::read_dir(&packages).ok()?;
     for pkg in rd.flatten() {
         for sub in ["assets/textures", "assets/models", "assets"] {
@@ -734,12 +737,21 @@ pub fn relocate(p: &str, map_dir: Option<&Path>) -> Option<String> {
             for f in files.flatten() {
                 let n = f.file_name().to_string_lossy().to_ascii_lowercase();
                 if (n.ends_with(&want) || n == bare) && f.path().is_file() {
-                    return Some(f.path().to_string_lossy().to_string());
+                    if found.as_ref().is_some_and(|g| g != &f.path()) {
+                        return None;
+                    }
+                    found = Some(f.path());
                 }
             }
         }
     }
-    None
+    found.map(|f| f.to_string_lossy().to_string())
+}
+
+/// A full path on Windows (`C:\...`, `\\server\...`) or elsewhere (`/...`), whichever PC saved it.
+fn is_absolute_anywhere(p: &str) -> bool {
+    let b = p.as_bytes();
+    p.starts_with('/') || p.starts_with('\\') || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
 }
 
 #[cfg(test)]
@@ -758,5 +770,12 @@ mod relocate_tests {
         assert_eq!(relocate(&found, Some(&dir)), None, "an existing path is left alone");
         assert_eq!(relocate("", Some(&dir)), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A relative path is never swapped for some package's file of the same name.
+    #[test]
+    fn relative_paths_are_left_alone() {
+        assert_eq!(relocate("bricks.png", None), None);
+        assert_eq!(relocate("content/materials/missing.png", None), None);
     }
 }

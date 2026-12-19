@@ -1,12 +1,6 @@
 # Changelog
 
-## Unreleased
-
-## Unreleased
-
-### Editing
-- **Union / Subtract / Intersect buttons** at the right end of the top toolbar (they light up
-  once two or more objects are selected; the first selected is the one that changes).
+## 1.2.3
 
 ### Controls
 - **Roblox Studio-style controls** are the new default: WASD / Q E fly the 3D camera whenever
@@ -17,11 +11,20 @@
 - **Settings > Controls & shortcuts:** switch back to the **Classic Anvil** keys, or change any
   key (conflicts are flagged). Menus, tooltips and the F1 sheet show the keys you use.
 
-## 1.2.2
+### Editing
+- **Union / Subtract / Intersect buttons** at the right end of the top toolbar (they light up
+  once two or more objects are selected; the first selected is the one that changes).
 
-### Changes
-- **Footlong packs can be up to 2 GB** (was 150 MB) for levels, guns and items.
-  FootlongMods 1.4.10 or newer is needed on the headset to load packs over 150 MB.
+### Wearables
+- **Wearable Maker** (File > Wearable Maker): make hats, helmets, glasses, masks and
+  backpacks from a game wearable, shown on a see-through sosig body at the spot the game
+  wears it, and export them as .mustard packs. FootlongMods 1.4.12 or newer wears them.
+
+### Mesh editing
+- **Everything is editable with the mesh tools:** Tab (or *Edit as mesh* in the Inspector)
+  turns an imported model or a decal into an editable mesh that looks exactly the same:
+  every face keeps the model's picture and UVs, shared corners are welded and flat triangle
+  pairs become quads. The Faces tool and the Knife take models and decals too.
 
 ### Importing
 - **FBX models** can be added like any other model (Add models, Gun Maker, Item Maker), with
@@ -46,32 +49,6 @@
 - **Import map model** reads the file in the background while the options show, and builds
   the props' meshes in the background after Import (also when opening a map that uses them).
 
-### Free PBR materials plugin
-- New bundled panel plugin: search Poly Haven or ambientCG and download CC0 materials (1K/2K)
-  straight into the map's textures, with normal, roughness and metalness maps.
-- Plugins can call `import_texture(name, color, normal, roughness, metalness)`.
-
-## 1.2.1
-
-### Fixes
-- **Maps keep their textures when files move.** A map saved by an Anvil run from somewhere
-  else (straight out of a .zip / .rar, another PC, or a moved folder) pointed every texture
-  and prop at a folder that no longer existed, and exports silently left them out. Opening a
-  map now finds them again in this Anvil's folders, next to the map, or in an opened
-  package (.anvilpak) by file name.
-
-### Mesh editing
-- **Everything is editable with the mesh tools:** Tab (or *Edit as mesh* in the Inspector)
-  turns an imported model or a decal into an editable mesh that looks exactly the same:
-  every face keeps the model's picture and UVs, shared corners are welded and flat triangle
-  pairs become quads. The Faces tool and the Knife take models and decals too.
-
-### Terrain
-- New **Terrain** tool: make a terrain, sculpt it (raise, lower, smooth, flatten, random
-  hills) and paint up to four texture layers that blend per pixel in the 3D view.
-- Terrains save, sync in Team Create, export (main layer per triangle) and convert to
-  editable meshes.
-
 ### Smooth shading
 - **Shading** in the Inspector: Flat, Auto (smooth below an angle, 60° by default) or Smooth,
   for any object. The 3D view now draws smooth shading (spheres, cylinders and imported
@@ -81,6 +58,32 @@
 ### Modeling tools (mesh edit mode)
 - **Inset** faces, **Loop cut** across a strip of quads, **Subdivide** and **Smooth subdivide**
   (Catmull-Clark). Meshes stay watertight and per-face textures follow their faces.
+
+### Free PBR materials plugin
+- New bundled panel plugin: search Poly Haven or ambientCG and download CC0 materials (1K/2K)
+  straight into the map's textures, with normal, roughness and metalness maps.
+- Plugins can call `import_texture(name, color, normal, roughness, metalness)`.
+
+### Terrain
+- New **Terrain** tool: make a terrain, sculpt it (raise, lower, smooth, flatten, random
+  hills) and paint up to four texture layers that blend per pixel in the 3D view.
+- Terrains save, sync in Team Create, export (main layer per triangle) and convert to
+  editable meshes.
+
+## 1.2.2
+
+### Changes
+- **Footlong packs can be up to 2 GB** (was 150 MB) for levels, guns and items.
+  FootlongMods 1.4.10 or newer is needed on the headset to load packs over 150 MB.
+
+## 1.2.1
+
+### Fixes
+- **Maps keep their textures when files move.** A map saved by an Anvil run from somewhere
+  else (straight out of a .zip / .rar, another PC, or a moved folder) pointed every texture
+  and prop at a folder that no longer existed, and exports silently left them out. Opening a
+  map now finds them again in this Anvil's folders, next to the map, or in an opened
+  package (.anvilpak) by file name.
 
 ## 1.2.0
 
