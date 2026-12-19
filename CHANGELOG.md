@@ -32,6 +32,12 @@
   map now finds them again in this Anvil's folders, next to the map, or in an opened
   package (.anvilpak) by file name.
 
+### Mesh editing
+- **Everything is editable with the mesh tools:** Tab (or *Edit as mesh* in the Inspector)
+  turns an imported model or a decal into an editable mesh that looks exactly the same:
+  every face keeps the model's picture and UVs, shared corners are welded and flat triangle
+  pairs become quads. The Faces tool and the Knife take models and decals too.
+
 ## 1.2.0
 
 ### Importing

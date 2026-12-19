@@ -6396,5 +6396,167 @@ mod controls {
         app.keymap = app.settings.keymap();
         press(&ctx, &mut app, egui::Key::W, egui::Modifiers::NONE);
         assert_eq!(app.gizmo_mode, 0, "Classic: W = move handles");
+
+mod mesh_everything {
+    use super::*;
+    use crate::mesh_convert::{skin_model, triangle_map};
+    use glam::Vec2;
+
+    /// Every textured corner as (world position, uv, picture), rounded.
+    fn corners(map: &Map, o: &Object, models: &mut ModelCache) -> Vec<((i64, i64, i64), (i64, i64), String)> {
+        let wm = crate::mesh::world_mesh(o, &map.textures, models);
+        let mut out = Vec::new();
+        for (ti, t) in wm.mesh.tris.iter().enumerate() {
+            let slot = wm.tri_tex.get(ti).copied().unwrap_or(crate::mesh::NO_TEX);
+            if slot == crate::mesh::NO_TEX {
+                continue;
+            }
+            let img = wm.texs[slot as usize].image.clone();
+            for k in 0..3 {
+                let p = wm.pos[t[k] as usize];
+                let uv = wm.tri_uv[ti][k];
+                let r = |x: f32| (x * 1000.0).round() as i64;
+                out.push(((r(p.x), r(p.y), r(p.z)), (r(uv.x), r(uv.y)), img.clone()));
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// A triangle's planar mapping gives back exactly the UVs it was made from.
+    #[test]
+    fn triangle_map_is_exact() {
+        let p = [Vec3::new(0.3, -1.0, 2.0), Vec3::new(4.0, 0.5, 1.0), Vec3::new(-1.0, 3.0, 0.2)];
+        let t = [Vec2::new(0.1, 0.9), Vec2::new(2.5, 0.3), Vec2::new(-0.4, -1.7)];
+        let m = triangle_map(p, t).unwrap();
+        for k in 0..3 {
+            assert!((m.at(p[k]) - t[k]).length() < 1e-4, "{k}: {:?} vs {:?}", m.at(p[k]), t[k]);
+        }
+        assert!(triangle_map([Vec3::ZERO, Vec3::X, Vec3::X * 2.0], t).is_none(), "a flat line has no mapping");
+    }
+
+    /// A textured quad stored as two loose triangles welds into one quad face.
+    #[test]
+    fn loose_triangles_weld_into_quads() {
+        let mut m = crate::mesh::TriMesh::default();
+        let (a, b, c, d) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        m.pos = vec![a, b, c, a, c, d];
+        m.uv = vec![Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 0.0)];
+        m.tris = vec![[0, 1, 2], [3, 4, 5]];
+        m.tri_mat = vec![0, 0];
+        m.materials = vec!["pic.png".into()];
+        let s = skin_model(&m, Vec3::ONE);
+        assert_eq!(s.verts.len(), 4);
+        assert_eq!(s.faces.len(), 1, "{:?}", s.faces);
+        assert_eq!(s.faces[0].len(), 4);
+        assert_eq!(s.face_mat, vec![Some(0)]);
+        let map = s.face_map[0].unwrap();
+        assert!((map.at(d) - Vec2::new(0.0, 0.0)).length() < 1e-4);
+        // different pictures on the two halves stay two faces
+        m.tri_mat = vec![0, 1];
+        m.materials.push("other.png".into());
+        assert_eq!(skin_model(&m, Vec3::ONE).faces.len(), 2);
+    }
+
+    /// Tab on a textured, scaled, turned model: it becomes an editable mesh
+    /// that looks exactly the same (every corner keeps its picture and UV).
+    #[test]
+    fn models_become_editable_meshes_with_their_textures() {
+        let dir = out_dir("mesh_everything_model");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 30, 30, 255])).save(dir.join("red.png")).unwrap();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([30, 30, 200, 255])).save(dir.join("blue.png")).unwrap();
+        std::fs::write(dir.join("box.mtl"), "newmtl red\nKd 1 1 1\nmap_Kd red.png\nnewmtl blue\nKd 1 1 1\nmap_Kd blue.png\n").unwrap();
+        // a cube: every side has its own UVs (seams), the top is blue
+        let mut obj = String::from("mtllib box.mtl\n");
+        for z in [0, 1] {
+            for y in [0, 1] {
+                for x in [0, 1] {
+                    obj += &format!("v {x} {y} {z}\n");
+                }
+            }
+        }
+        obj += "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt 0.25 0.5\nvt 0.75 0.5\nvt 0.75 1\nvt 0.25 1\n";
+        let sides = [[1, 3, 7, 5], [2, 4, 8, 6], [3, 4, 8, 7], [1, 2, 6, 5], [1, 2, 4, 3], [5, 6, 8, 7]];
+        let sides: Vec<[usize; 4]> = sides.to_vec();
+        for (i, f) in sides.iter().enumerate() {
+            let (mat, vt) = if i == 2 { ("blue", 5) } else { ("red", 1) };
+            obj += &format!("usemtl {mat}\n");
+            obj += &format!("f {}/{} {}/{} {}/{}\n", f[0], vt, f[1], vt + 1, f[2], vt + 2);
+            obj += &format!("f {}/{} {}/{} {}/{}\n", f[0], vt, f[2], vt + 2, f[3], vt + 3);
+        }
+        std::fs::write(dir.join("box.obj"), obj).unwrap();
+        let ctx = eframe::egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        let mut o = Object::new(
+            Kind::Prop { model: dir.join("box.obj").to_string_lossy().to_string(), scale: Vec3::new(2.0, 1.0, 3.0), roblox_mesh_id: String::new() },
+            Vec3::new(5.0, 1.0, -2.0),
+            [255; 3],
+            Material::Plastic,
+        );
+        o.rot = Vec3::new(0.0, 30.0, 10.0);
+        let id = app.map.add(o);
+        let before = corners(&app.map, app.map.get(id).unwrap(), &mut app.models);
+        assert!(before.len() >= 12, "the model is textured: {}", before.len());
+        app.selection = vec![id];
+        app.toggle_edit();
+        assert!(app.edit.is_some(), "{}", app.status);
+        let after_obj = app.map.get(id).unwrap().clone();
+        let Kind::Mesh { verts, faces } = &after_obj.kind else { panic!("not a mesh: {:?}", after_obj.kind) };
+        assert_eq!(verts.len(), 8, "the cube's corners are shared (welded)");
+        assert_eq!(faces.len(), 6, "each side is one quad again");
+        let after = corners(&app.map, &after_obj, &mut app.models);
+        assert_eq!(before, after, "same pictures and UVs at the same places");
+        // undo brings the model back
+        app.edit = None;
+        app.undo();
+        assert!(matches!(app.map.get(id).unwrap().kind, Kind::Prop { .. }));
+    }
+
+    /// A decal becomes a one-face mesh with its picture spanning it once.
+    #[test]
+    fn decals_become_editable_meshes() {
+        let dir = out_dir("mesh_everything_decal");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 200, 10, 128])).save(dir.join("sticker.png")).unwrap();
+        let ctx = eframe::egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        let mut t = TextureDef::new("sticker".into(), dir.join("sticker.png").to_string_lossy().to_string());
+        t.scale = Vec2::new(4.0, 4.0);
+        t.offset = Vec2::new(0.5, 0.25);
+        let tex = app.map.add_texture(t);
+        let mut o = Object::new(Kind::Decal { size: Vec2::new(3.0, 2.0) }, Vec3::new(1.0, 4.0, 0.03), [255; 3], Material::SmoothPlastic);
+        o.texture = Some(tex);
+        o.rot = Vec3::new(0.0, 90.0, 0.0);
+        let id = app.map.add(o);
+        let before = corners(&app.map, app.map.get(id).unwrap(), &mut app.models);
+        app.selection = vec![id];
+        assert!(app.convert_to_mesh(id), "{}", app.status);
+        let after_obj = app.map.get(id).unwrap().clone();
+        assert!(matches!(&after_obj.kind, Kind::Mesh { faces, .. } if faces.len() == 1));
+        let after = corners(&app.map, &after_obj, &mut app.models);
+        let strip = |v: Vec<((i64, i64, i64), (i64, i64), String)>| v.into_iter().map(|(p, uv, _)| (p, uv)).collect::<Vec<_>>();
+        assert_eq!(strip(before), strip(after.clone()), "same UVs at the same places");
+        assert!(after.iter().all(|c| c.2.ends_with("sticker.png")));
+        let ft = after_obj.face_tex[0].as_ref().unwrap();
+        let used = app.map.textures.iter().find(|t| Some(t.id) == ft.texture).unwrap();
+        assert_eq!(used.alpha, 2, "see-through like the decal was");
+    }
+
+    /// The Faces tool and the knife take models and decals too.
+    #[test]
+    fn faces_tool_and_knife_take_decals() {
+        let ctx = eframe::egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        let id = app.map.add(Object::new(Kind::Decal { size: Vec2::new(4.0, 4.0) }, Vec3::ZERO, [255; 3], Material::SmoothPlastic));
+        assert_eq!(app.face_on_converted(id, Vec3::new(1.0, 1.0, 0.0)), Some(0));
+        assert!(matches!(app.map.get(id).unwrap().kind, Kind::Mesh { .. }));
+
+        let id2 = app.map.add(Object::new(Kind::Decal { size: Vec2::new(4.0, 4.0) }, Vec3::new(10.0, 0.0, 0.0), [255; 3], Material::SmoothPlastic));
+        let o = app.map.get(id2).unwrap().clone();
+        let mut m = app.map.clone();
+        let c = app.editable_version(&o).unwrap();
+        *m.get_mut(id2).unwrap() = c;
+        let (count, _) = crate::knife::knife_cut(&mut m, Vec3::new(10.0, 0.0, 0.0), Vec3::X, &[id2], true);
+        assert_eq!(count, 1, "the converted decal cuts in two");
     }
 }

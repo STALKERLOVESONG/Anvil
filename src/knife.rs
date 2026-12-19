@@ -216,7 +216,7 @@ impl AnvilApp {
         }
         scene
             .iter()
-            .filter(|w| matches!(self.map.get(w.id).map(|o| &o.kind), Some(Kind::Brush { .. } | Kind::Mesh { .. })))
+            .filter(|w| matches!(self.map.get(w.id).map(|o| &o.kind), Some(Kind::Brush { .. } | Kind::Mesh { .. } | Kind::Prop { .. } | Kind::Decal { .. })))
             .filter(|w| {
                 let (mn, mx) = (w.min, w.max);
                 let corners = (0..8).map(|i| Vec3::new(if i & 1 != 0 { mx.x } else { mn.x }, if i & 2 != 0 { mx.y } else { mn.y }, if i & 4 != 0 { mx.z } else { mn.z }));
@@ -233,8 +233,21 @@ impl AnvilApp {
             self.status = "Knife: the line doesn't cross any wall or mesh".into();
             return;
         }
+        // models and decals are cut as editable meshes (their textures kept)
+        let before = self.map.clone();
+        for id in &targets {
+            let Some(o) = self.map.get(*id).cloned() else { continue };
+            if matches!(o.kind, Kind::Prop { .. } | Kind::Decal { .. }) {
+                if let Ok(c) = self.editable_version(&o) {
+                    if let Some(x) = self.map.get_mut(*id) {
+                        *x = c;
+                    }
+                }
+            }
+        }
         let mut map = self.map.clone();
         let (count, ids) = knife_cut(&mut map, p, n, &targets, self.settings.knife_split);
+        self.map = before;
         if count == 0 {
             self.status = "Knife: the line doesn't cut through the selected objects".into();
             return;

@@ -122,7 +122,7 @@ impl Tool {
             Tool::Decal => "Click a wall or floor to stick a decal on it. Pick its image in the Textures window.",
             Tool::Light => "Click to place a point light.",
             Tool::Spawn => "Click to place a spawn point (playtest starts here).",
-            Tool::Face => "Click faces of walls, floors or meshes (Shift/Ctrl+click adds), then give just those faces a texture in the Inspector.",
+            Tool::Face => "Click faces of walls, floors, meshes, models or decals (Shift/Ctrl+click adds), then give just those faces a texture in the Inspector. Models and decals turn into editable meshes, textures kept.",
             Tool::Prompt => "Click to place a Roblox ProximityPrompt (\"Press E to …\"). Set its text, key, hold time and range in the Inspector.",
             Tool::Teleport => "Click to place a teleport pad, then click where it sends players. Two-way makes a pad back. Exports to Roblox with a working Script.",
             Tool::Stairs => "Click where the stairs start (bottom), then where they end (top: a floor above, the top of a wall or platform). Options and prefabs below.",
@@ -791,7 +791,7 @@ impl AnvilApp {
         self.dirty = true;
     }
 
-    fn undo(&mut self) {
+    pub(crate) fn undo(&mut self) {
         if let Some(m) = self.undo.pop() {
             self.redo.push(std::mem::replace(&mut self.map, m));
             self.prune_selection();
@@ -2897,6 +2897,9 @@ impl AnvilApp {
                     Kind::Mesh { .. } => {
                         edit_mesh = ui.button("Edit mesh (Tab)").clicked();
                     }
+                    Kind::Prop { .. } | Kind::Decal { .. } => {
+                        edit_mesh = ui.button("Edit as mesh (Tab)").on_hover_text("Turns it into an editable mesh with the same textures, then edits its vertices / faces").clicked();
+                    }
                     _ => {}
                 }
             });
@@ -4112,7 +4115,8 @@ impl AnvilApp {
                         }
                     }
                     Tool::Face => {
-                        let hit = pick_ray(scene, o, d).and_then(|h| self.face_at(scene, h.id, h.tri).map(|f| (h.id, f)));
+                        // models and decals become editable meshes on the first face click
+                        let hit = pick_ray(scene, o, d).and_then(|h| self.face_at(scene, h.id, h.tri).or_else(|| self.face_on_converted(h.id, h.point)).map(|f| (h.id, f)));
                         self.click_face(hit, add);
                     }
                     Tool::Text => {
