@@ -61,6 +61,12 @@
   every face keeps the model's picture and UVs, shared corners are welded and flat triangle
   pairs become quads. The Faces tool and the Knife take models and decals too.
 
+### Smooth shading
+- **Shading** in the Inspector: Flat, Auto (smooth below an angle, 60° by default) or Smooth,
+  for any object. The 3D view now draws smooth shading (spheres, cylinders and imported
+  models look round, box edges stay crisp), the same normals the Blender export already used.
+  The Unity export writes them too.
+
 ## 1.2.0
 
 ### Importing

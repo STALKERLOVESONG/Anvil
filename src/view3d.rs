@@ -319,6 +319,8 @@ struct RTri<'a> {
     tsize: Vec2,
     /// World normal, and which point lights can reach this triangle.
     n: Vec3,
+    /// Smooth shading: the world normal at each original corner (blended per pixel).
+    cn: Option<[Vec3; 3]>,
     metallic: bool,
     lmask: u64,
     /// Baked light of the original triangle, and each corner's position in
@@ -437,10 +439,20 @@ impl Band<'_> {
                     }
                     _ => None,
                 };
+                // smooth shading: blend the corner normals (perspective-correct)
+                let smooth = t.cn.and_then(|cn| {
+                    let ww = w0 * t.w[0] + w1 * t.w[1] + w2 * t.w[2];
+                    (ww > 0.0).then(|| {
+                        let b = (t.bw[0] * w0 + t.bw[1] * w1 + t.bw[2] * w2) / ww;
+                        (cn[0] * (1.0 - b.x - b.y) + cn[1] * b.x + cn[2] * b.y).normalize_or(t.n)
+                    })
+                });
+                let pn = smooth.unwrap_or(t.n);
                 let (out, alpha) = match &t.shade {
                     Shade::Flat { fast, base, alpha, sel } => match self.lit {
+                        None if smooth.is_some() => (finish(*base, light(pn, t.metallic), *sel), *alpha),
                         None => (*fast, *alpha),
-                        Some(lc) => (lc.shade(*base, px, py, z, t.n, t.metallic, t.lmask, baked, *sel), *alpha),
+                        Some(lc) => (lc.shade(*base, px, py, z, pn, t.metallic, t.lmask, baked, *sel), *alpha),
                     },
                     Shade::Tex { paint, k, selected, tbn } => {
                         let ww = w0 * t.w[0] + w1 * t.w[1] + w2 * t.w[2];
@@ -477,10 +489,10 @@ impl Band<'_> {
                         });
                         match self.lit {
                             None => {
-                                let kk = bumped.map(|n| light(n, paint.metallic)).unwrap_or(*k);
+                                let kk = bumped.or(smooth).map(|n| light(n, paint.metallic)).unwrap_or(*k);
                                 (finish(col, kk, *selected), alpha)
                             }
-                            Some(lc) => (lc.shade(col, px, py, z, bumped.unwrap_or(t.n), paint.metallic, t.lmask, baked, *selected), alpha),
+                            Some(lc) => (lc.shade(col, px, py, z, bumped.unwrap_or(pn), paint.metallic, t.lmask, baked, *selected), alpha),
                         }
                     }
                 };
@@ -1121,6 +1133,7 @@ fn build_frame<'a>(w: usize, h: usize, cam: &Camera, o: &'a RenderOpts, scene: &
                         grad,
                         tsize,
                         n,
+                        cn: wm.tri_cn.get(ti).copied().flatten(),
                         metallic,
                         lmask,
                         bake: mbake.map(|b| (b, ti as u32)),

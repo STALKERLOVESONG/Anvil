@@ -6889,4 +6889,88 @@ fn shadow_map_of_a_detailed_model() {
     let sm = crate::lighting::ShadowMap::build(&scene, Vec3::Y, Vec3::ZERO, 40.0, 512);
     assert!(sm.light(Vec3::new(0.0, 0.0, 0.0), Vec3::Y, false) < 0.01, "under the roof: shadow");
     assert!(sm.light(Vec3::new(30.0, 0.0, 0.0), Vec3::Y, false) > 0.99, "beside it: sun");
+
+mod smooth_shading {
+    use super::*;
+
+    fn wm(o: &Object) -> crate::mesh::WorldMesh {
+        crate::mesh::world_mesh(o, &[], &mut ModelCache::default())
+    }
+
+    /// Box sides stay flat (no per-pixel cost); spheres and cylinders get
+    /// corner normals; 0° turns them off; the angle decides what's a crease.
+    #[test]
+    fn corner_normals_follow_the_angle() {
+        let cube = Object::brush(Shape::Box, Vec3::splat(4.0), Vec3::ZERO, [200; 3], Material::Plastic);
+        assert_eq!(cube.smooth_angle, crate::map::AUTO_SMOOTH);
+        assert!(wm(&cube).tri_cn.is_empty(), "a box at 60° is all crisp edges");
+        let mut ball = Object::brush(Shape::Sphere, Vec3::splat(4.0), Vec3::new(3.0, 1.0, 0.0), [200; 3], Material::Plastic);
+        let w = wm(&ball);
+        assert_eq!(w.tri_cn.len(), w.mesh.tris.len());
+        assert!(w.tri_cn.iter().flatten().count() > w.mesh.tris.len() / 2);
+        // a smooth corner normal points away from the sphere's middle
+        for (ti, cn) in w.tri_cn.iter().enumerate() {
+            if let Some(cn) = cn {
+                for k in 0..3 {
+                    let p = w.pos[w.mesh.tris[ti][k] as usize];
+                    let out = (p - ball.pos).normalize();
+                    assert!(cn[k].dot(out) > 0.95, "corner normal {:?} vs radial {:?}", cn[k], out);
+                }
+            }
+        }
+        ball.smooth_angle = 0.0;
+        assert!(wm(&ball).tri_cn.is_empty(), "flat");
+        // a cube at 180° is smoothed all over
+        let mut blob = cube.clone();
+        blob.smooth_angle = 180.0;
+        assert!(!wm(&blob).tri_cn.is_empty());
+        // old maps without the field load with the default
+        let mut v = serde_json::to_value(&cube).unwrap();
+        v.as_object_mut().unwrap().remove("smooth_angle");
+        let back: Object = serde_json::from_value(v).unwrap();
+        assert_eq!(back.smooth_angle, crate::map::AUTO_SMOOTH);
+    }
+
+    /// Smooth and flat spheres both draw, and they don't look the same.
+    #[test]
+    fn smooth_sphere_renders_differently() {
+        use crate::view3d::{Camera, RenderOpts, Renderer};
+        let shot = |angle: f32| {
+            let mut map = Map::default();
+            let mut b = Object::brush(Shape::Sphere, Vec3::splat(6.0), Vec3::ZERO, [200, 120, 80], Material::Plastic);
+            b.smooth_angle = angle;
+            map.add(b);
+            let scene = crate::mesh::build_scene(&map, &mut ModelCache::default());
+            let ctx = eframe::egui::Context::default();
+            let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(200.0, 200.0));
+            let cam = Camera::looking_at(Vec3::new(0.0, 4.0, 12.0), Vec3::ZERO);
+            let opts = RenderOpts { fov: 60.0, grid: 1.0, plane_y: -10.0, show_grid: false, outlines: false, bg: [0, 0, 0], scale: 1.0, filter: true, lighting: Default::default() };
+            let mut r = Renderer::default();
+            let mut tc = crate::texture::TexCache::default();
+            r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+            r.pixels().2.to_vec()
+        };
+        let (flat, smooth) = (shot(0.0), shot(180.0));
+        let drawn = |px: &[u8]| px.chunks_exact(4).filter(|p| p[0] > 0 || p[1] > 0 || p[2] > 0).count();
+        assert!(drawn(&flat) > 2000 && drawn(&smooth) > 2000);
+        let diff = flat.chunks_exact(4).zip(smooth.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).count();
+        assert!(diff > 500, "smooth shading changed only {diff} pixels");
+        // flat shading has few distinct shades (one per facet); smooth has many more
+        let shades = |px: &[u8]| px.chunks_exact(4).map(|p| (p[0], p[1], p[2])).collect::<std::collections::HashSet<_>>().len();
+        assert!(shades(&smooth) > shades(&flat), "{} vs {}", shades(&smooth), shades(&flat));
+    }
+
+    /// The Unity OBJ gets one normal per corner, smooth where the object is.
+    #[test]
+    fn unity_obj_has_corner_normals() {
+        let mut map = Map::default();
+        map.add(Object::brush(Shape::Cylinder, Vec3::new(4.0, 6.0, 4.0), Vec3::ZERO, [200; 3], Material::Plastic));
+        let dir = out_dir("smooth_unity");
+        crate::export_unity::export(&map, &mut ModelCache::default(), &Settings::default(), &dir.join("smooth.obj")).unwrap();
+        let text = std::fs::read_to_string(dir.join("smooth.obj")).unwrap();
+        let normals: std::collections::HashSet<String> = text.lines().filter(|l| l.starts_with("vn ")).map(|l| l.to_string()).collect();
+        let faces = text.lines().filter(|l| l.starts_with("f ")).count();
+        // a flat cylinder side has one normal per side; smooth corners point many ways
+        assert!(normals.len() > faces / 2, "{} distinct normals for {faces} triangles", normals.len());
+    }
 }

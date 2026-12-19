@@ -398,6 +398,17 @@ pub struct Object {
     pub face_tex: Vec<Option<FaceTex>>,
     #[serde(default)]
     pub text: Option<TextSpec>,
+    /// Smooth shading: faces meeting at less than this angle (degrees) are
+    /// shaded as one smooth surface. 0 = flat, 180 = all smooth.
+    #[serde(default = "auto_smooth")]
+    pub smooth_angle: f32,
+}
+
+/// The default smoothing angle (what Blender's "auto smooth" starts at too).
+pub const AUTO_SMOOTH: f32 = 60.0;
+
+fn auto_smooth() -> f32 {
+    AUTO_SMOOTH
 }
 
 impl Object {
@@ -419,6 +430,7 @@ impl Object {
             tex_params: TexParams::default(),
             face_tex: Vec::new(),
             text: None,
+            smooth_angle: AUTO_SMOOTH,
         }
     }
 

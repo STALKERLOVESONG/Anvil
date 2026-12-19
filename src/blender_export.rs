@@ -193,7 +193,7 @@ impl Doc {
             }
         }
         let decal = matches!(o.kind, Kind::Decal { .. });
-        let smooth = smooth_normals(&wm.mesh.tris, &wm.pos);
+        let smooth = crate::mesh::smooth_normals(&wm.mesh.tris, &wm.pos, o.smooth_angle);
         let mut prims = Vec::new();
         for (slot, tris) in groups {
             let (mut pos, mut nrm, mut uvs, mut uv2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -267,47 +267,6 @@ impl Doc {
         self.meshes.push(json!({ "name": o.name, "primitives": prims }));
         Some(self.meshes.len() - 1)
     }
-}
-
-/// Per-triangle corner normals (world space): faces meeting at under 60 degrees
-/// are smoothed together, sharper edges stay hard. Corners are matched by
-/// position, so seams in the UVs don't show as creases.
-pub(crate) fn smooth_normals(tris: &[[u32; 3]], pos: &[Vec3]) -> Vec<[Vec3; 3]> {
-    let cos_limit = 60f32.to_radians().cos();
-    let key = |p: Vec3| ((p.x * 2000.0).round() as i64, (p.y * 2000.0).round() as i64, (p.z * 2000.0).round() as i64);
-    let mut face_n = Vec::with_capacity(tris.len());
-    let mut at: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
-    for (ti, t) in tris.iter().enumerate() {
-        let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
-        face_n.push((b - a).cross(c - a)); // area-weighted
-        for &v in t {
-            at.entry(key(pos[v as usize])).or_default().push(ti);
-        }
-    }
-    tris.iter()
-        .enumerate()
-        .map(|(ti, t)| {
-            let own = face_n[ti].normalize_or_zero();
-            let corner = |v: u32| {
-                let mut sum = Vec3::ZERO;
-                if let Some(list) = at.get(&key(pos[v as usize])) {
-                    for &oj in list {
-                        let n = face_n[oj];
-                        if n.normalize_or_zero().dot(own) >= cos_limit {
-                            sum += n;
-                        }
-                    }
-                }
-                let s = sum.normalize_or_zero();
-                if s == Vec3::ZERO {
-                    own
-                } else {
-                    s
-                }
-            };
-            [corner(t[0]), corner(t[1]), corner(t[2])]
-        })
-        .collect()
 }
 
 /// Anvil's grayscale roughness + metalness pictures as one glTF metal/rough

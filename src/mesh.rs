@@ -676,6 +676,9 @@ pub struct WorldMesh {
     pub tri_uv: Vec<[Vec2; 3]>,
     /// Per-triangle world tangent / up / normal (normal-mapped objects only).
     pub tri_tbn: Vec<Mat3>,
+    /// Smooth shading: per-triangle world corner normals (None = a flat
+    /// triangle); empty when the whole object is flat.
+    pub tri_cn: Vec<Option<[Vec3; 3]>>,
     pub decal: bool,
     pub solid: bool,
     /// Throws a sun shadow (not lights, decals or spawn pads).
@@ -840,6 +843,7 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
         _ => Arc::new(local_lods(&mesh)),
     };
     let lod_scale = obj.scale().abs().max_element();
+    let tri_cn = if decal || obj.smooth_angle <= 0.0 { Vec::new() } else { corner_normals(&mesh.tris, &pos, obj.smooth_angle) };
     WorldMesh {
         id: obj.id,
         mesh,
@@ -852,11 +856,80 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
         tri_tex,
         tri_uv,
         tri_tbn,
+        tri_cn,
         decal,
         solid,
         cast_shadow: !matches!(obj.kind, Kind::Light { .. } | Kind::Decal { .. } | Kind::Spawn { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }),
         lods,
         lod_scale,
+    }
+}
+
+/// Per-triangle corner normals: faces meeting at under `angle` degrees are
+/// smoothed together, sharper edges stay hard (0 = all flat, 180 = all
+/// smooth). Corners are matched by position, so seams in the UVs don't show
+/// as creases.
+pub fn smooth_normals(tris: &[[u32; 3]], pos: &[Vec3], angle: f32) -> Vec<[Vec3; 3]> {
+    if angle <= 0.0 {
+        return tris.iter().map(|t| [(pos[t[1] as usize] - pos[t[0] as usize]).cross(pos[t[2] as usize] - pos[t[0] as usize]).normalize_or_zero(); 3]).collect();
+    }
+    let cos_limit = if angle >= 180.0 { -1.0001 } else { angle.to_radians().cos() };
+    let key = |p: Vec3| ((p.x * 2000.0).round() as i64, (p.y * 2000.0).round() as i64, (p.z * 2000.0).round() as i64);
+    let mut face_n = Vec::with_capacity(tris.len());
+    let mut at: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    for (ti, t) in tris.iter().enumerate() {
+        let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+        face_n.push((b - a).cross(c - a)); // area-weighted
+        for &v in t {
+            at.entry(key(pos[v as usize])).or_default().push(ti);
+        }
+    }
+    tris.iter()
+        .enumerate()
+        .map(|(ti, t)| {
+            let own = face_n[ti].normalize_or_zero();
+            let corner = |v: u32| {
+                let mut sum = Vec3::ZERO;
+                if let Some(list) = at.get(&key(pos[v as usize])) {
+                    for &oj in list {
+                        let n = face_n[oj];
+                        if n.normalize_or_zero().dot(own) >= cos_limit {
+                            sum += n;
+                        }
+                    }
+                }
+                let s = sum.normalize_or_zero();
+                if s == Vec3::ZERO {
+                    own
+                } else {
+                    s
+                }
+            };
+            [corner(t[0]), corner(t[1]), corner(t[2])]
+        })
+        .collect()
+}
+
+/// `smooth_normals` for drawing: None where a triangle comes out flat anyway
+/// (box sides, walls), so only curved parts pay for smooth shading.
+pub fn corner_normals(tris: &[[u32; 3]], pos: &[Vec3], angle: f32) -> Vec<Option<[Vec3; 3]>> {
+    let cn = smooth_normals(tris, pos, angle);
+    let out: Vec<Option<[Vec3; 3]>> = tris
+        .iter()
+        .zip(cn)
+        .map(|(t, c)| {
+            let n = (pos[t[1] as usize] - pos[t[0] as usize]).cross(pos[t[2] as usize] - pos[t[0] as usize]).normalize_or_zero();
+            if c.iter().all(|x| x.dot(n) > 0.99999) {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect();
+    if out.iter().all(|c| c.is_none()) {
+        Vec::new()
+    } else {
+        out
     }
 }
 
