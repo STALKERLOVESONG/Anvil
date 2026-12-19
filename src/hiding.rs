@@ -141,24 +141,24 @@ impl AnvilApp {
         }
         let has = !self.selection.is_empty();
         ui.label(egui::RichText::new(format!("{} selected", self.selection.len())).weak());
-        if ui.add_enabled(has, egui::Button::new("Hide").shortcut_text("H")).clicked() {
+        if ui.add_enabled(has, egui::Button::new("Hide").shortcut_text(self.keymap.text(crate::keymap::Action::Hide))).clicked() {
             ui.close_menu();
             self.hide_selection();
         }
-        if ui.add_enabled(has, egui::Button::new("Hide everything else").shortcut_text("Shift+H")).clicked() {
+        if ui.add_enabled(has, egui::Button::new("Hide everything else").shortcut_text(self.keymap.text(crate::keymap::Action::HideOthers))).clicked() {
             ui.close_menu();
             self.hide_unselected();
         }
-        if ui.add(egui::Button::new("Unhide all").shortcut_text("U")).clicked() {
+        if ui.add(egui::Button::new("Unhide all").shortcut_text(self.keymap.text(crate::keymap::Action::UnhideAll))).clicked() {
             ui.close_menu();
             self.unhide_all();
         }
         ui.separator();
-        if ui.add_enabled(has, egui::Button::new("Focus").shortcut_text("F")).clicked() {
+        if ui.add_enabled(has, egui::Button::new("Focus").shortcut_text(self.keymap.text(crate::keymap::Action::Focus))).clicked() {
             ui.close_menu();
             self.focus();
         }
-        if ui.add_enabled(has, egui::Button::new("Duplicate").shortcut_text("Ctrl+D")).clicked() {
+        if ui.add_enabled(has, egui::Button::new("Duplicate").shortcut_text(self.keymap.text(crate::keymap::Action::Duplicate))).clicked() {
             ui.close_menu();
             self.push_undo();
             self.duplicate(glam::Vec3::ZERO);
@@ -172,7 +172,7 @@ impl AnvilApp {
                 }
             }
         }
-        if ui.add_enabled(has, egui::Button::new("Delete").shortcut_text("Del")).clicked() {
+        if ui.add_enabled(has, egui::Button::new("Delete").shortcut_text(self.keymap.text(crate::keymap::Action::Delete))).clicked() {
             ui.close_menu();
             self.delete_selection();
         }

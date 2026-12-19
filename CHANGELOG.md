@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Controls
+- **Roblox Studio-style controls** are the new default: WASD / Q E fly the 3D camera whenever
+  the mouse is over it (Shift = slower), scroll zooms toward the cursor, `,` / `.` orbit the
+  focused selection, Ctrl+1-4 select / move / scale / rotate, Ctrl+L local axes, Ctrl+U
+  ungroup, Ctrl+Shift+G / N / I union / subtract / intersect, Ctrl+R / Ctrl+T turn / tilt 90°,
+  Alt+A anchor. In the Objects list Ctrl+click adds one and Shift+click selects a range.
+- **Settings > Controls & shortcuts:** switch back to the **Classic Anvil** keys, or change any
+  key (conflicts are flagged). Menus, tooltips and the F1 sheet show the keys you use.
+
 ## 1.2.2
 
 ### Changes

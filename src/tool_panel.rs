@@ -79,7 +79,16 @@ impl AnvilApp {
                 Tool::Stairs => self.stairs_panel(ui),
                 Tool::Select => {
                     // grid, snap and collisions are on the toolbar
-                    ui.label(RichText::new("W / E / R: move, rotate, scale handles. X: local / global. The small squares move in one plane.").small().weak());
+                    use crate::keymap::Action as A;
+                    let k = |a: A| self.keymap.text(a);
+                    let text = format!(
+                        "{} / {} / {}: move, rotate, scale handles. {}: local / global. The small squares move in one plane.",
+                        k(A::GizmoMove),
+                        k(A::GizmoRotate),
+                        k(A::GizmoScale),
+                        k(A::GizmoSpace)
+                    );
+                    ui.label(RichText::new(text).small().weak());
                 }
                 _ => {}
             }

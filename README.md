@@ -77,7 +77,7 @@ out and can update itself.
   and Help windows.
 - **Toolbar:**
   - **▶ Playtest** (F5).
-  - Collisions, and Move / Rotate / Scale (W / E / R) with Local / Global (X).
+  - Collisions, and Move / Rotate / Scale (Ctrl+2 / Ctrl+4 / Ctrl+3) with Local / Global (Ctrl+L).
   - The grid (− / +, or `[` `]`) with Snap, and the work plane height.
   - **4 views / 1 view.** Ctrl+Space maximizes the view under the mouse.
 - **Left panel:**
@@ -88,7 +88,7 @@ out and can update itself.
 - **Views:**
   - 3D, Top, Front and Side.
   - Double-click a view's title strip to maximize it.
-  - In the 3D view, hold the right mouse button to fly.
+  - In the 3D view, WASD / Q E fly and right drag looks around (see [Controls](#controls)).
 - **Right panel:**
   - The **Inspector** on top, and the **Objects** list below. Drag the line between them to
     resize.
@@ -125,6 +125,32 @@ The exe, window and taskbar use the anvil badge (`assets/anvil_logo.png` /
 loaded from Windows' fonts at startup and isn't shipped, because it's a licensed font. On
 PCs without it, the title uses the normal font. Click the logo for About.
 
+## Controls
+
+Anvil's keys follow **Roblox Studio** by default. **Settings > Controls & shortcuts** switches to
+the **Classic Anvil** preset (the keys from 1.2 and earlier) and lets you change any key: click
+it, then press the new key. Conflicts are flagged there. **F1** shows every key of the preset
+you're using.
+
+| | Roblox Studio (default) | Classic Anvil |
+|---|---|---|
+| Fly the 3D camera | WASD / Q E with the mouse over the view (Shift = slower) | Hold right mouse + WASD / Q E (Shift = faster) |
+| Look / pan | Right drag / middle drag | Right drag / middle drag |
+| Scroll | Zoom toward the cursor | Dolly straight ahead |
+| Orbit the focused selection | `,` / `.` (F focuses first) | `,` / `.` while holding right mouse |
+| Select tool / Move / Scale / Rotate | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 | 1 / W / R / E |
+| Local / global axes | Ctrl+L | X |
+| Group / ungroup | Ctrl+G / Ctrl+U | Ctrl+G / Ctrl+Shift+G |
+| Union / subtract / intersect | Ctrl+Shift+G / Ctrl+Shift+N / Ctrl+Shift+I | — / Ctrl+Shift+N / Ctrl+Shift+I |
+| Turn 90° / tilt 90° | Ctrl+R / Ctrl+T | Ctrl+R / Ctrl+T |
+| Anchor / unanchor | Alt+A | Alt+A |
+| UV editor | Alt+U | Ctrl+U |
+| Objects list | Ctrl+click adds one, Shift+click a range | Shift+click adds one, Ctrl+click a range |
+
+Both presets share the rest: 1-0 pick tools, Tab mesh edit, F focus, H / Shift+H / U hide,
+Ctrl+D duplicate, Ctrl+Z / Ctrl+Y undo / redo, `[` `]` grid, F5 playtest, Ctrl+Space
+maximize a view.
+
 ## Tools (keys 1-0)
 
 | Key | Tool | What it does |
@@ -153,7 +179,7 @@ brush, listed in the Inspector, where you can tweak or remove them.
 
 ## Move / rotate / scale
 
-- **Toolbar:** the top bar has **Move (W)**, **Rotate (E)**, **Scale (R)** and **Global/Local (X)**. Local uses the object's own axes for moving, rotating and scaling.
+- **Toolbar:** the top bar has **Move (Ctrl+2)**, **Rotate (Ctrl+4)**, **Scale (Ctrl+3)** and **Global/Local (Ctrl+L)** (Classic preset: W / E / R / X). Local uses the object's own axes for moving, rotating and scaling.
 - **Objects:** the handles come from the Transform Gizmo plugin.
 - **Mesh edit mode:** the same handles appear on the selected vertices or faces.
 - **Snapping:** handles snap to the grid, and rotation snaps to 15°. Hold **Ctrl** to drag freely.
@@ -391,7 +417,7 @@ Viewports > "Always in Anvil's playtest"), so what you preview is what you play.
   - **Re-roll** tries again from where things were before, in the same undo step.
   - Set a seed for the same result each time.
 
-## UV editor (Ctrl+U)
+## UV editor (Alt+U)
 
 Edit → UV editor, or *Open UV editor* under a texture's settings.
 
