@@ -255,6 +255,12 @@ impl Ctx<'_> {
         let s = self.s;
         let mut out = Vec::new();
         match &o.kind {
+            // wedges like any mesh, each square with its main texture
+            Kind::Terrain { .. } => {
+                if let Some(m) = crate::terrain::mesh_object(o) {
+                    return self.object_nodes(&m, cache);
+                }
+            }
             Kind::Brush { shape, size, steps, holes } => match shape {
                 Shape::Box if !holes.is_empty() => {
                     let children: Vec<Node> = box_minus(*size, holes)

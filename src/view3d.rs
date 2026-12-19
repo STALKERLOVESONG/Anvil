@@ -289,6 +289,16 @@ struct Paint {
     mode: u8,
 }
 
+/// One texture layer of a terrain (`Shade::Splat`).
+struct SplatLayer {
+    paint: Arc<Paint>,
+    /// uv = (studs + offset) * inv_scale
+    inv_scale: Vec2,
+    offset: Vec2,
+    /// Texels per stud (for the mip level).
+    texels: f32,
+}
+
 enum Shade {
     /// fast = lit the old way; base = unlit color for per-pixel lighting.
     Flat {
@@ -299,6 +309,15 @@ enum Shade {
     },
     Tex {
         paint: Arc<Paint>,
+        k: f32,
+        selected: bool,
+        tbn: Mat3,
+    },
+    /// Terrain: up to four layers mixed by per-corner weights (0-255).
+    /// `uvw` holds ground positions in studs.
+    Splat {
+        layers: Arc<[Option<SplatLayer>; 4]>,
+        cw: [[u8; 4]; 3],
         k: f32,
         selected: bool,
         tbn: Mat3,
@@ -493,6 +512,67 @@ impl Band<'_> {
                                 (finish(col, kk, *selected), alpha)
                             }
                             Some(lc) => (lc.shade(col, px, py, z, bumped.unwrap_or(pn), paint.metallic, t.lmask, baked, *selected), alpha),
+                        }
+                    }
+                    Shade::Splat { layers, cw, k, selected, tbn } => {
+                        let ww = w0 * t.w[0] + w1 * t.w[1] + w2 * t.w[2];
+                        if ww <= 0.0 {
+                            continue;
+                        }
+                        let iw = 1.0 / ww;
+                        let st = (t.uvw[0] * w0 + t.uvw[1] * w1 + t.uvw[2] * w2) * iw;
+                        // studs per pixel here (each layer turns it into texels)
+                        let g = &t.grad;
+                        let dudx = (g[0] - st.x * g[4]) * iw;
+                        let dudy = (g[1] - st.x * g[5]) * iw;
+                        let dvdx = (g[2] - st.y * g[4]) * iw;
+                        let dvdy = (g[3] - st.y * g[5]) * iw;
+                        let rho2 = (dudx * dudx + dvdx * dvdx).max(dudy * dudy + dvdy * dvdy);
+                        let b = (t.bw[0] * w0 + t.bw[1] * w1 + t.bw[2] * w2) * iw;
+                        let b0 = 1.0 - b.x - b.y;
+                        let (mut col, mut tn, mut tot, mut metal, mut any_n) = ([0.0f32; 3], Vec3::ZERO, 0.0f32, 0.0f32, false);
+                        for (l, ly) in layers.iter().enumerate() {
+                            let wl = (cw[0][l] as f32 * b0 + cw[1][l] as f32 * b.x + cw[2][l] as f32 * b.y) / 255.0;
+                            let Some(ly) = ly else { continue };
+                            if wl < 0.004 {
+                                continue;
+                            }
+                            let uv = (st + ly.offset) * ly.inv_scale;
+                            let lod = crate::texture::mip_level(rho2 * ly.texels * ly.texels) as f32;
+                            let s = ly.paint.tex.sample_lod(uv.x, uv.y, lod, self.bilinear && lod < 1.0);
+                            for ch in 0..3 {
+                                col[ch] += wl * ly.paint.tint[ch] * s[ch] as f32 / 255.0;
+                            }
+                            tn += wl
+                                * match &ly.paint.nrm {
+                                    Some(nm) => {
+                                        any_n = true;
+                                        let s = nm.sample_lod(uv.x, uv.y, lod, self.bilinear && lod < 1.0);
+                                        Vec3::new(s[0] as f32 / 127.5 - 1.0, s[1] as f32 / 127.5 - 1.0, s[2] as f32 / 127.5 - 1.0)
+                                    }
+                                    None => Vec3::Z,
+                                };
+                            if ly.paint.metallic {
+                                metal += wl;
+                            }
+                            tot += wl;
+                        }
+                        if tot <= 0.0 {
+                            continue;
+                        }
+                        let col = col.map(|c| c / tot);
+                        let metallic = metal > tot * 0.5;
+                        let bumped = any_n.then(|| (Mat3::from_cols(tbn.x_axis, tbn.y_axis, pn) * tn.normalize_or(Vec3::Z)).normalize_or(pn));
+                        match self.lit {
+                            None => {
+                                let kk = match bumped {
+                                    Some(n) => light(n, metallic),
+                                    None if smooth.is_some() => light(pn, metallic),
+                                    None => *k,
+                                };
+                                (finish(col, kk, *selected), 1.0)
+                            }
+                            Some(lc) => (lc.shade(col, px, py, z, bumped.unwrap_or(pn), metallic, t.lmask, baked, *selected), 1.0),
                         }
                     }
                 };
@@ -1004,6 +1084,16 @@ fn build_frame<'a>(w: usize, h: usize, cam: &Camera, o: &'a RenderOpts, scene: &
             let sel = selected.contains(&wm.id);
             let vs: Vec<Vec3> = wm.pos.iter().map(|p| cam.to_view(*p, &basis)).collect();
             let has_uv = wm.tri_uv.len() == wm.mesh.tris.len();
+            // a terrain's blended layers (once their pictures have loaded)
+            let splat = wm.splat.as_ref().and_then(|sp| {
+                let layers: [Option<SplatLayer>; 4] = std::array::from_fn(|l| {
+                    let paint = sp.slot[l].and_then(|s| paints.get(s as usize).cloned().flatten())?;
+                    let inv_scale = Vec2::ONE / sp.scale[l];
+                    let texels = (paint.tex.w as f32 * inv_scale.x.abs()).max(paint.tex.h as f32 * inv_scale.y.abs());
+                    Some(SplatLayer { paint, inv_scale, offset: sp.offset[l], texels })
+                });
+                (layers.iter().any(|l| l.is_some()) && sp.st.len() == wm.mesh.tris.len()).then(|| (sp, Arc::new(layers)))
+            });
             // point lights that can reach this object at all
             let obj_lights: u64 = if o.lighting.on {
                 let (c, r) = ((wm.min + wm.max) * 0.5, (wm.max - wm.min).length() * 0.5);
@@ -1053,7 +1143,11 @@ fn build_frame<'a>(w: usize, h: usize, cam: &Camera, o: &'a RenderOpts, scene: &
                 let slot = wm.tri_tex.get(ti).copied().unwrap_or(if wm.texs.is_empty() { NO_TEX } else { 0 });
                 let paint = if has_uv && slot != NO_TEX { paints.get(slot as usize).cloned().flatten() } else { None };
                 let metallic = paint.as_ref().is_some_and(|p| p.metallic);
-                let uv = if paint.is_some() { wm.tri_uv[ti] } else { [Vec2::ZERO; 3] };
+                let uv = match &splat {
+                    Some((sp, _)) => sp.st[ti],
+                    None if paint.is_some() => wm.tri_uv[ti],
+                    None => [Vec2::ZERO; 3],
+                };
                 let mut poly = [(Vec3::ZERO, Vec4::ZERO); 4];
                 let attr = |uv: Vec2, b1: f32, b2: f32| Vec4::new(uv.x, uv.y, b1, b2);
                 let cnt = clip_near([(tri[0], attr(uv[0], 0.0, 0.0)), (tri[1], attr(uv[1], 1.0, 0.0)), (tri[2], attr(uv[2], 0.0, 1.0))], &mut poly);
@@ -1084,7 +1178,10 @@ fn build_frame<'a>(w: usize, h: usize, cam: &Camera, o: &'a RenderOpts, scene: &
                 }
                 let kf = light(n, metallic);
                 let depth = (tri[0].z + tri[1].z + tri[2].z) / 3.0;
-                let tsize = paint.as_ref().map(|p| Vec2::new(p.tex.w as f32, p.tex.h as f32)).unwrap_or(Vec2::ONE);
+                let tsize = match (&splat, &paint) {
+                    (None, Some(p)) => Vec2::new(p.tex.w as f32, p.tex.h as f32),
+                    _ => Vec2::ONE,
+                };
                 for q in 1..cnt - 1 {
                     // gradients of the affine attributes (U*w, V*w in texels, and w)
                     let grad = {
@@ -1104,9 +1201,19 @@ fn build_frame<'a>(w: usize, h: usize, cam: &Camera, o: &'a RenderOpts, scene: &
                             [ux, uy, vx, vy, wx, wy]
                         }
                     };
-                    let shade = match &paint {
-                        Some(p) => Shade::Tex { paint: p.clone(), k: kf, selected: sel, tbn: wm.tri_tbn.get(ti).copied().unwrap_or(Mat3::IDENTITY) },
-                        None => Shade::Flat { fast: finish(base, kf, sel), base, alpha: wm.alpha, sel },
+                    let shade = match (&splat, &paint) {
+                        (Some((sp, layers)), _) => {
+                            let q8 = |i: u32| sp.w.get(i as usize).map(|w| w.map(|x| (x * 255.0).round() as u8)).unwrap_or([255, 0, 0, 0]);
+                            Shade::Splat {
+                                layers: layers.clone(),
+                                cw: [q8(t[0]), q8(t[1]), q8(t[2])],
+                                k: kf,
+                                selected: sel,
+                                tbn: wm.tri_tbn.get(ti).copied().unwrap_or(Mat3::from_cols(Vec3::X, Vec3::NEG_Z, n)),
+                            }
+                        }
+                        (None, Some(p)) => Shade::Tex { paint: p.clone(), k: kf, selected: sel, tbn: wm.tri_tbn.get(ti).copied().unwrap_or(Mat3::IDENTITY) },
+                        (None, None) => Shade::Flat { fast: finish(base, kf, sel), base, alpha: wm.alpha, sel },
                     };
                     let lmask = if obj_lights == 0 {
                         0

@@ -333,6 +333,11 @@ pub enum Kind {
     Prop { model: String, scale: Vec3, roblox_mesh_id: String },
     /// Flat textured plane (local XY, facing +Z).
     Decal { size: Vec2 },
+    /// Ground you sculpt and paint: `cells` x `cells` squares of `cell` studs
+    /// in local XZ, centered on the object. `heights` and `splat` have one
+    /// entry per grid corner ((cells + 1)^2, row by row along +Z): `splat`
+    /// says how much of each of the four `layers` textures shows there.
+    Terrain { cells: u32, cell: f32, heights: Vec<f32>, layers: [Option<u64>; 4], splat: Vec<[u8; 4]> },
     /// Point light.
     Light { range: f32, brightness: f32 },
     /// Player spawn pad.
@@ -471,6 +476,7 @@ impl Object {
             Kind::Mesh { .. } => "Mesh",
             Kind::Prop { .. } => "Prop",
             Kind::Decal { .. } => "Decal",
+            Kind::Terrain { .. } => "Terrain",
             Kind::Light { .. } => "Light",
             Kind::Spawn { .. } => "Spawn",
             Kind::Prompt { .. } => "Prompt",

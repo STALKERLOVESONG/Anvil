@@ -72,6 +72,7 @@ mod source;
 mod stairs;
 mod team;
 mod team_ui;
+mod terrain;
 mod text;
 mod texture;
 mod themes;

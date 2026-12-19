@@ -7265,3 +7265,251 @@ fn plugin_material_joins_the_texture_library() {
     app.undo();
     assert_eq!(app.map.textures.len(), before, "one undo step");
 }
+
+mod terrain {
+    use super::*;
+    use crate::terrain::*;
+
+    fn tex_file(name: &str, rgb: [u8; 3]) -> String {
+        let p = out_dir("terrain").join(name);
+        image::RgbImage::from_pixel(16, 16, image::Rgb(rgb)).save(&p).unwrap();
+        p.to_string_lossy().to_string()
+    }
+
+    /// The grid: (n+1)^2 corners, two upward triangles per square, outline edges only.
+    #[test]
+    fn grid_mesh_faces_up() {
+        let k = new_terrain(4, 2.0, None);
+        let Kind::Terrain { cells, cell, heights, splat, .. } = &k else { panic!() };
+        assert_eq!((heights.len(), splat.len()), (25, 25));
+        let m = terrain_mesh(*cells, *cell, heights);
+        assert_eq!((m.pos.len(), m.tris.len(), m.edges.len()), (25, 32, 16));
+        for t in &m.tris {
+            let [a, b, c] = t.map(|i| m.pos[i as usize]);
+            assert!((b - a).cross(c - a).y > 0.0, "every triangle faces up");
+        }
+        let (mn, mx) = m.bounds();
+        assert_eq!((mn.x, mx.x, mn.z, mx.z), (-4.0, 4.0, -4.0, 4.0), "centered on the object");
+        assert_eq!(new_terrain(9999, 1.0, None).clone(), new_terrain(MAX_CELLS, 1.0, None), "size is capped");
+    }
+
+    /// Each brush mode does what it says, only inside its radius.
+    #[test]
+    fn brushes_sculpt_and_paint() {
+        let mut k = new_terrain(20, 1.0, Some(1));
+        let h = |k: &Kind, x: f32, z: f32| if let Kind::Terrain { cells, cell, heights, .. } = k { height_at(*cells, *cell, heights, x, z).unwrap() } else { 0.0 };
+        let dab = |mode, at: Vec3| Dab { mode, at, radius: 4.0, strength: 1.0, dt: 0.1, level: 0.0 };
+        for _ in 0..10 {
+            assert!(apply(&mut k, &dab(TerrainMode::Raise, Vec3::ZERO)));
+        }
+        let top = h(&k, 0.0, 0.0);
+        assert!(top > 2.0, "raised {top}");
+        assert!(h(&k, 2.0, 0.0) > 0.0 && h(&k, 2.0, 0.0) < top, "soft falloff");
+        assert_eq!(h(&k, 6.0, 0.0), 0.0, "outside the radius: untouched");
+        assert_eq!(h(&k, 0.5, 0.5), h(&k, 0.5, 0.5), "between corners works");
+        // smooth pulls the peak down, flatten levels it to the stroke's height
+        let before = top;
+        for _ in 0..10 {
+            apply(&mut k, &dab(TerrainMode::Smooth, Vec3::ZERO));
+        }
+        assert!(h(&k, 0.0, 0.0) < before);
+        for _ in 0..40 {
+            apply(&mut k, &Dab { level: 1.0, ..dab(TerrainMode::Flatten, Vec3::ZERO) });
+        }
+        assert!((h(&k, 0.0, 0.0) - 1.0).abs() < 0.05, "{}", h(&k, 0.0, 0.0));
+        for _ in 0..5 {
+            apply(&mut k, &dab(TerrainMode::Lower, Vec3::new(-5.0, 0.0, 5.0)));
+        }
+        assert!(h(&k, -5.0, 5.0) < 0.0);
+        // paint: layer 2 takes over in the middle, the weights still add up
+        let Kind::Terrain { layers, .. } = &mut k else { panic!() };
+        layers[1] = Some(2);
+        for _ in 0..20 {
+            apply(&mut k, &dab(TerrainMode::Paint(1), Vec3::ZERO));
+        }
+        let Kind::Terrain { splat, layers, .. } = &k else { panic!() };
+        let mid = splat[10 * 21 + 10];
+        assert!(mid[1] > 240 && mid[0] < 15, "{mid:?}");
+        assert!(splat.iter().all(|s| (s.iter().map(|x| *x as i32).sum::<i32>() - 255).abs() <= 3), "weights add up");
+        assert_eq!(splat[0], [255, 0, 0, 0], "far corner unpainted");
+        let w = weights(splat, layers);
+        assert!((w[10 * 21 + 10][1] - 1.0).abs() < 0.07);
+        // a layer without a texture counts as nothing
+        let w = weights(&[[100, 100, 55, 0]], &[Some(1), None, Some(3), None]);
+        assert!((w[0][0] - 100.0 / 155.0).abs() < 1e-5 && w[0][1] == 0.0);
+        // hills change the heights and keep the paint
+        let painted = splat.clone();
+        let mut hills = k.clone();
+        add_hills(&mut hills, 5.0, 7);
+        let Kind::Terrain { heights, splat, .. } = &hills else { panic!() };
+        assert!(heights.iter().any(|h| h.abs() > 1.0) && *splat == painted);
+    }
+
+    /// The scene mesh: each triangle's main layer (for exports), and the
+    /// per-vertex weights and ground positions the 3D view blends with.
+    #[test]
+    fn scene_mesh_carries_the_layers() {
+        let mut map = Map::default();
+        let grass = map.add_texture(TextureDef::new("grass".into(), tex_file("grass.png", [40, 200, 40])));
+        let rock = map.add_texture(TextureDef::new("rock".into(), tex_file("rock.png", [200, 40, 40])));
+        let mut kind = new_terrain(8, 2.0, Some(grass));
+        if let Kind::Terrain { layers, splat, .. } = &mut kind {
+            layers[2] = Some(rock);
+            for j in 0..9 {
+                for i in 5..9 {
+                    splat[j * 9 + i] = [0, 0, 255, 0];
+                }
+            }
+        }
+        let id = map.add(Object::new(kind, Vec3::new(10.0, 2.0, 0.0), [255; 3], Material::Grass));
+        let wm = crate::mesh::world_mesh(map.get(id).unwrap(), &map.textures, &mut ModelCache::default());
+        let sp = wm.splat.as_ref().expect("terrain blends its layers");
+        assert_eq!(sp.slot, [Some(0), None, Some(1), None]);
+        assert_eq!((wm.texs.len(), wm.tri_tex.len(), sp.st.len(), sp.w.len()), (2, 128, 128, 81));
+        for (ti, t) in wm.mesh.tris.iter().enumerate() {
+            let x = t.iter().map(|&i| wm.mesh.pos[i as usize].x).sum::<f32>() / 3.0;
+            if x < -1.0 {
+                assert_eq!(wm.tri_tex[ti], 0, "grass side");
+            } else if x > 3.0 {
+                assert_eq!(wm.tri_tex[ti], 1, "rock side");
+            }
+            // floors' top-down mapping: u = x, v = z (in texture tiles)
+            let lp = t.map(|i| wm.mesh.pos[i as usize]);
+            assert_eq!(sp.st[ti], lp.map(|p| Vec2::new(p.x, p.z)));
+        }
+        assert!(wm.cast_shadow && wm.solid);
+        // without textures it's just a plain ground (no blending, no slots)
+        let mut plain = map.get(id).unwrap().clone();
+        if let Kind::Terrain { layers, .. } = &mut plain.kind {
+            *layers = [None; 4];
+        }
+        let wm = crate::mesh::world_mesh(&plain, &map.textures, &mut ModelCache::default());
+        assert!(wm.splat.is_none() && wm.texs.is_empty());
+    }
+
+    /// The 3D view really blends: green on one side, red on the other, a mix between.
+    #[test]
+    fn view_blends_layers_per_pixel() {
+        use crate::view3d::{Camera, RenderOpts, Renderer};
+        let mut map = Map::default();
+        let grass = map.add_texture(TextureDef::new("grass".into(), tex_file("g2.png", [40, 200, 40])));
+        let rock = map.add_texture(TextureDef::new("rock".into(), tex_file("r2.png", [200, 40, 40])));
+        // corners at x = -10, -5, 0, 5, 10: grass up to x = 0, rock from x = 5
+        let mut kind = new_terrain(4, 5.0, Some(grass));
+        if let Kind::Terrain { layers, splat, .. } = &mut kind {
+            layers[1] = Some(rock);
+            for j in 0..5 {
+                for i in 3..5 {
+                    splat[j * 5 + i] = [0, 255, 0, 0];
+                }
+            }
+        }
+        let mut t = Object::new(kind, Vec3::ZERO, [255; 3], Material::Grass);
+        t.smooth_angle = 180.0;
+        map.add(t);
+        let scene = crate::mesh::build_scene(&map, &mut ModelCache::default());
+        let ctx = eframe::egui::Context::default();
+        let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(200.0, 200.0));
+        let cam = Camera::looking_at(Vec3::new(0.0, 30.0, 0.5), Vec3::ZERO);
+        let opts = RenderOpts { fov: 60.0, grid: 1.0, plane_y: -10.0, show_grid: false, outlines: false, bg: [0, 0, 0], scale: 1.0, filter: true, lighting: Default::default() };
+        let mut r = Renderer::default();
+        let mut tc = crate::texture::TexCache::default();
+        r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+        let (w, _, px) = r.pixels();
+        let at = |x: f32| {
+            let p = cam.project(rect, 60.0, Vec3::new(x, 0.0, 0.0)).unwrap();
+            let o = (p.y as usize * w + p.x as usize) * 4;
+            [px[o], px[o + 1], px[o + 2]]
+        };
+        let (grass_px, rock_px, mid) = (at(-7.0), at(8.0), at(2.5));
+        assert!(grass_px[1] > grass_px[0] * 2, "grass side is green: {grass_px:?}");
+        assert!(rock_px[0] > rock_px[1] * 2, "rock side is red: {rock_px:?}");
+        assert!(mid[0] > 30 && mid[1] > 30 && mid[0] < rock_px[0] && mid[1] < grass_px[1], "blended in between: {mid:?}");
+    }
+
+    /// Edit as mesh, exports and Team Create all take terrains.
+    #[test]
+    fn terrain_works_everywhere_else() {
+        let mut map = Map::default();
+        let grass = map.add_texture(TextureDef::new("grass".into(), tex_file("g3.png", [40, 200, 40])));
+        let mut kind = new_terrain(6, 2.0, Some(grass));
+        add_hills(&mut kind, 3.0, 1);
+        let id = map.add(Object::new(kind, Vec3::ZERO, [255; 3], Material::Grass));
+        let o = map.get(id).unwrap().clone();
+        // as an editable mesh: one quad per square, same shape, same texture
+        let m = mesh_object(&o).unwrap();
+        let Kind::Mesh { verts, faces } = &m.kind else { panic!() };
+        assert_eq!((verts.len(), faces.len()), (49, 36));
+        assert!(m.face_tex.iter().all(|f| f.as_ref().is_some_and(|f| f.texture == Some(grass))));
+        // saved and loaded
+        let p = out_dir("terrain").join("t.anvil");
+        map.save(&p).unwrap();
+        let back = Map::load(&p).unwrap();
+        assert_eq!(back.get(id).unwrap().kind, o.kind);
+        // Team Create accepts it; broken ones are refused
+        assert!(crate::team::validate_object(&o).is_ok());
+        let mut bad = o.clone();
+        if let Kind::Terrain { heights, .. } = &mut bad.kind {
+            heights.pop();
+        }
+        assert!(crate::team::validate_object(&bad).is_err());
+        // exports don't choke on it
+        let dir = out_dir("terrain_export");
+        crate::export_unity::export(&map, &mut ModelCache::default(), &Settings::default(), &dir.join("t.obj")).unwrap();
+        assert!(std::fs::read_to_string(dir.join("t.obj")).unwrap().lines().filter(|l| l.starts_with("f ")).count() >= 72);
+        let glb = crate::blender_export::scene_glb(&map, &mut ModelCache::default(), 1.0);
+        assert!(glb.len() > 1000);
+        // the app: Tab turns it into a mesh, one undo turns it back
+        let ctx = eframe::egui::Context::default();
+        let mut app = crate::app::AnvilApp::with_context(&ctx);
+        app.map = map.clone();
+        app.selection = vec![id];
+        app.toggle_edit();
+        assert!(matches!(app.map.get(id).unwrap().kind, Kind::Mesh { .. }) && app.edit.is_some());
+        // New terrain: selected, one undo step
+        app.edit = None;
+        let n = app.map.objects.len();
+        app.add_terrain();
+        let t = app.map.get(*app.selection.first().unwrap()).unwrap();
+        assert!(matches!(t.kind, Kind::Terrain { .. }) && app.map.objects.len() == n + 1);
+        app.undo();
+        assert_eq!(app.map.objects.len(), n);
+    }
+
+    /// Painted hills, saved as a picture (target/.../terrain/hills.png) to look at.
+    #[test]
+    fn painted_hills_render() {
+        use crate::view3d::{Camera, RenderOpts, Renderer};
+        let mut map = Map::default();
+        let checker = |name: &str, a: [u8; 3], b: [u8; 3]| {
+            let p = out_dir("terrain").join(name);
+            image::RgbImage::from_fn(32, 32, |x, y| image::Rgb(if (x / 8 + y / 8) % 2 == 0 { a } else { b })).save(&p).unwrap();
+            p.to_string_lossy().to_string()
+        };
+        let grass = map.add_texture(TextureDef::new("grass".into(), checker("cg.png", [50, 160, 50], [70, 190, 60])));
+        let rock = map.add_texture(TextureDef::new("rock".into(), checker("cr.png", [120, 110, 100], [150, 140, 130])));
+        let mut kind = new_terrain(48, 2.0, Some(grass));
+        add_hills(&mut kind, 10.0, 3);
+        if let Kind::Terrain { layers, .. } = &mut kind {
+            layers[1] = Some(rock);
+        }
+        for k in 0..30 {
+            let a = k as f32 * 0.4;
+            apply(&mut kind, &Dab { mode: TerrainMode::Paint(1), at: Vec3::new(a.cos() * 25.0, 0.0, a.sin() * 25.0), radius: 8.0, strength: 1.0, dt: 0.1, level: 0.0 });
+        }
+        map.add(Object::new(kind, Vec3::ZERO, [255; 3], Material::Grass));
+        let scene = crate::mesh::build_scene(&map, &mut ModelCache::default());
+        let ctx = eframe::egui::Context::default();
+        let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(480.0, 320.0));
+        let cam = Camera::looking_at(Vec3::new(0.0, 45.0, 70.0), Vec3::ZERO);
+        let opts = RenderOpts { fov: 60.0, grid: 1.0, plane_y: -50.0, show_grid: false, outlines: false, bg: [20, 24, 30], scale: 1.0, filter: true, lighting: Default::default() };
+        let mut r = Renderer::default();
+        let mut tc = crate::texture::TexCache::default();
+        r.render(&ctx, rect, &cam, &opts, &scene, &[], &HashMap::new(), &mut tc);
+        let (w, h, px) = r.pixels();
+        let img = image::RgbaImage::from_raw(w as u32, h as u32, px.to_vec()).unwrap();
+        img.save(out_dir("terrain").join("hills.png")).unwrap();
+        let drawn = px.chunks_exact(4).filter(|p| p[..3] != [20, 24, 30]).count();
+        assert!(drawn > w * h / 3, "{drawn}");
+    }
+}

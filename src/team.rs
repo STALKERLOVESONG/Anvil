@@ -465,6 +465,12 @@ pub fn validate_object(o: &Object) -> Result<(), String> {
                 }
             }
         }
+        Kind::Terrain { cells, cell, heights, splat, .. } => {
+            let n = (*cells as usize + 1).pow(2);
+            if *cells == 0 || *cells > crate::terrain::MAX_CELLS || !ok_f(*cell) || heights.len() != n || splat.len() != n || heights.iter().any(|h| !ok_f(*h)) {
+                return bad("terrain");
+            }
+        }
         Kind::Prop { model, scale, roblox_mesh_id } => {
             if model.len() > 1024 || roblox_mesh_id.len() > 128 || !ok_v3(*scale) {
                 return bad("prop");

@@ -41,11 +41,12 @@ pub(crate) enum Tool {
     Stairs,
     Prompt,
     Teleport,
+    Terrain,
     Plugin(usize),
 }
 
 impl Tool {
-    pub(crate) const BASIC: [Tool; 18] = [
+    pub(crate) const BASIC: [Tool; 19] = [
         Tool::Select,
         Tool::Block,
         Tool::Wall,
@@ -64,6 +65,7 @@ impl Tool {
         Tool::Stairs,
         Tool::Prompt,
         Tool::Teleport,
+        Tool::Terrain,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -86,6 +88,7 @@ impl Tool {
             Tool::Stairs => "Stairs",
             Tool::Prompt => "Prompt",
             Tool::Teleport => "Teleport",
+            Tool::Terrain => "Terrain",
             Tool::Plugin(_) => "Plugin",
         }
     }
@@ -128,6 +131,7 @@ impl Tool {
             Tool::Stairs => "Click where the stairs start (bottom), then where they end (top: a floor above, the top of a wall or platform). Options and prefabs below.",
             Tool::Knife => "Drag a line across walls or meshes to cut them. Cuts the selection, or everything under the line if nothing is selected. Hold Ctrl in 2D views to skip grid snapping.",
             Tool::Text => "Type your text and pick a font below, then click a wall or the floor to place 3D text. It's saved as a mesh, so everyone sees it even without the font.",
+            Tool::Terrain => "Make a terrain (New terrain below), then hold the left button on it in the 3D view to raise, lower, smooth or flatten it, or to paint up to four blended texture layers. Shift lowers.",
             Tool::Plugin(_) => "Plugin tool: click in a viewport.",
         }
     }
@@ -371,6 +375,8 @@ pub struct AnvilApp {
     pub(crate) last_autosave: f64,
     /// Rebuilds only objects that changed since the last frame.
     pub(crate) scene_cache: SceneCache,
+    /// The terrain brush stroke in progress (Terrain tool).
+    pub(crate) terrain_stroke: Option<crate::terrain::TerrainStroke>,
     // 3D text tool
     pub(crate) fonts: Option<Vec<crate::text::FontInfo>>,
     pub(crate) fonts_rx: Option<Receiver<Vec<crate::text::FontInfo>>>,
@@ -541,6 +547,14 @@ pub(crate) fn apply_scale(map: &mut Map, origs: &[Object], omin: Vec3, omax: Vec
                     }
                 }
                 Kind::Teleport { size, .. } => size[k] *= f,
+                Kind::Terrain { cell, heights, .. } => {
+                    // across: wider squares; up: taller hills
+                    if k == 1 {
+                        heights.iter_mut().for_each(|h| *h *= f);
+                    } else if f > 0.0 {
+                        *cell *= f;
+                    }
+                }
                 Kind::Light { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. } => {}
             }
         }
@@ -724,6 +738,7 @@ impl AnvilApp {
             content_preview: None,
             last_autosave: 0.0,
             scene_cache: SceneCache::default(),
+            terrain_stroke: None,
             fonts: None,
             fonts_rx: None,
             font_search: String::new(),
@@ -2480,7 +2495,7 @@ impl AnvilApp {
                 let groups: [(&str, &[Tool]); 4] = [
                     ("Edit", &[Tool::Select, Tool::Face, Tool::Knife]),
                     ("Build", &[Tool::Block, Tool::Wall, Tool::Layout, Tool::Polygon, Tool::Stairs, Tool::Door, Tool::Window, Tool::Trim, Tool::Text]),
-                    ("Place", &[Tool::Prop, Tool::Decal, Tool::Light, Tool::Spawn]),
+                    ("Place", &[Tool::Prop, Tool::Decal, Tool::Light, Tool::Spawn, Tool::Terrain]),
                     ("Gameplay", &[Tool::Prompt, Tool::Teleport]),
                 ];
                 let gap = ui.spacing().item_spacing.x;
@@ -2792,6 +2807,25 @@ impl AnvilApp {
                     Kind::Decal { size } => {
                         ui.label("Size");
                         changed |= vec2_edit(ui, size, speed, Some(0.01), ["w", "h"]);
+                        ui.end_row();
+                    }
+                    Kind::Terrain { cells, cell, layers, .. } => {
+                        ui.label("Terrain");
+                        ui.label(RichText::new(format!("{c}×{c} squares of {cell} studs: {} studs across", fmt_num(*cells as f32 * *cell), c = cells, cell = fmt_num(*cell))).small());
+                        ui.end_row();
+                        for (l, layer) in layers.iter_mut().enumerate() {
+                            ui.label(format!("Layer {}", l + 1));
+                            let cur = textures.iter().find(|t| Some(t.0) == *layer).map(|t| t.1.clone()).unwrap_or_else(|| "(none)".into());
+                            egui::ComboBox::from_id_salt(("insp_terrain_layer", l)).selected_text(cur).width(150.0).show_ui(ui, |ui| {
+                                changed |= ui.selectable_value(layer, None, "(none)").changed();
+                                for (tid, name) in &textures {
+                                    changed |= ui.selectable_value(layer, Some(*tid), name).changed();
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        ui.label("");
+                        ui.label(RichText::new("Sculpt and paint it with the Terrain tool.").small().weak());
                         ui.end_row();
                     }
                     Kind::Light { range, brightness } => {
@@ -3867,6 +3901,9 @@ impl AnvilApp {
         if self.tool == Tool::Stairs {
             self.paint_stair_preview_3d(&painter, rect, scene, resp.hover_pos());
         }
+        if self.tool == Tool::Terrain && self.edit.is_none() {
+            self.paint_terrain_brush(&painter, rect, scene, resp.hover_pos());
+        }
         {
             let (down, free) = ui.input(|i| (i.pointer.primary_down(), i.modifiers.command));
             self.paint_previews_3d(&painter, rect, scene, resp.hover_pos(), down, free);
@@ -4073,6 +4110,10 @@ impl AnvilApp {
         }
         if self.edit.is_some() {
             self.edit_input_3d(rect, resp, scene, ctx);
+            return;
+        }
+        if self.tool == Tool::Terrain {
+            self.terrain_input_3d(rect, resp, scene, ctx);
             return;
         }
 

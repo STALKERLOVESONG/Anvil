@@ -75,6 +75,7 @@ impl AnvilApp {
                     });
                 }
                 Tool::Text => self.text_tool_panel(ui),
+                Tool::Terrain => ch |= self.terrain_panel(ui),
                 Tool::Teleport => ch |= self.teleport_panel(ui),
                 Tool::Stairs => self.stairs_panel(ui),
                 Tool::Select => {
