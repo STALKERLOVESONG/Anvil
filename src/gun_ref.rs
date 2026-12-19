@@ -45,11 +45,13 @@ pub struct ViewPrefs {
     pub glove: String,
     /// Labels (code + name) on the points in the 3D view.
     pub labels: bool,
+    /// Wearable Maker: the game's sosig body (how the hub mirror and other players see you) around the piece.
+    pub show_body: bool,
 }
 
 impl Default for ViewPrefs {
     fn default() -> Self {
-        ViewPrefs { show_gun: true, show_mag: true, show_hands: true, gun_alpha: 0.4, preview: HashMap::new(), reference: String::new(), glove: String::new(), labels: true }
+        ViewPrefs { show_gun: true, show_mag: true, show_hands: true, gun_alpha: 0.4, preview: HashMap::new(), reference: String::new(), glove: String::new(), labels: true, show_body: true }
     }
 }
 
@@ -241,6 +243,25 @@ pub struct RefInfo {
     pub settings: RefSettings,
     #[serde(default)]
     pub renderers: Vec<RefRenderer>,
+    /// Set on things you wear (hats, glasses, backpacks...): the game's slot for it and what it rides on.
+    #[serde(default)]
+    pub wearable: Option<RefWear>,
+    /// The extractor looked for `wearable` (older cache files didn't).
+    #[serde(default)]
+    pub wear_read: bool,
+}
+
+/// A game wearable (its ItemWearableDef and the prefab's SosigWearable).
+#[allow(dead_code)] // mirrors the extractor's JSON
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct RefWear {
+    /// head, face, chest, belt, backpack, ears, gloves, outfit.
+    pub slot: String,
+    /// invisible (hidden on you while worn), this (the item itself rides on you), other (a separate worn model).
+    pub mode: String,
+    /// The sosig link it is hard-attached to (legs_lower, legs_upper, torso, head) or "skinned" (clothes).
+    pub link: String,
 }
 
 /// What the extractor writes now; older cache files are fetched again.
@@ -453,7 +474,50 @@ pub fn pose_names() -> Arc<Vec<String>> {
     l
 }
 
+/// The game's sosig body (tools/game_reference.py --body): its mesh at rest (root at the feet) and its links.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct BodyInfo {
+    pub model: String,
+    /// legs_lower, legs_upper, torso, head: where a worn piece's origin sits (meters, glTF axes).
+    pub links: HashMap<String, Xf>,
+}
+
+static BODY: Mutex<Option<Option<Arc<BodyInfo>>>> = Mutex::new(None);
+
+/// The sosig body from the cache, if it has been read from the game files.
+pub fn body() -> Option<Arc<BodyInfo>> {
+    BODY.lock()
+        .unwrap()
+        .get_or_insert_with(|| {
+            let text = std::fs::read_to_string(cache_dir().join("sosig_body.json")).ok()?;
+            serde_json::from_str::<BodyInfo>(&text).ok().filter(|b| !b.model.is_empty() && !b.model.contains(['/', '\\'])).map(Arc::new)
+        })
+        .clone()
+}
+
+/// Reads the body from the game files once per session if it isn't cached yet.
+pub fn fetch_body_if_missing() {
+    static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if cache_dir().join("sosig_body.json").is_file() || matches!(fetch_state(), Fetch::Running(_)) || !std::path::Path::new(config().pack.trim()).is_file() {
+        return;
+    }
+    if !TRIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        fetch(Vec::new(), Vec::new()); // a fetch reads the body whenever it is missing
+    }
+}
+
+/// The body see-through, placed so the link a worn piece rides on is at the map origin (map units: cm).
+pub fn body_overlay(link: &str, alpha: f32, map: &Map, models: &mut ModelCache) -> Option<Arc<WorldMesh>> {
+    let b = body()?;
+    let at = -b.links.get(link).map(|x| Vec3::from(x.pos)).unwrap_or(Vec3::Y * 1.5) * 100.0;
+    let file = cache_dir().join(&b.model);
+    let key = format!("body|{}|{}|{:.2}", file.display(), link, alpha);
+    cached(key, || reference_mesh(&file, at, Quat::IDENTITY, alpha, &map.textures, models))
+}
+
 fn forget_cached() {
+    *BODY.lock().unwrap() = None;
     *INFOS.lock().unwrap() = None;
     *POSES.lock().unwrap() = None;
     MESHES.lock().unwrap().clear();
@@ -626,6 +690,9 @@ fn fetch_with(refs: Vec<String>, poses: Vec<String>, prefabs: Vec<String>, list:
         }
         if !cache_dir().join("defs.json").is_file() {
             cmd.arg("--list-defs");
+        }
+        if !cache_dir().join("sosig_body.json").is_file() {
+            cmd.arg("--body"); // the Wearable Maker's body
         }
         let out = crate::fsx::no_window(&mut cmd).stdin(std::process::Stdio::null()).output();
         let state = match out {

@@ -3,7 +3,7 @@
 use crate::app::AnvilApp;
 use crate::gun_maker::HandPose;
 use crate::gun_ref;
-use crate::item_maker::{self, Category, PocketSize, Point, Role, TEMPLATES};
+use crate::item_maker::{self, Category, PocketSize, Point, Role, Slot, TEMPLATES, WEAR_TEMPLATES};
 use crate::maker_ref::{self, Issue, RefAct, Step};
 use crate::map::Map;
 use crate::map::{Kind, Material, Object};
@@ -22,23 +22,34 @@ enum Act {
 }
 
 impl AnvilApp {
-    /// This window was opened as an Item Maker window (`--item <template>`): start on that template.
+    /// This window was opened as an Item Maker window (`--item <template>`, "wear:<template>" for the Wearable
+    /// Maker): start on that template.
     pub(crate) fn start_item(&mut self, template: &str) {
-        self.map = item_maker::template_map(template);
+        self.map = item_maker::start_map(template);
         self.path = None;
         self.reset_after_load();
         self.dirty = false;
         self.selection = self.map.objects.iter().map(|o| o.id).collect();
         self.focus();
         self.selection.clear();
-        self.status = "Item Maker: 1 stud = 1 cm, Y up. Move the parts and the grip arrow, pick its pocket size, then Export item.".into();
+        // a wearable: the whole head (or torso) it's worn on, not just its grab points
+        if let Some(w) = self.map.item.as_ref().and_then(|s| s.wear.as_ref()) {
+            let (mn, mx) = if w.slot.link() == "torso" { (Vec3::new(-30.0, -45.0, -50.0), Vec3::new(30.0, 45.0, 25.0)) } else { (Vec3::new(-22.0, -20.0, -22.0), Vec3::new(22.0, 38.0, 24.0)) };
+            self.focus_box(mn, mx);
+        }
+        self.status = if self.map.item.as_ref().is_some_and(|s| s.is_wearable()) {
+            "Wearable Maker: 1 stud = 1 cm, Y up. The origin is where the game wears it (the middle of the sosig's head, or its torso for backpacks), +Z the way the face looks. Line your model up on the body, then Export wearable.".into()
+        } else {
+            "Item Maker: 1 stud = 1 cm, Y up. Move the parts and the grip arrow, pick its pocket size, then Export item.".into()
+        };
     }
 
-    /// File > Item Maker: a new window, the same size as this one.
+    /// File > Item Maker (or Wearable Maker, "wear:<template>"): a new window, the same size as this one.
     pub(crate) fn open_item_window(&mut self, ctx: &egui::Context, template: &str) {
         let size = ctx.input(|i| i.viewport().inner_rect).map(|r| [r.width(), r.height()]);
+        let what = if template.starts_with("wear:") { "a Wearable Maker" } else { "an Item Maker" };
         self.status = match item_maker::open_window(template, size) {
-            Ok(()) => "Opened an Item Maker window".into(),
+            Ok(()) => format!("Opened {what} window"),
             Err(e) => e,
         };
     }
@@ -74,12 +85,17 @@ impl AnvilApp {
             }
         }
         let info = gun_ref::info(&spec.base);
+        let wearable = spec.is_wearable();
+        if wearable {
+            gun_ref::fetch_body_if_missing();
+        }
+        let (title, thing) = if wearable { ("Wearable Maker", "wearable") } else { ("Item Maker", "item") };
 
-        egui::Window::new("Item Maker").id(egui::Id::new("item_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
+        egui::Window::new(title).id(egui::Id::new("item_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 160.0).show(ui, |ui| {
                 // ---- what to do, in order
                 let issues = item_issues(&self.map, &before);
-                egui::CollapsingHeader::new(RichText::new("Steps: your first item").strong()).id_salt("item_steps").default_open(true).show(ui, |ui| {
+                egui::CollapsingHeader::new(RichText::new(format!("Steps: your first {thing}")).strong()).id_salt("item_steps").default_open(true).show(ui, |ui| {
                     if let Some(id) = maker_ref::checklist_ui(ui, &item_steps(&self.map, &before, &issues)) {
                         act = Some(Act::Select(vec![id]));
                     }
@@ -96,17 +112,21 @@ impl AnvilApp {
                     ui.label("Description");
                     ui.text_edit_singleline(&mut spec.description).on_hover_text("Shown in the item spawner (empty = \"Custom item from <pack>\")");
                     ui.end_row();
-                    ui.label("Type");
-                    egui::ComboBox::from_id_salt("item_category").selected_text(spec.category.label()).show_ui(ui, |ui| {
-                        for c in Category::ALL {
-                            ui.selectable_value(&mut spec.category, c, c.label());
-                        }
+                    if !wearable {
+                        ui.label("Type");
+                        egui::ComboBox::from_id_salt("item_category").selected_text(spec.category.label()).show_ui(ui, |ui| {
+                            for c in Category::ALL {
+                                ui.selectable_value(&mut spec.category, c, c.label());
+                            }
+                        });
+                        ui.end_row();
+                    }
+                    ui.label(if wearable { "Base wearable" } else { "Base item" });
+                    ui.text_edit_singleline(&mut spec.base).on_hover_text(if wearable {
+                        "The game wearable yours is built on (how it's worn, its armor or protection, its pockets): its RefId (extref://footlong.base/SosigHeadwear_HardHat) or spawner name."
+                    } else {
+                        "The game item yours works like (how it cuts, hits, explodes, sounds): its RefId (extref://footlong.base/KitchenKnife) or spawner name. Pick one close in size and use."
                     });
-                    ui.end_row();
-                    ui.label("Base item");
-                    ui.text_edit_singleline(&mut spec.base).on_hover_text(
-                        "The game item yours works like (how it cuts, hits, explodes, sounds): its RefId (extref://footlong.base/KitchenKnife) or spawner name. Pick one close in size and use.",
-                    );
                     ui.end_row();
                     ui.label("Mass (kg)");
                     ui.add(egui::DragValue::new(&mut spec.mass).range(0.0..=50.0).speed(0.01)).on_hover_text("0 = the base item's");
@@ -118,8 +138,35 @@ impl AnvilApp {
                     ui.checkbox(&mut spec.replace_colliders, "Use only my parts' collision (turn off the base item's)")
                         .on_hover_text("Untick if the base item's hits (a blade's cut, a hammer's smack) stop working with your shape");
                 }
-                ui.label(RichText::new("1 stud = 1 cm, Y up, the business end (blade tip, head) along +Z. Arrows: point = forward, fin = up.").weak().small());
+                if wearable {
+                    ui.label(RichText::new("1 stud = 1 cm, Y up. The origin is where the game wears it; +Z is the way the face looks. Arrows: point = forward, fin = up.").weak().small());
+                } else {
+                    ui.label(RichText::new("1 stud = 1 cm, Y up, the business end (blade tip, head) along +Z. Arrows: point = forward, fin = up.").weak().small());
+                }
                 ui.separator();
+
+                // ---- where it's worn (Wearable Maker)
+                if let Some(w) = spec.wear.as_mut() {
+                    egui::CollapsingHeader::new("Worn on (the player's body)").default_open(true).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for s in Slot::ALL {
+                                ui.radio_value(&mut w.slot, s, s.label()).on_hover_text(s.help());
+                            }
+                        });
+                        ui.label(RichText::new(w.slot.help()).weak().small());
+                        if let Some(bw) = info.as_ref().and_then(|i| i.wearable.clone()) {
+                            ui.label(RichText::new(format!("The base is worn on the {} (rides on the sosig's {}).", bw.slot, bw.link)).weak().small());
+                        }
+                        ui.checkbox(&mut prefs.show_body, "Show the game's body (how the hub mirror and other players see you)");
+                        if gun_ref::body().is_none() {
+                            ui.label(RichText::new("The body is read from your game files with the rest of the game reference.").weak().small());
+                        }
+                        ui.label(
+                            RichText::new("You don't see your own hat in the headset: it shows on your body in the hub mirror and to other players. You hold and drop the same model.").weak().small(),
+                        );
+                    });
+                    ui.separator();
+                }
 
                 // ---- the real game items and hands, from the player's own game files
                 egui::CollapsingHeader::new("Game reference (your game files)").default_open(true).show(ui, |ui| {
@@ -277,22 +324,29 @@ impl AnvilApp {
                     maker_ref::issues_ui(ui, &issues);
                 });
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Export item (.mustard)…").strong()).clicked() {
+                    if ui.button(RichText::new(format!("Export {thing} (.mustard)…")).strong()).clicked() {
                         if issues.iter().any(|i| i.error) {
                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("item_confirm_export"), true));
                         } else {
                             act = Some(Act::Export);
                         }
                     }
-                    ui.menu_button("New item window", |ui| {
-                        for (k, l) in TEMPLATES {
-                            if ui.button(l).clicked() {
+                    ui.menu_button(format!("New {thing} window"), |ui| {
+                        let start = if wearable { "wear:" } else { "" };
+                        let templates: &[(&str, &str)] = if wearable { &WEAR_TEMPLATES } else { &TEMPLATES };
+                        for (k, l) in templates {
+                            if ui.button(*l).clicked() {
                                 ui.close_menu();
-                                act = Some(Act::NewWindow(k.to_string()));
+                                act = Some(Act::NewWindow(format!("{start}{k}")));
                             }
                         }
                         ui.separator();
-                        for (title, prefix) in [("Any game item…", ""), ("Reskin a game item…", "reskin:")] {
+                        let picks = if wearable {
+                            [("Any game wearable…", "wear:"), ("Reskin a game wearable…", "wear:reskin:")]
+                        } else {
+                            [("Any game item…", ""), ("Reskin a game item…", "reskin:")]
+                        };
+                        for (title, prefix) in picks {
                             ui.menu_button(title, |ui| {
                                 if let Some(r) = crate::gun_settings_ui::prefab_menu(ui, "Items") {
                                     ui.close_menu();
@@ -319,6 +373,7 @@ impl AnvilApp {
             || prefs.reference != prefs_before.reference
             || prefs.glove != prefs_before.glove
             || prefs.labels != prefs_before.labels
+            || prefs.show_body != prefs_before.show_body
         {
             gun_ref::set_prefs(prefs);
         }
@@ -358,6 +413,10 @@ impl AnvilApp {
                 self.push_undo();
                 if let Some(it) = self.map.item.as_mut() {
                     it.base = r.clone();
+                    // a wearable goes where its new base is worn
+                    if let (Some(w), Some(s)) = (it.wear.as_mut(), gun_ref::info(&r).and_then(|i| i.wearable.clone()).and_then(|bw| Slot::from_key(&bw.slot))) {
+                        w.slot = s;
+                    }
                 }
                 let mut p = gun_ref::prefs();
                 p.reference.clear();
@@ -411,7 +470,8 @@ impl AnvilApp {
     pub(crate) fn export_item(&mut self) {
         let Some(spec) = &self.map.item else { return };
         let name = format!("{}.mustard", crate::export_mustard::slug(&spec.id));
-        let Some(p) = rfd::FileDialog::new().add_filter("Footlong item pack", &["mustard"]).set_file_name(name).save_file() else { return };
+        let kind = if spec.is_wearable() { "Footlong wearable pack" } else { "Footlong item pack" };
+        let Some(p) = rfd::FileDialog::new().add_filter(kind, &["mustard"]).set_file_name(name).save_file() else { return };
         self.status = match item_maker::export(&self.map, &mut self.models, &p) {
             Ok(m) => m,
             Err(e) => format!("Export failed: {e}"),
@@ -444,6 +504,28 @@ fn pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
 fn item_steps(map: &crate::map::Map, spec: &item_maker::ItemSpec, issues: &[Issue]) -> Vec<Step> {
     let pt = |p: Point| spec.point_object(map, p);
     let imported = spec.parts.iter().any(|t| map.get(t.object).is_some_and(|o| matches!(&o.kind, Kind::Prop { model, .. } if !gun_ref::is_game_asset(model))));
+    if let Some(w) = &spec.wear {
+        return vec![
+            Step::new(
+                "Show Anvil your game files",
+                gun_ref::is_set_up() && gun_ref::body().is_some(),
+                "Game reference > Game files: pick footlong.base.hdog. Anvil reads the real wearables and the sosig body from it (on this PC only).",
+            ),
+            Step::new(
+                "Pick the base wearable",
+                !spec.base.trim().is_empty() && gun_ref::info(&spec.base).is_some(),
+                "The game hat, helmet, glasses, mask or backpack yours is built on: it decides the slot, armor and pockets. Pick it as the Reference, then \"Use as base item\".",
+            ),
+            Step::new(format!("Where it's worn: {}", w.slot.label()), true, "Worn on: the slot. The origin is the sosig's head (or torso), +Z the way the face looks."),
+            if spec.is_reskin() {
+                Step::new("Paint your textures", !spec.skins.is_empty(), "Reskin: pick each piece's colour texture (your own PNG, painted on the game model's UVs).")
+            } else {
+                Step::new("Bring in your model", imported, "Parts > Body > Import model… (a .glb/.obj in meters). Line it up on the see-through body and the game's wearable.")
+            },
+            Step::new("Grab points", pt(Point::GripMain).is_some(), "G1 / G2: where hands pick it up (they start where the game wearable has them).").selects(pt(Point::GripMain)).optional(),
+            Step::new("Export the wearable", !issues.iter().any(|i| i.error), "Fix the red checks below, then Export wearable (.mustard) and copy it to the game's mustard folder."),
+        ];
+    }
     vec![
         Step::new(
             "Show Anvil your game files",
@@ -493,7 +575,16 @@ pub(crate) fn item_issues(map: &crate::map::Map, spec: &item_maker::ItemSpec) ->
             }
         }
     }
-    if spec.point_object(map, Point::GripMain).is_none() {
+    if let Some(w) = &spec.wear {
+        match gun_ref::info(&spec.base).map(|i| if i.wear_read { Some(i.wearable.clone()) } else { None }) {
+            Some(None) => out.push(Issue::warn(format!("Read {} from your game files again (Game reference) so Anvil knows where the game wears it.", gun_ref::short(&spec.base)))),
+            Some(Some(None)) => out.push(Issue::error(format!("{} isn't something you wear: pick a game hat, helmet, glasses, mask or backpack as the base.", gun_ref::short(&spec.base)))),
+            Some(Some(Some(bw))) if !bw.link.is_empty() && bw.link != w.slot.link() => {
+                out.push(Issue::error(format!("The base is worn on the sosig's {} but {} rides on its {}: pick a base for that slot.", bw.link, w.slot.label(), w.slot.link())))
+            }
+            _ => {}
+        }
+    } else if spec.point_object(map, Point::GripMain).is_none() {
         out.push(Issue::error("Add the main grip point (G1): without it the item can't be held right."));
     }
     if !spec.storage.from_base && !spec.storage.allow_pocket && spec.storage.grid[0] * spec.storage.grid[1] == 0 {
