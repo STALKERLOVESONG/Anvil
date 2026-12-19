@@ -67,6 +67,10 @@
   models look round, box edges stay crisp), the same normals the Blender export already used.
   The Unity export writes them too.
 
+### Modeling tools (mesh edit mode)
+- **Inset** faces, **Loop cut** across a strip of quads, **Subdivide** and **Smooth subdivide**
+  (Catmull-Clark). Meshes stay watertight and per-face textures follow their faces.
+
 ## 1.2.0
 
 ### Importing

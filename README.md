@@ -527,6 +527,13 @@ take models and decals too.
 - **1**: vertex mode. **2**: face mode.
 - Click or marquee to select, drag to move (snaps to the grid). Use the Front and Side views to move things vertically.
 - **Ctrl+E** extrudes the selected faces, **M** merges vertices, **N** flips faces, **Del** deletes. You can type a single vertex's exact position in the panel.
+- **Inset** (face mode) shrinks each selected face by the amount next to the button, with a
+  ring of faces around it, ready to extrude into a panel, window or button.
+- **Loop cut** (edge mode, one edge selected) cuts a new edge loop through the middle of the
+  strip of four-sided faces across that edge.
+- **Subdivide** splits every face into quads (same shape, more to edit); **Smooth
+  subdivide** also rounds the mesh off (Catmull-Clark), e.g. a box into a pebble.
+- Per-face textures stay on their faces through all of these.
 
 ## Folders
 
