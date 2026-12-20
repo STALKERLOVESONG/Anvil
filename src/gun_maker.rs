@@ -197,13 +197,15 @@ pub enum Point {
     BoltCatch,
     /// Attachments: where it sits on the rail or thread it clicks onto.
     AttachPoint,
+    /// Tube-fed guns: the loading port, where shells are pushed into the tube (H3VR2Lib keeps colliders open there).
+    LoadPort,
 }
 
 impl Point {
     /// The base gun's attachment mounts, in its own order (mount_0..mount_7).
     pub const MOUNTS: [Point; 8] = [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3, Point::Mount4, Point::Mount5, Point::Mount6, Point::Mount7];
 
-    pub const ALL: [Point; 37] = [
+    pub const ALL: [Point; 38] = [
         Point::GripMain,
         Point::GripSupport,
         Point::GripSlide,
@@ -241,6 +243,7 @@ impl Point {
         Point::MagRelease,
         Point::BoltCatch,
         Point::AttachPoint,
+        Point::LoadPort,
     ];
 
     pub fn key(self) -> &'static str {
@@ -282,6 +285,7 @@ impl Point {
             Point::MagRelease => "mag_release",
             Point::BoltCatch => "bolt_catch",
             Point::AttachPoint => "attach_point",
+            Point::LoadPort => "load_port",
         }
     }
 
@@ -324,6 +328,7 @@ impl Point {
             Point::MagRelease => "Magazine release",
             Point::BoltCatch => "Bolt / slide catch",
             Point::AttachPoint => "Attach point (where it sits on the mount)",
+            Point::LoadPort => "Loading port (tube-fed)",
         }
     }
 
@@ -351,6 +356,7 @@ impl Point {
             Point::MagRelease => "MR",
             Point::BoltCatch => "BC",
             Point::AttachPoint => "AP",
+            Point::LoadPort => "LP",
         }
     }
 
@@ -376,6 +382,7 @@ impl Point {
             Point::MagRelease => "Where the base gun's magazine release is (the game's part, for reference). A Mag release part rides on it.",
             Point::BoltCatch => "Where the base gun's bolt / slide catch is (the game's part, for reference).",
             Point::AttachPoint => "Attachments: where your attachment touches the rail or thread, the arrow along the rail toward the muzzle. Starts where the base attachment's is.",
+            Point::LoadPort => "Tube-fed guns: the loading port, where shells are pushed into the magazine tube. Put it in the opening (under the receiver on most shotguns); colliders stay open there and below it.",
         }
     }
 
@@ -390,7 +397,7 @@ impl Point {
             match self {
                 Point::Muzzle | Point::EjectPort => [255, 70, 70],
                 Point::SightRear | Point::SightFront => [80, 230, 120],
-                Point::MagSeated | Point::MagStart | Point::MagEject => [90, 170, 255],
+                Point::MagSeated | Point::MagStart | Point::MagEject | Point::LoadPort => [90, 170, 255],
                 Point::Mount0 | Point::Mount1 | Point::Mount2 | Point::Mount3 | Point::Mount4 | Point::Mount5 | Point::Mount6 | Point::Mount7 | Point::AttachPoint => [60, 220, 220],
                 Point::StockEnd | Point::Sling => [200, 200, 120],
                 _ => [230, 90, 230],
@@ -482,6 +489,9 @@ pub struct GunSpec {
     pub fire_modes: Vec<String>,
     /// Shots per burst (0 = the base gun's).
     pub burst_shots: u32,
+    /// The action H3VR2Lib gives the base gun: "" = the base's own, "semi" = self-loading (e.g. a pump base's tube,
+    /// shell carrier and chamber cycled by its bolt: a semi-auto tube-fed shotgun).
+    pub action: String,
     /// Attachments: the mount types it clicks onto (MountTypeDef ids); empty = the base attachment's.
     pub attach_mounts: Vec<String>,
     /// Set on a new gun: put every point where the game has it once the game data is read.
@@ -509,6 +519,7 @@ impl Default for GunSpec {
             sounds: Default::default(),
             fire_modes: Vec::new(),
             burst_shots: 0,
+            action: String::new(),
             attach_mounts: Vec::new(),
             layout_pending: false,
         }
@@ -974,6 +985,9 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
     if spec.burst_shots > 0 {
         o.insert("burstShots".into(), json!(spec.burst_shots));
     }
+    if !spec.action.trim().is_empty() {
+        o.insert("action".into(), json!(spec.action.trim()));
+    }
     if spec.is_attachment() && !spec.attach_mounts.is_empty() {
         o.insert("attachment".into(), json!({ "mounts": spec.attach_mounts }));
     }
@@ -1328,6 +1342,23 @@ mod tests {
         assert_eq!(v["kind"], "attachment");
         assert_eq!(v["attachment"]["mounts"], json!(["extref://footlong.base/MountType_1913Rail"]));
         assert!(v["points"]["attach_point"].is_object());
+    }
+
+    #[test]
+    fn a_self_loading_tube_gun_exports_its_action_and_loading_port() {
+        let mut m = sample_gun();
+        let (_, before) = item_of(&m);
+        assert!(before.get("action").is_none(), "no action unless one is chosen: older packs stay as they were");
+        let mut spec = m.gun.clone().unwrap();
+        spec.action = "semi".into();
+        add_point(&mut m, &mut spec, Point::LoadPort, Vec3::new(0.0, -3.7, 4.5), Quat::IDENTITY);
+        m.gun = Some(spec);
+        let (_, v) = item_of(&m);
+        assert_eq!(v["action"], "semi");
+        let lp = &v["points"]["load_port"]["pos"];
+        assert!((lp[1].as_f64().unwrap() + 0.037).abs() < 1e-4 && lp[2].as_f64().unwrap().abs() > 0.04, "in meters, glTF space: {lp}");
+        let back: GunSpec = serde_json::from_str(&serde_json::to_string(m.gun.as_ref().unwrap()).unwrap()).unwrap();
+        assert_eq!(back.action, "semi");
     }
 
     /// An imported model (meters, scaled 100x to cm like "Import model…" does) keeps its small triangles: the

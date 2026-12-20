@@ -230,6 +230,17 @@ pub fn settings_ui(ui: &mut egui::Ui, spec: &mut GunSpec, info: Option<&RefInfo>
     ui.label("Magazines that fit (magazine types)");
     id_list(ui, "mags_pick", &mut st.magazines, &base.magazines, &defs.containers);
     ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("Action");
+        egui::ComboBox::from_id_salt("gun_action")
+            .selected_text(if spec.action == "semi" { "Self-loading (semi)" } else { "The base gun's" })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut spec.action, String::new(), "The base gun's");
+                ui.selectable_value(&mut spec.action, "semi".to_string(), "Self-loading (semi)");
+            })
+            .response
+            .on_hover_text("Self-loading: H3VR2Lib cycles the base's bolt by gas, so a pump base (Model 37) becomes a semi-auto tube-fed shotgun. Needs a Grip (support) on the fore-end and the Loading port point.");
+    });
     ui.label("Fire modes (selector positions, in order)");
     if spec.fire_modes.is_empty() {
         ui.label(RichText::new(if base.fire_modes.is_empty() { "the game's".to_string() } else { format!("the game's: {}", base.fire_modes.join(", ")) }).weak().small());
