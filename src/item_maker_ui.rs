@@ -414,8 +414,12 @@ impl AnvilApp {
                 if let Some(it) = self.map.item.as_mut() {
                     it.base = r.clone();
                     // a wearable goes where its new base is worn
-                    if let (Some(w), Some(s)) = (it.wear.as_mut(), gun_ref::info(&r).and_then(|i| i.wearable.clone()).and_then(|bw| Slot::from_key(&bw.slot))) {
-                        w.slot = s;
+                    if let (Some(w), Some(bw)) = (it.wear.as_mut(), gun_ref::info(&r).and_then(|i| i.wearable.clone())) {
+                        // a chest piece stays in the chest slot on a torso base (a bag's base is how it's built)
+                        let keep = w.slot == Slot::Chest && bw.link == "torso";
+                        if let (false, Some(s)) = (keep, Slot::from_key(&bw.slot)) {
+                            w.slot = s;
+                        }
                     }
                 }
                 let mut p = gun_ref::prefs();
@@ -582,6 +586,10 @@ pub(crate) fn item_issues(map: &crate::map::Map, spec: &item_maker::ItemSpec) ->
             Some(Some(Some(bw))) if !bw.link.is_empty() && bw.link != w.slot.link() => {
                 out.push(Issue::error(format!("The base is worn on the sosig's {} but {} rides on its {}: pick a base for that slot.", bw.link, w.slot.label(), w.slot.link())))
             }
+            Some(Some(Some(bw))) if bw.mode == "other" => out.push(Issue::warn(format!(
+                "{} puts a separate fitted model on the body when worn, and your parts follow that model's origin (not checked in game). For a piece modelled on the torso, use a backpack base (the Shirt start's HEDC sling) in the Chest slot.",
+                gun_ref::short(&spec.base)
+            ))),
             _ => {}
         }
     } else if spec.point_object(map, Point::GripMain).is_none() {
