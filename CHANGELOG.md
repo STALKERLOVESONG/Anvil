@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.5
+
+### Wearable Maker
+- **Chest slot** for shirts, vests and chest rigs. A chest piece rides the sosig's torso
+  like a backpack, so a shirt or rig and a backpack can be worn at the same time. New
+  **Shirt / vest / chest rig** start (built on the HEDC sling base). Only one chest piece
+  can be worn at a time. Needs FootlongMods 1.4.12 or newer (it already reads the slot).
+- Changing the base of a chest piece to another torso wearable keeps it in the Chest slot.
+- A warning when the base is a game chest rig, whose worn model is a separate fitted
+  model: build torso pieces on a backpack base instead.
+
 ## 1.2.4
 
 ### Gun Maker, Item Maker and Wearable Maker
