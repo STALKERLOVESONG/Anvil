@@ -404,6 +404,7 @@ fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>
         // metal / rough: glTF's defaults are 1.0 for both when the material leaves them out
         let pbr = &mat["pbrMetallicRoughness"];
         m.material_mr.push(g.image_file(pbr["metallicRoughnessTexture"]["index"].as_u64(), path, cache));
+        m.material_occ.push(g.image_file(mat["occlusionTexture"]["index"].as_u64(), path, cache));
         m.material_metal.push(pbr["metallicFactor"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
         m.material_rough.push(pbr["roughnessFactor"].as_f64().unwrap_or(1.0).clamp(0.0, 1.0) as f32);
     }
@@ -411,6 +412,7 @@ fn read_materials(g: &Gltf, path: &str, cache: &Path) -> (TriMesh, Vec<[f32; 3]>
     m.material_normals.push(String::new());
     m.material_alpha.push(0);
     m.material_mr.push(String::new());
+    m.material_occ.push(String::new());
     m.material_metal.push(0.0);
     m.material_rough.push(0.85);
     colors.push([0.8; 3]);
@@ -504,6 +506,7 @@ pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
                 material_normals: mats.material_normals.clone(),
                 material_alpha: mats.material_alpha.clone(),
                 material_mr: mats.material_mr.clone(),
+                material_occ: mats.material_occ.clone(),
                 material_metal: mats.material_metal.clone(),
                 material_rough: mats.material_rough.clone(),
                 ..Default::default()

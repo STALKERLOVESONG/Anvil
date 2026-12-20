@@ -108,7 +108,7 @@ impl Doc {
     /// A full PBR material for a textured surface: color, normal map, metal and
     /// roughness (packed the glTF way), and its transparency (cut-out or blended).
     fn material_tex(&mut self, t: &SceneTex, obj_alpha: f32, force_blend: bool) -> usize {
-        let key = format!("tex|{}|{}|{}|{}|{}|{:?}|{}|{:.3}|{:.3}|{:.3}|{force_blend}", t.image, t.normal, t.mr_map, t.rough_map, t.metal_map, t.tint, t.alpha, t.metal_f, t.rough_f, obj_alpha);
+        let key = format!("tex|{}|{}|{}|{}|{}|{}|{:?}|{}|{:.3}|{:.3}|{:.3}|{force_blend}", t.image, t.normal, t.mr_map, t.occ_map, t.rough_map, t.metal_map, t.tint, t.alpha, t.metal_f, t.rough_f, obj_alpha);
         if let Some(i) = self.mat_keys.get(&key) {
             return *i;
         }
@@ -139,6 +139,11 @@ impl Doc {
         let mut m = json!({ "name": name, "pbrMetallicRoughness": pbr, "doubleSided": t.alpha != 0 });
         if let Some(i) = (!t.normal.trim().is_empty()).then(|| self.texture(&t.normal)).flatten() {
             m["normalTexture"] = json!({ "index": i, "scale": 1.0 });
+        }
+        // ambient occlusion (R): an ORM model's occlusion is its metal/rough picture, so that is shared, not copied;
+        // without this slot a game reading the packed map takes R as no occlusion at all
+        if let Some(i) = (!t.occ_map.trim().is_empty()).then(|| self.texture(&t.occ_map)).flatten() {
+            m["occlusionTexture"] = json!({ "index": i });
         }
         if force_blend || obj_alpha < 0.999 || t.alpha == 2 {
             m["alphaMode"] = json!("BLEND");

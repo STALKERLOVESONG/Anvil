@@ -33,6 +33,8 @@ pub struct TriMesh {
     /// PBR per material (imported glTF): packed metal/rough picture
     /// (glTF layout: roughness in G, metal in B; "" = none) and the factors.
     pub material_mr: Vec<String>,
+    /// Ambient occlusion picture per material (glTF: R channel; often the metal/rough picture itself), "" = none.
+    pub material_occ: Vec<String>,
     pub material_metal: Vec<f32>,
     pub material_rough: Vec<f32>,
     /// Per-vertex lightmap UVs from the model file (FBX / glTF UV1), empty = none:
@@ -620,6 +622,8 @@ pub struct SceneTex {
     pub metal_map: String,
     /// A glTF-packed metal/rough picture (imported models), "" = none.
     pub mr_map: String,
+    /// An ambient occlusion picture (R channel; imported models), "" = none.
+    pub occ_map: String,
     /// Metalness and roughness, 0..1 (multiply the maps when there are any).
     pub metal_f: f32,
     pub rough_f: f32,
@@ -653,6 +657,7 @@ impl SceneTex {
             rough_map,
             metal_map,
             mr_map: String::new(),
+            occ_map: String::new(),
         }
     }
 }
@@ -834,6 +839,7 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
                 rough_map: String::new(),
                 metal_map: String::new(),
                 mr_map: mesh.material_mr.get(i).cloned().unwrap_or_default(),
+                occ_map: mesh.material_occ.get(i).cloned().unwrap_or_default(),
                 metal_f,
                 rough_f: mesh.material_rough.get(i).copied().unwrap_or(0.85),
             });

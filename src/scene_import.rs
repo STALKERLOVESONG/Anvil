@@ -237,7 +237,7 @@ pub fn load_whole(path: &str) -> Result<TriMesh, String> {
     let (s, _) = scene(path)?;
     let mut out = TriMesh::default();
     // slot key (picture, normal map, transparency, metal/rough picture, color) -> merged slot
-    let mut slots: HashMap<(String, String, u8, String, [u32; 3]), u16> = HashMap::new();
+    let mut slots: HashMap<(String, String, u8, String, String, [u32; 3]), u16> = HashMap::new();
     let mut colors: Vec<[f32; 3]> = Vec::new();
     let mut any_uv2 = false;
     for p in &s.parts {
@@ -262,6 +262,7 @@ pub fn load_whole(path: &str) -> Result<TriMesh, String> {
                     m.material_normals.get(i).cloned().unwrap_or_default(),
                     m.material_alpha.get(i).copied().unwrap_or(0),
                     m.material_mr.get(i).cloned().unwrap_or_default(),
+                    m.material_occ.get(i).cloned().unwrap_or_default(),
                     color.map(|c| (c * 255.0) as u32),
                 );
                 *slots.entry(key.clone()).or_insert_with(|| {
@@ -269,6 +270,7 @@ pub fn load_whole(path: &str) -> Result<TriMesh, String> {
                     out.material_normals.push(key.1);
                     out.material_alpha.push(key.2);
                     out.material_mr.push(key.3);
+                    out.material_occ.push(key.4);
                     out.material_metal.push(m.material_metal.get(i).copied().unwrap_or(0.0));
                     out.material_rough.push(m.material_rough.get(i).copied().unwrap_or(0.85));
                     colors.push(color);
@@ -319,6 +321,7 @@ fn finish_materials(m: &mut TriMesh, colors: &[[f32; 3]]) {
         m.material_normals.clear();
         m.material_alpha.clear();
         m.material_mr.clear();
+        m.material_occ.clear();
         m.material_metal.clear();
         m.material_rough.clear();
         return;

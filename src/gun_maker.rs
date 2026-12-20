@@ -1359,6 +1359,56 @@ mod tests {
     }
 
     #[test]
+    fn an_orm_models_occlusion_is_exported() {
+        // a glTF whose occlusion lives in its metal/rough picture's R channel (Sketchfab's ORM maps)
+        let dir = std::env::temp_dir().join("anvil_gm_test_orm_model");
+        let _ = std::fs::create_dir_all(&dir);
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 128, 255])).save(dir.join("orm.png")).unwrap();
+        image::RgbImage::from_pixel(4, 4, image::Rgb([90, 90, 90])).save(dir.join("color.png")).unwrap();
+        let mut bin = Vec::new();
+        for v in [[0.0f32, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.02, 0.0]] {
+            v.iter().for_each(|f| bin.extend_from_slice(&f.to_le_bytes()));
+        }
+        for v in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {
+            v.iter().for_each(|f| bin.extend_from_slice(&f.to_le_bytes()));
+        }
+        std::fs::write(dir.join("part.bin"), &bin).unwrap();
+        let gltf = json!({
+            "asset": { "version": "2.0" }, "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": [{ "mesh": 0 }],
+            "buffers": [{ "uri": "part.bin", "byteLength": bin.len() }],
+            "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 24 }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [0.01, 0.02, 0] },
+                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" }
+            ],
+            "images": [{ "uri": "color.png" }, { "uri": "orm.png" }],
+            "textures": [{ "source": 0 }, { "source": 1 }],
+            "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "metallicRoughnessTexture": { "index": 1 } }, "occlusionTexture": { "index": 1 } }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "material": 0 }] }]
+        });
+        let path = dir.join("trigger.gltf");
+        std::fs::write(&path, gltf.to_string()).unwrap();
+        let mut m = sample_gun();
+        let mut spec = m.gun.clone().unwrap();
+        let o = Object::new(Kind::Prop { model: path.to_string_lossy().to_string(), scale: Vec3::splat(100.0), roblox_mesh_id: String::new() }, Vec3::ZERO, [255; 3], Material::SmoothPlastic);
+        let id = m.add(o);
+        spec.parts.retain(|p| p.role != Role::Trigger);
+        spec.set_role(id, Some(Role::Trigger));
+        m.gun = Some(spec);
+        let bytes = pack_bytes(&m, &mut ModelCache::default()).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut glb = Vec::new();
+        za.by_name(&format!("models/{}/trigger.glb", slug_of(&m))).unwrap().read_to_end(&mut glb).unwrap();
+        let jl = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&glb[20..20 + jl]).unwrap();
+        let mat = doc["materials"].as_array().and_then(|ms| ms.iter().find(|m| m["occlusionTexture"].is_object())).cloned();
+        let mat = mat.unwrap_or_else(|| panic!("a material with occlusion: {doc}"));
+        // one picture for both slots, not a second copy
+        assert_eq!(mat["occlusionTexture"]["index"], mat["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"], "{mat}");
+        assert_eq!(doc["images"].as_array().map(|a| a.len()), Some(2), "{doc}");
+    }
+
+    #[test]
     fn export_needs_a_base_and_a_model_or_a_reskin() {
         let mut m = sample_gun();
         m.gun.as_mut().unwrap().base.clear();
