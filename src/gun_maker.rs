@@ -1330,6 +1330,34 @@ mod tests {
         assert!(v["points"]["attach_point"].is_object());
     }
 
+    /// An imported model (meters, scaled 100x to cm like "Import model…" does) keeps its small triangles: the
+    /// exporter divides a prop's positions by its scale, and its degenerate-triangle test used to run on those
+    /// shrunken positions, so every triangle under ~5 cm² (a trigger, a whole small gun) was dropped.
+    #[test]
+    fn an_imported_model_keeps_its_small_triangles() {
+        let dir = std::env::temp_dir().join("anvil_gm_test_small_model");
+        let _ = std::fs::create_dir_all(&dir);
+        let obj = dir.join("trigger.obj");
+        // a 1 cm x 2 cm plate, in meters
+        std::fs::write(&obj, "v 0 0 0\nv 0.01 0 0\nv 0.01 0.02 0\nv 0 0.02 0\nf 1 2 3\nf 1 3 4\n").unwrap();
+        let mut m = sample_gun();
+        let mut spec = m.gun.clone().unwrap();
+        let mut o = Object::new(Kind::Prop { model: obj.to_string_lossy().to_string(), scale: Vec3::splat(100.0), roblox_mesh_id: String::new() }, Vec3::ZERO, [255; 3], Material::SmoothPlastic);
+        o.name = "imported trigger".into();
+        let id = m.add(o);
+        spec.parts.retain(|p| p.role != Role::Trigger);
+        spec.set_role(id, Some(Role::Trigger));
+        m.gun = Some(spec);
+        let bytes = pack_bytes(&m, &mut ModelCache::default()).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut glb = Vec::new();
+        za.by_name(&format!("models/{}/trigger.glb", slug_of(&m))).unwrap().read_to_end(&mut glb).unwrap();
+        let jl = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&glb[20..20 + jl]).unwrap();
+        let tris: u64 = doc["meshes"].as_array().map(|ms| ms.iter().flat_map(|m| m["primitives"].as_array().cloned().unwrap_or_default()).map(|p| doc["accessors"][p["attributes"]["POSITION"].as_u64().unwrap() as usize]["count"].as_u64().unwrap() / 3).sum()).unwrap_or(0);
+        assert_eq!(tris, 2, "both triangles of the 2 cm² plate are exported: {doc}");
+    }
+
     #[test]
     fn export_needs_a_base_and_a_model_or_a_reskin() {
         let mut m = sample_gun();

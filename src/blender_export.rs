@@ -203,7 +203,9 @@ impl Doc {
                 let t = wm.mesh.tris[ti];
                 let (a, b, c) = (local(wm.pos[t[0] as usize]), local(wm.pos[t[1] as usize]), local(wm.pos[t[2] as usize]));
                 let n = (b - a).cross(c - a);
-                if n.length_squared() < 1e-14 {
+                // degenerate at its real size: a prop's positions are divided by its scale here (the node carries
+                // it), so a Gun Maker model (meters, scale 100) would otherwise lose every triangle under ~5 cm²
+                if ((b - a) * sc).cross((c - a) * sc).length_squared() < 1e-14 || n.length_squared() == 0.0 {
                     continue;
                 }
                 let n = n.normalize();
