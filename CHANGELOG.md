@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.4
+
+### Gun Maker, Item Maker and Wearable Maker
+- **Small parts export again.** Imported models (Sketchfab, glTF, FBX, OBJ) lost every
+  triangle smaller than about 5 cm² when exported, so triggers, bolts, safeties, magazines
+  and even whole small guns came out as empty part files and showed nothing in game.
+  Only true slivers are dropped now. Re-export any gun, item or wearable pack made with
+  1.2.3 or older.
+
 ## 1.2.3
 
 ### Controls
