@@ -52,16 +52,29 @@ pub const ITEM_FORMAT: u32 = crate::gun_maker::ITEM_FORMAT;
 /// Where a wearable is worn: the game's `ItemWearableDef.Slot` (only those worn as the item itself on a link).
 /// Chest (shirts, vests, chest rigs) rides on the torso like a backpack, so both can be worn at once: H3VR2Lib puts the
 /// pack's slot on its copy of the base, so a chest piece is built on a backpack base (its worn frame is the torso link).
+/// Shirt and Pants are the Clothing+ plugin's two slots (the game has none free for them): built on the game's Handy
+/// Outfit, whose worn model is skinned to the body, and Clothing+ bends the model with the sosig (its origin is the
+/// torso link, as the chest's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Slot {
     Head,
     Face,
     Backpack,
     Chest,
+    Shirt,
+    Pants,
 }
 
+/// The base every Clothing+ shirt and pants is built on.
+pub const CLOTHING_BASE: &str = "extref://footlong.base/Item/Outfit_Handy";
+
 impl Slot {
-    pub const ALL: [Slot; 4] = [Slot::Head, Slot::Face, Slot::Chest, Slot::Backpack];
+    pub const ALL: [Slot; 6] = [Slot::Head, Slot::Face, Slot::Chest, Slot::Backpack, Slot::Shirt, Slot::Pants];
+
+    /// Clothing+'s slots (need the plugin, the Handy Outfit base).
+    pub fn is_clothing(self) -> bool {
+        matches!(self, Slot::Shirt | Slot::Pants)
+    }
 
     /// The JSON value (the game's slot name, lower case).
     pub fn key(self) -> &'static str {
@@ -70,6 +83,8 @@ impl Slot {
             Slot::Face => "face",
             Slot::Backpack => "backpack",
             Slot::Chest => "chest",
+            Slot::Shirt => "shirt",
+            Slot::Pants => "pants",
         }
     }
 
@@ -82,7 +97,9 @@ impl Slot {
             Slot::Head => "Head (hats, helmets)",
             Slot::Face => "Face (glasses, masks)",
             Slot::Backpack => "Back (backpacks)",
-            Slot::Chest => "Chest (shirts, vests, rigs)",
+            Slot::Chest => "Chest (vests, rigs)",
+            Slot::Shirt => "Shirt (Clothing+)",
+            Slot::Pants => "Pants (Clothing+)",
         }
     }
 
@@ -90,7 +107,7 @@ impl Slot {
     pub fn link(self) -> &'static str {
         match self {
             Slot::Head | Slot::Face => "head",
-            Slot::Backpack | Slot::Chest => "torso",
+            Slot::Backpack | Slot::Chest | Slot::Shirt | Slot::Pants => "torso",
         }
     }
 
@@ -99,7 +116,9 @@ impl Slot {
             Slot::Head => "The head slot: one hat or helmet at a time. It sits on the middle of the sosig's head (the origin here); +Z is where the face looks.",
             Slot::Face => "The face slot: glasses, goggles, masks. Worn with a hat. The same head point as hats; +Z is where the face looks.",
             Slot::Backpack => "The back slot: backpacks. It rides on the middle of the sosig's torso (the origin here); it hangs behind, toward -Z.",
-            Slot::Chest => "The chest slot: shirts, vests, chest rigs. Worn with a backpack. The same torso point as backpacks (the origin here); +Z is the front. Build it on a backpack base (the Shirt start uses the HEDC sling).",
+            Slot::Chest => "The chest slot: vests, chest rigs. Worn with a backpack. The same torso point as backpacks (the origin here); +Z is the front. Build it on a backpack base (the Vest start uses the HEDC sling).",
+            Slot::Shirt => "Clothing+'s shirt slot: tees, shirts, jackets, worn under a rig and with a backpack. Needs the Clothing+ plugin and the Handy Outfit base. The origin is the torso link (1.1 m above the feet); +Z is the front. It bends with the body at the waist.",
+            Slot::Pants => "Clothing+'s pants slot. Needs the Clothing+ plugin and the Handy Outfit base. The origin is the torso link (1.1 m above the feet), so the legs hang below it to the feet (-110 cm); +Z is the front. They bend with the body at the hip and knee.",
         }
     }
 
@@ -108,7 +127,11 @@ impl Slot {
         let n = name.to_ascii_lowercase();
         if n.contains("backpack") || n.contains("bag") {
             Slot::Backpack
-        } else if n.ends_with("rig") || ["chestrig", "vest", "shirt", "jacket", "platecarrier"].iter().any(|k| n.contains(k)) {
+        } else if ["pants", "trousers", "jeans", "shorts"].iter().any(|k| n.contains(k)) {
+            Slot::Pants
+        } else if ["shirt", "jacket", "hoodie", "sweater", "tee_", "_tee"].iter().any(|k| n.contains(k)) {
+            Slot::Shirt
+        } else if n.ends_with("rig") || ["chestrig", "vest", "platecarrier"].iter().any(|k| n.contains(k)) {
             Slot::Chest
         } else if ["glasses", "mask", "eyepro", "shield", "goggle"].iter().any(|k| n.contains(k)) {
             Slot::Face
@@ -453,8 +476,16 @@ pub fn template_base(template: &str) -> (&'static str, Category, Storage, f32) {
 }
 
 /// Wearable Maker starts (key, menu label): each on a game wearable you can spawn.
-pub const WEAR_TEMPLATES: [(&str, &str); 6] =
-    [("hat", "Hat (on the hard hat)"), ("helmet", "Helmet"), ("glasses", "Glasses"), ("mask", "Gas mask / face mask"), ("backpack", "Backpack"), ("shirt", "Shirt / vest / chest rig (chest slot)")];
+pub const WEAR_TEMPLATES: [(&str, &str); 8] = [
+    ("hat", "Hat (on the hard hat)"),
+    ("helmet", "Helmet"),
+    ("glasses", "Glasses"),
+    ("mask", "Gas mask / face mask"),
+    ("backpack", "Backpack"),
+    ("vest", "Vest / chest rig (chest slot)"),
+    ("shirt", "Shirt (Clothing+ shirt slot)"),
+    ("pants", "Pants (Clothing+ pants slot)"),
+];
 
 /// A wearable start's game base, slot and mass (kg).
 pub fn wear_template_base(template: &str) -> (&'static str, Slot, f32) {
@@ -464,7 +495,10 @@ pub fn wear_template_base(template: &str) -> (&'static str, Slot, f32) {
         "mask" => ("extref://footlong.base/SosigHeadwear_OperatorGasmask", Slot::Face, 0.6),
         "backpack" => ("extref://footlong.base/Item/SosigBackpack_Bandito", Slot::Backpack, 1.0),
         // a chest piece rides the torso link like a backpack: a light bag's base, worn in the chest slot
-        "shirt" => ("extref://footlong.base/Item/SosigBackpack_HEDCSling", Slot::Chest, 0.3),
+        "vest" => ("extref://footlong.base/Item/SosigBackpack_HEDCSling", Slot::Chest, 0.3),
+        // Clothing+: the Handy Outfit (folded clothing you can spawn and pocket, skinned to the body when worn)
+        "shirt" => (CLOTHING_BASE, Slot::Shirt, 0.2),
+        "pants" => (CLOTHING_BASE, Slot::Pants, 0.5),
         _ => ("extref://footlong.base/SosigHeadwear_HardHat", Slot::Head, 0.4),
     }
 }
@@ -941,9 +975,15 @@ mod tests {
         }
         assert_eq!(start_map("wear:hat").item.unwrap().display_name, "My Hat");
         assert_eq!(start_map("wear:backpack").item.unwrap().wear.unwrap().slot.link(), "torso");
-        let shirt = start_map("wear:shirt").item.unwrap();
-        assert_eq!(shirt.wear.as_ref().unwrap().slot, Slot::Chest);
-        assert_eq!(shirt.wear.unwrap().slot.link(), "torso");
+        let vest = start_map("wear:vest").item.unwrap();
+        assert_eq!(vest.wear.as_ref().unwrap().slot, Slot::Chest);
+        assert_eq!(vest.wear.unwrap().slot.link(), "torso");
+        for (t, slot) in [("shirt", Slot::Shirt), ("pants", Slot::Pants)] {
+            let c = start_map(&format!("wear:{t}")).item.unwrap();
+            assert_eq!(c.base, CLOTHING_BASE, "{t}");
+            assert_eq!(c.wear.as_ref().unwrap().slot, slot, "{t}");
+            assert_eq!(c.wear.unwrap().slot.link(), "torso", "{t}: Clothing+ reads the model around the torso link");
+        }
         let r = start_map("wear:reskin:extref://footlong.base/Item/SClothing_Glasses_Tiny").item.unwrap();
         assert!(r.is_reskin());
         assert_eq!(r.wear.unwrap().slot, Slot::Face);
@@ -995,6 +1035,36 @@ mod tests {
         assert_eq!(Slot::from_key("face"), Some(Slot::Face));
         assert_eq!(Slot::from_key("chest"), Some(Slot::Chest));
         assert_eq!(Slot::guess("extref://footlong.base/Item/ScoutRig"), Slot::Chest);
+        assert_eq!(Slot::guess("m81_woodland_jacket"), Slot::Shirt);
+        assert_eq!(Slot::guess("black_cargo_pants"), Slot::Pants);
+        assert_eq!(Slot::guess("woodland_chest_rig"), Slot::Chest);
+        for s in Slot::ALL {
+            assert_eq!(Slot::from_key(s.key()), Some(s));
+        }
+        assert!(Slot::Shirt.is_clothing() && Slot::Pants.is_clothing() && !Slot::Chest.is_clothing());
+    }
+
+    #[test]
+    fn pants_export_for_clothing_plus() {
+        let mut m = start_map("wear:pants");
+        let mut spec = m.item.clone().unwrap();
+        // two legs hanging from the torso link down to the feet
+        for x in [-8.0, 8.0] {
+            let id = m.add(Object::brush(Shape::Box, Vec3::new(14.0, 80.0, 16.0), Vec3::new(x, -60.0, 0.0), [30, 30, 32], Material::SmoothPlastic));
+            spec.set_role(id, Some(Role::Body));
+        }
+        m.item = Some(spec);
+        let bytes = pack_bytes(&m, &mut ModelCache::default()).unwrap();
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut item = String::new();
+        za.by_name("items/my_pants.json").unwrap().read_to_string(&mut item).unwrap();
+        let v: Value = serde_json::from_str(&item).unwrap();
+        assert_eq!(v["kind"], "wearable");
+        assert_eq!(v["wearable"]["slot"], "pants");
+        assert_eq!(v["base"], CLOTHING_BASE);
+        // below the torso link: legs
+        let y = v["bounds"]["center"][1].as_f64().unwrap();
+        assert!(y < -0.4 && y > -0.8, "{y}");
     }
 
     #[test]

@@ -34,7 +34,13 @@ impl AnvilApp {
         self.selection.clear();
         // a wearable: the whole head (or torso) it's worn on, not just its grab points
         if let Some(w) = self.map.item.as_ref().and_then(|s| s.wear.as_ref()) {
-            let (mn, mx) = if w.slot.link() == "torso" { (Vec3::new(-30.0, -45.0, -50.0), Vec3::new(30.0, 45.0, 25.0)) } else { (Vec3::new(-22.0, -20.0, -22.0), Vec3::new(22.0, 38.0, 24.0)) };
+            let (mn, mx) = if w.slot == Slot::Pants {
+                (Vec3::new(-30.0, -112.0, -30.0), Vec3::new(30.0, -10.0, 30.0))
+            } else if w.slot.link() == "torso" {
+                (Vec3::new(-30.0, -45.0, -50.0), Vec3::new(30.0, 45.0, 25.0))
+            } else {
+                (Vec3::new(-22.0, -20.0, -22.0), Vec3::new(22.0, 38.0, 24.0))
+            };
             self.focus_box(mn, mx);
         }
         self.status = if self.map.item.as_ref().is_some_and(|s| s.is_wearable()) {
@@ -416,7 +422,8 @@ impl AnvilApp {
                     // a wearable goes where its new base is worn
                     if let (Some(w), Some(bw)) = (it.wear.as_mut(), gun_ref::info(&r).and_then(|i| i.wearable.clone())) {
                         // a chest piece stays in the chest slot on a torso base (a bag's base is how it's built)
-                        let keep = w.slot == Slot::Chest && bw.link == "torso";
+                        // Clothing+ shirts and pants stay theirs on the outfit base they are built on
+                        let keep = (w.slot == Slot::Chest && bw.link == "torso") || (w.slot.is_clothing() && bw.slot == "outfit");
                         if let (false, Some(s)) = (keep, Slot::from_key(&bw.slot)) {
                             w.slot = s;
                         }
@@ -579,7 +586,16 @@ pub(crate) fn item_issues(map: &crate::map::Map, spec: &item_maker::ItemSpec) ->
             }
         }
     }
-    if let Some(w) = &spec.wear {
+    if let Some(w) = spec.wear.as_ref().filter(|w| w.slot.is_clothing()) {
+        if spec.base != item_maker::CLOTHING_BASE {
+            out.push(Issue::error(format!(
+                "{} is built on the Handy Outfit ({}): Clothing+ skins its worn model to the body. Pick that base.",
+                w.slot.label(),
+                gun_ref::short(item_maker::CLOTHING_BASE)
+            )));
+        }
+        out.push(Issue::warn(format!("{} needs the Clothing+ plugin on the headset (without it the game sees an outfit).", w.slot.label())));
+    } else if let Some(w) = &spec.wear {
         match gun_ref::info(&spec.base).map(|i| if i.wear_read { Some(i.wearable.clone()) } else { None }) {
             Some(None) => out.push(Issue::warn(format!("Read {} from your game files again (Game reference) so Anvil knows where the game wears it.", gun_ref::short(&spec.base)))),
             Some(Some(None)) => out.push(Issue::error(format!("{} isn't something you wear: pick a game hat, helmet, glasses, mask or backpack as the base.", gun_ref::short(&spec.base)))),
@@ -587,7 +603,7 @@ pub(crate) fn item_issues(map: &crate::map::Map, spec: &item_maker::ItemSpec) ->
                 out.push(Issue::error(format!("The base is worn on the sosig's {} but {} rides on its {}: pick a base for that slot.", bw.link, w.slot.label(), w.slot.link())))
             }
             Some(Some(Some(bw))) if bw.mode == "other" => out.push(Issue::warn(format!(
-                "{} puts a separate fitted model on the body when worn, and your parts follow that model's origin (not checked in game). For a piece modelled on the torso, use a backpack base (the Shirt start's HEDC sling) in the Chest slot.",
+                "{} puts a separate fitted model on the body when worn, and your parts follow that model's origin (not checked in game). For a piece modelled on the torso, use a backpack base (the Vest start's HEDC sling) in the Chest slot, or the Shirt / Pants slots (Clothing+).",
                 gun_ref::short(&spec.base)
             ))),
             _ => {}
