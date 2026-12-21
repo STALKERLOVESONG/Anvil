@@ -1352,6 +1352,134 @@ mod tests {
         }
     }
 
+    /// Bakes a real map the way the .mustard export does and renders views of it the way the game shows a
+    /// lightmapped level (texture x lightmap, nothing else), plus a false-color picture of the light alone:
+    /// `ANVIL_MAP=<map.anvil> ANVIL_OUT=<dir> ANVIL_VIEWS=<views.json> [ANVIL_LM=<LmSettings.json>]
+    /// cargo test --release bake_views_from_env -- --ignored --nocapture`
+    /// views.json: `[{"name": "hall", "eye": [x, y, z], "target": [x, y, z]}, ...]` in studs.
+    #[test]
+    #[ignore]
+    fn bake_views_from_env() {
+        use crate::bake::{push_caster, Bvh, Tri};
+        let (src, dst) = (std::env::var("ANVIL_MAP").unwrap(), std::env::var("ANVIL_OUT").unwrap());
+        let views: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("ANVIL_VIEWS").unwrap()).unwrap()).unwrap();
+        let map = Map::load(std::path::Path::new(&src)).unwrap();
+        let lm: LmSettings = std::env::var("ANVIL_LM").ok().filter(|p| !p.is_empty()).map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_default();
+        let sun = crate::lighting::sun_dir(-55.0, 45.0);
+        let mut models = ModelCache::default();
+        let b = bake(&map, &mut models, sun, &lm, &LmProgress::default(), &AtomicBool::new(false)).unwrap();
+        println!("{} atlases, {} texels, {:.1} texels/m, {} ms", b.atlases.len(), b.texels, b.texels_per_meter, b.millis);
+        std::fs::create_dir_all(&dst).unwrap();
+        let k = crate::export_mustard::METERS_PER_STUD;
+        let map = &*crate::gun_ref::without_game_assets(&map);
+        // the lightmapped objects, as the game draws them
+        struct Ob {
+            wm: WorldMesh,
+            lo: LmObject,
+            pics: Vec<Option<image::RgbImage>>,
+        }
+        let mut obs: Vec<Ob> = Vec::new();
+        let mut tris: Vec<Tri> = Vec::new();
+        for o in &map.objects {
+            let Some(lo) = b.objects.get(&o.id) else { continue };
+            let wm = world_mesh(o, &map.textures, &mut models);
+            if wm.alpha < 0.5 {
+                continue; // glass: look through it
+            }
+            let pos: Vec<Vec3> = wm.pos.iter().map(|p| *p * k).collect();
+            for (ti, t) in wm.mesh.tris.iter().enumerate() {
+                let (a, b2, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+                if (b2 - a).cross(c - a).length_squared() > 1e-14 {
+                    push_caster(&mut tris, [a, b2, c], [Vec2::ZERO, Vec2::X, Vec2::Y], (obs.len() as u32, ti as u32), 0);
+                }
+            }
+            let pics = wm.texs.iter().map(|t| crate::texture::open_image(&t.image).map(|i| i.thumbnail(256, 256).to_rgb8())).collect();
+            obs.push(Ob { wm, lo: lo.clone(), pics });
+        }
+        let bvh = Bvh::build(tris);
+        let light_at = |oi: usize, ti: usize, b1: f32, b2: f32| -> ([f32; 3], [f32; 3]) {
+            let ob = &obs[oi];
+            let uv = ob.lo.tri_uv[ti];
+            let q = uv[0] * (1.0 - b1 - b2) + uv[1] * b1 + uv[2] * b2;
+            let a = &b.atlases[ob.lo.atlas];
+            let so = ob.lo.scale_offset;
+            let (x, y) = (((so[2] + q.x * so[0]) * a.width as f32) as u32, ((so[3] + q.y * so[1]) * a.height as f32) as u32);
+            let l = a.texels[(y.min(a.height - 1) * a.width + x.min(a.width - 1)) as usize];
+            let slot = ob.wm.tri_tex.get(ti).copied().unwrap_or(NO_TEX);
+            let alb = match (slot != NO_TEX).then(|| ob.wm.texs.get(slot as usize)).flatten() {
+                Some(t) => {
+                    let base = match (ob.pics.get(slot as usize).and_then(|p| p.as_ref()), ob.wm.tri_uv.get(ti)) {
+                        (Some(p), Some(tu)) => {
+                            let u = tu[0] * (1.0 - b1 - b2) + tu[1] * b1 + tu[2] * b2;
+                            let (px, py) = ((u.x.rem_euclid(1.0) * p.width() as f32) as u32, (u.y.rem_euclid(1.0) * p.height() as f32) as u32);
+                            let c = p.get_pixel(px.min(p.width() - 1), py.min(p.height() - 1));
+                            [lin(c[0]), lin(c[1]), lin(c[2])]
+                        }
+                        _ => [0.5; 3],
+                    };
+                    [base[0] * lin(t.tint[0]), base[1] * lin(t.tint[1]), base[2] * lin(t.tint[2])]
+                }
+                None => [lin(ob.wm.color[0]), lin(ob.wm.color[1]), lin(ob.wm.color[2])],
+            };
+            (l, alb)
+        };
+        let srgb = |v: f32| {
+            let v = v.clamp(0.0, 1.0);
+            ((if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }) * 255.0) as u8
+        };
+        // light alone: black < 0.05, blue 0.15, green 0.5, yellow 1, red 2, white >= 4
+        let heat = |l: f32| -> [u8; 3] {
+            const STOPS: [(f32, [f32; 3]); 6] = [(0.05, [0.0, 0.0, 0.0]), (0.15, [0.0, 0.0, 1.0]), (0.5, [0.0, 0.8, 0.0]), (1.0, [1.0, 1.0, 0.0]), (2.0, [1.0, 0.0, 0.0]), (4.0, [1.0, 1.0, 1.0])];
+            if l <= STOPS[0].0 {
+                return [0, 0, 0];
+            }
+            for w in STOPS.windows(2) {
+                if l <= w[1].0 {
+                    let t = (l.ln() - w[0].0.ln()) / (w[1].0.ln() - w[0].0.ln());
+                    return [0, 1, 2].map(|c| ((w[0].1[c] + (w[1].1[c] - w[0].1[c]) * t) * 255.0) as u8);
+                }
+            }
+            [255, 255, 255]
+        };
+        for v in views.as_array().unwrap() {
+            let name = v["name"].as_str().unwrap();
+            let p = |key: &str| Vec3::new(v[key][0].as_f64().unwrap() as f32, v[key][1].as_f64().unwrap() as f32, v[key][2].as_f64().unwrap() as f32) * k;
+            let (eye, target) = (p("eye"), p("target"));
+            let (w, h) = (480u32, 300u32);
+            let fwd = (target - eye).normalize();
+            let right = fwd.cross(Vec3::Y).normalize();
+            let up = right.cross(fwd);
+            let tan = (90f32.to_radians() * 0.5).tan();
+            let mut img = image::RgbImage::new(w * 2, h);
+            let mut lums: Vec<f32> = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let sx = ((x as f32 + 0.5) / w as f32 * 2.0 - 1.0) * tan;
+                    let sy = (1.0 - (y as f32 + 0.5) / h as f32 * 2.0) * tan * h as f32 / w as f32;
+                    let d = (fwd + right * sx + up * sy).normalize();
+                    let (shade, l) = match bvh.closest(eye, d, 1.0e4) {
+                        Some(hit) => {
+                            let tri = &bvh.tris[hit.tri as usize];
+                            let (b1, b2) = tri.original(hit.u, hit.v);
+                            let (l, a) = light_at(tri.src.0 as usize, tri.src.1 as usize, b1, b2);
+                            ([0, 1, 2].map(|c| srgb(l[c] * a[c])), 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2])
+                        }
+                        None => ([140, 170, 210], -1.0),
+                    };
+                    img.put_pixel(x, y, image::Rgb(shade));
+                    img.put_pixel(x + w, y, image::Rgb(if l < 0.0 { [140, 170, 210] } else { heat(l) }));
+                    if l >= 0.0 {
+                        lums.push(l);
+                    }
+                }
+            }
+            lums.sort_by(|a, b| a.total_cmp(b));
+            let pc = |q: f32| lums.get(((lums.len() as f32 - 1.0) * q) as usize).copied().unwrap_or(0.0);
+            println!("{name}: light p5 {:.2} p50 {:.2} p95 {:.2} max {:.2}", pc(0.05), pc(0.5), pc(0.95), pc(1.0));
+            img.save(format!("{dst}/{name}.png")).unwrap();
+        }
+    }
+
     #[test]
     fn rgbe_round_trips() {
         for c in [[0.0, 0.0, 0.0], [1.0, 0.5, 0.25], [12.0, 0.01, 3.0], [0.001, 0.002, 0.0005]] {
