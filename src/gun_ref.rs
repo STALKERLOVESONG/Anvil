@@ -836,6 +836,9 @@ pub fn grip_pose(spec: &GunSpec, p: Point, hp: &HandPose) -> Option<Arc<PoseData
         return pose(b);
     }
     let info = info(&spec.base)?;
+    if let Some(g) = hp.index.and_then(|i| info.grips.get(i as usize)) {
+        return pose(g.pose.as_deref()?);
+    }
     pose(base_grip(&info, p)?.pose.as_deref()?)
 }
 

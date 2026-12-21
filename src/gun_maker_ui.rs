@@ -177,6 +177,7 @@ impl AnvilApp {
                         if spec.points.iter().any(|t| t.object == id) {
                             let mut pose = spec.points.iter().find(|t| t.object == id).and_then(|t| t.pose.clone()).unwrap_or_default();
                             let using = gun_ref::grip_pose(&before, p, &pose).map(|d| d.name.clone());
+                            base_grab_ui(ui, &mut pose, gun_ref::info(&before.base).as_deref(), p);
                             hand_pose_ui(ui, &mut pose, using);
                             if let Some(tag) = spec.points.iter_mut().find(|t| t.object == id) {
                                 tag.pose = Some(pose);
@@ -454,7 +455,7 @@ impl AnvilApp {
         o.folder = Some(folder);
         let id = self.map.add(o);
         if let Some(spec) = self.map.gun.as_mut() {
-            let pose = p.is_grip().then(|| HandPose { trigger_finger: p == Point::GripMain, ..HandPose::default() });
+            let pose = p.is_grip().then(|| HandPose { trigger_finger: p == Point::GripMain, rotate: p.is_extra_grip(), ..HandPose::default() });
             spec.points.push(gun_maker::PointTag { object: id, point: p, pose });
         }
         self.selection = vec![id];
@@ -496,6 +497,26 @@ impl AnvilApp {
             Err(e) => format!("Export failed: {e}"),
         };
     }
+}
+
+/// Which of the base gun's grabs a grip point moves (needed for the Other grabs).
+fn base_grab_ui(ui: &mut egui::Ui, pose: &mut HandPose, info: Option<&gun_ref::RefInfo>, p: Point) {
+    let Some(info) = info else { return };
+    let name = |i: u32| info.grips.get(i as usize).map(|g| format!("{i}. {}{}", g.name.trim_start_matches('_'), if g.active { "" } else { " (off)" })).unwrap_or_else(|| format!("{i}. (not in the base gun)"));
+    let auto = if matches!(p, Point::GripMain | Point::GripSupport | Point::GripSlide) { "picked by the point" } else { "pick one" };
+    ui.horizontal(|ui| {
+        ui.label("Base grab");
+        egui::ComboBox::from_id_salt("base_grab")
+            .selected_text(pose.index.map(name).unwrap_or_else(|| auto.to_string()))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pose.index, None, auto);
+                for i in 0..info.grips.len() as u32 {
+                    ui.selectable_value(&mut pose.index, Some(i), name(i));
+                }
+            })
+            .response
+            .on_hover_text("The base gun's grab this grip moves and turns, by its number in the game's list. Grabs you don't move stay where the base gun has them.");
+    });
 }
 
 fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {

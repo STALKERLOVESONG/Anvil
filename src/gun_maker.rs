@@ -199,13 +199,19 @@ pub enum Point {
     AttachPoint,
     /// Tube-fed guns: the loading port, where shells are pushed into the tube (H3VR2Lib keeps colliders open there).
     LoadPort,
+    /// Any other of the base gun's grabs (a stock, magazine-well or dust-cover grab), picked by its number in the
+    /// base gun's list and moved here, so it sits on your model instead of where the base gun has it.
+    GripExtra1,
+    GripExtra2,
+    GripExtra3,
+    GripExtra4,
 }
 
 impl Point {
     /// The base gun's attachment mounts, in its own order (mount_0..mount_7).
     pub const MOUNTS: [Point; 8] = [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3, Point::Mount4, Point::Mount5, Point::Mount6, Point::Mount7];
 
-    pub const ALL: [Point; 38] = [
+    pub const ALL: [Point; 42] = [
         Point::GripMain,
         Point::GripSupport,
         Point::GripSlide,
@@ -244,6 +250,10 @@ impl Point {
         Point::BoltCatch,
         Point::AttachPoint,
         Point::LoadPort,
+        Point::GripExtra1,
+        Point::GripExtra2,
+        Point::GripExtra3,
+        Point::GripExtra4,
     ];
 
     pub fn key(self) -> &'static str {
@@ -286,6 +296,10 @@ impl Point {
             Point::BoltCatch => "bolt_catch",
             Point::AttachPoint => "attach_point",
             Point::LoadPort => "load_port",
+            Point::GripExtra1 => "grip_extra_1",
+            Point::GripExtra2 => "grip_extra_2",
+            Point::GripExtra3 => "grip_extra_3",
+            Point::GripExtra4 => "grip_extra_4",
         }
     }
 
@@ -329,6 +343,10 @@ impl Point {
             Point::BoltCatch => "Bolt / slide catch",
             Point::AttachPoint => "Attach point (where it sits on the mount)",
             Point::LoadPort => "Loading port (tube-fed)",
+            Point::GripExtra1 => "Other grab 1",
+            Point::GripExtra2 => "Other grab 2",
+            Point::GripExtra3 => "Other grab 3",
+            Point::GripExtra4 => "Other grab 4",
         }
     }
 
@@ -357,6 +375,7 @@ impl Point {
             Point::BoltCatch => "BC",
             Point::AttachPoint => "AP",
             Point::LoadPort => "LP",
+            Point::GripExtra1 | Point::GripExtra2 | Point::GripExtra3 | Point::GripExtra4 => "OG",
         }
     }
 
@@ -383,11 +402,17 @@ impl Point {
             Point::BoltCatch => "Where the base gun's bolt / slide catch is (the game's part, for reference).",
             Point::AttachPoint => "Attachments: where your attachment touches the rail or thread, the arrow along the rail toward the muzzle. Starts where the base attachment's is.",
             Point::LoadPort => "Tube-fed guns: the loading port, where shells are pushed into the magazine tube. Put it in the opening (under the receiver on most shotguns); colliders stay open there and below it.",
+            Point::GripExtra1 | Point::GripExtra2 | Point::GripExtra3 | Point::GripExtra4 => "Another of the base gun's grabs (its stock, magazine-well or dust-cover grab...), picked under Hand pose > Base grab and moved here, so it sits on your model. A grab you don't place stays where the base gun has it.",
         }
     }
 
+    /// One of the Other grabs (a base grab picked by number).
+    pub fn is_extra_grip(self) -> bool {
+        matches!(self, Point::GripExtra1 | Point::GripExtra2 | Point::GripExtra3 | Point::GripExtra4)
+    }
+
     pub fn is_grip(self) -> bool {
-        matches!(self, Point::GripMain | Point::GripSupport | Point::GripSlide)
+        matches!(self, Point::GripMain | Point::GripSupport | Point::GripSlide | Point::GripExtra1 | Point::GripExtra2 | Point::GripExtra3 | Point::GripExtra4)
     }
 
     pub fn color(self) -> [u8; 3] {
@@ -422,11 +447,14 @@ pub struct HandPose {
     /// for a grip at another angle than the base gun's (a rifle wrist on a pistol-grip base, a bolt knob on the
     /// other side). Off = the hand keeps the base gun's angle wherever the point is.
     pub rotate: bool,
+    /// Which of the base gun's grabs this grip moves: its number in the base gun's list (Game reference, the order
+    /// the game lists them). None = picked by the point (main, support, slide); the Other grabs need one.
+    pub index: Option<u32>,
 }
 
 impl Default for HandPose {
     fn default() -> Self {
-        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false }
+        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false, index: None }
     }
 }
 
@@ -758,7 +786,7 @@ pub fn add_point(map: &mut Map, spec: &mut GunSpec, p: Point, pos: Vec3, rot: Qu
     o.collide = false;
     o.folder = Some(folder);
     let id = map.add(o);
-    let pose = p.is_grip().then(|| HandPose { trigger_finger: p == Point::GripMain, ..HandPose::default() });
+    let pose = p.is_grip().then(|| HandPose { trigger_finger: p == Point::GripMain, rotate: p.is_extra_grip(), ..HandPose::default() });
     spec.points.push(PointTag { object: id, point: p, pose });
     id
 }
@@ -923,6 +951,9 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
             let mut g = json!({ "point": t.point.key(), "hand": p.hand, "pose": { "base": p.base, "curl": p.curl, "triggerFinger": p.trigger_finger } });
             if p.rotate {
                 g["rotate"] = json!(true);
+            }
+            if let Some(i) = p.index {
+                g["index"] = json!(i);
             }
             g
         })
@@ -1374,6 +1405,23 @@ mod tests {
         assert!(back.points.iter().any(|t| t.pose.as_ref().is_some_and(|p| p.rotate)));
         let old: HandPose = serde_json::from_str(r#"{"base":"","curl":[0,0,0,0,0],"trigger_finger":true,"hand":"both"}"#).unwrap();
         assert!(!old.rotate, "maps saved before keep their grips unturned");
+    }
+
+    #[test]
+    fn another_base_grab_is_moved_by_its_number() {
+        let mut m = sample_gun();
+        let mut spec = m.gun.clone().unwrap();
+        let id = add_point(&mut m, &mut spec, Point::GripExtra1, Vec3::new(0.0, -2.0, -30.0), Quat::from_rotation_x(0.2));
+        let tag = spec.points.iter_mut().find(|t| t.object == id).unwrap();
+        assert!(tag.pose.as_ref().unwrap().rotate, "an other grab turns with its arrow from the start");
+        tag.pose.as_mut().unwrap().index = Some(3);
+        m.gun = Some(spec);
+        let (_, v) = item_of(&m);
+        let g = v["grips"].as_array().unwrap().iter().find(|g| g["point"] == "grip_extra_1").cloned().unwrap();
+        assert_eq!(g["index"], 3);
+        assert_eq!(g["rotate"], true);
+        assert!(v["points"]["grip_extra_1"]["pos"].is_array());
+        assert!(v["grips"].as_array().unwrap().iter().filter(|g| g["point"] != "grip_extra_1").all(|g| g.get("index").is_none()), "the named grips are still picked by the loader");
     }
 
     #[test]
