@@ -500,13 +500,20 @@ impl Server {
         let target = v3(a, "target").ok_or("target [x, y, z] needed")?;
         let (w, h) = (f(a, "width", 960.0).clamp(64.0, 1920.0), f(a, "height", 540.0).clamp(64.0, 1080.0));
         // as the game shows it: collision-only boxes (*_col, UCX_*) are invisible there
-        let scene = if self.map.objects.iter().any(crate::export_mustard::is_collision_only) {
+        let mut scene = if self.map.objects.iter().any(crate::export_mustard::is_collision_only) {
             let mut shown = self.map.clone();
             shown.objects.retain(|o| !crate::export_mustard::is_collision_only(o));
             crate::mesh::build_scene(&shown, &mut self.models)
         } else {
             crate::mesh::build_scene(&self.map, &mut self.models)
         };
+        // a gun map: the game's posed hand on every grip point (as the Gun Maker shows a selected one)
+        if a.get("gun_hands").and_then(|x| x.as_bool()).unwrap_or(false) {
+            if let Some(spec) = self.map.gun.as_ref() {
+                let grips: Vec<u64> = spec.points.iter().filter(|t| t.point.is_grip()).map(|t| t.object).collect();
+                scene.extend(crate::gun_ref::overlays(&self.map, &mut self.models, &grips));
+            }
+        }
         let ctx = eframe::egui::Context::default();
         let rect = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(w, h));
         let cam = Camera::looking_at(eye, target);
@@ -648,7 +655,7 @@ fn tools() -> Value {
         { "name": "import_map_model", "description": "Import a whole level modelled in Blender (or anything else) from .fbx, .glb/.gltf or .obj into the open map: every mesh object becomes a prop with its own materials, textures and UVs (UV1 = lightmap UVs), Y up, real size (1 stud = 0.28 m; scale multiplies). Names: *_col / UCX_* = collision only, *_nocol = no collision, *_spawn_player / *_spawn_enemy = spawns (facing the empty's -Y in Blender). Objects with children become folders, all under a folder named after the file. Importing the same file again replaces the last import (replace: false to keep it). apply_transform: bake rotation/scale into the meshes.", "inputSchema": obj(json!({ "path": { "type": "string" }, "scale": { "type": "number" }, "apply_transform": { "type": "boolean" }, "replace": { "type": "boolean" } }), &["path"]) },
         { "name": "import_bsp", "description": "Import a Source engine map (.bsp from Garry's Mod / Half-Life 2) into the open map: brushes become editable meshes with their textures, plus terrain, props, lights and spawns, under one folder named after the map.", "inputSchema": obj(json!({ "path": { "type": "string" }, "scale": { "type": "number" }, "props": { "type": "boolean" } }), &["path"]) },
         { "name": "model_bounds", "description": "A model file's size (at scale 1).", "inputSchema": obj(json!({ "model": { "type": "string" } }), &["model"]) },
-        { "name": "render", "description": "Render the map from eye [x,y,z] looking at target [x,y,z] (Anvil's 3D view, lit) and return the picture. Collision-only objects (*_col, UCX_*) are left out, as in the game.", "inputSchema": obj(json!({ "eye": xyz, "target": xyz, "width": { "type": "number" }, "height": { "type": "number" }, "fov": { "type": "number" }, "lighting": { "type": "integer", "description": "0 flat .. 4 best" }, "enhanced": { "type": "boolean", "description": "Baked lighting and post-processing, as the playtest shows (bakes first)" } }), &["eye", "target"]) },
+        { "name": "render", "description": "Render the map from eye [x,y,z] looking at target [x,y,z] (Anvil's 3D view, lit) and return the picture. Collision-only objects (*_col, UCX_*) are left out, as in the game.", "inputSchema": obj(json!({ "eye": xyz, "target": xyz, "width": { "type": "number" }, "height": { "type": "number" }, "fov": { "type": "number" }, "lighting": { "type": "integer", "description": "0 flat .. 4 best" }, "enhanced": { "type": "boolean", "description": "Baked lighting and post-processing, as the playtest shows (bakes first)" }, "gun_hands": { "type": "boolean", "description": "A Gun Maker map: show the game's posed hand on every grip point" } }), &["eye", "target"]) },
     ])
 }
 
