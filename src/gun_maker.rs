@@ -418,11 +418,15 @@ pub struct HandPose {
     pub trigger_finger: bool,
     /// "both", "right" or "left" (the other hand mirrors).
     pub hand: String,
+    /// Turn the base gun's grab point to this grip point's rotation too, not only move it (H3VR2Lib "rotate"):
+    /// for a grip at another angle than the base gun's (a rifle wrist on a pistol-grip base, a bolt knob on the
+    /// other side). Off = the hand keeps the base gun's angle wherever the point is.
+    pub rotate: bool,
 }
 
 impl Default for HandPose {
     fn default() -> Self {
-        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into() }
+        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false }
     }
 }
 
@@ -916,7 +920,11 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
         .filter(|t| t.point.is_grip() && map.get(t.object).is_some())
         .map(|t| {
             let p = t.pose.clone().unwrap_or_default();
-            json!({ "point": t.point.key(), "hand": p.hand, "pose": { "base": p.base, "curl": p.curl, "triggerFinger": p.trigger_finger } })
+            let mut g = json!({ "point": t.point.key(), "hand": p.hand, "pose": { "base": p.base, "curl": p.curl, "triggerFinger": p.trigger_finger } });
+            if p.rotate {
+                g["rotate"] = json!(true);
+            }
+            g
         })
         .collect();
     let reskin = spec.is_reskin();
@@ -1342,6 +1350,30 @@ mod tests {
         assert_eq!(v["kind"], "attachment");
         assert_eq!(v["attachment"]["mounts"], json!(["extref://footlong.base/MountType_1913Rail"]));
         assert!(v["points"]["attach_point"].is_object());
+    }
+
+    #[test]
+    fn a_turned_grip_asks_the_game_to_turn_it() {
+        let mut m = sample_gun();
+        let mut spec = m.gun.clone().unwrap();
+        let rake = Quat::from_rotation_x(32f32.to_radians());
+        spec.points.retain(|t| t.point != Point::GripSupport);
+        let id = add_point(&mut m, &mut spec, Point::GripSupport, Vec3::new(0.0, -3.0, 20.0), rake);
+        m.gun = Some(spec.clone());
+        let (_, v) = item_of(&m);
+        let g = |v: &Value| v["grips"].as_array().unwrap().iter().find(|g| g["point"] == "grip_support").cloned().unwrap();
+        assert!(g(&v).get("rotate").is_none(), "only moved unless asked: older packs stay as they were");
+        spec.points.iter_mut().find(|t| t.object == id).unwrap().pose.as_mut().unwrap().rotate = true;
+        m.gun = Some(spec);
+        let (_, v) = item_of(&m);
+        assert_eq!(g(&v)["rotate"], true);
+        let r = &v["points"]["grip_support"]["rot"];
+        let q = Quat::from_xyzw(r[0].as_f64().unwrap() as f32, r[1].as_f64().unwrap() as f32, r[2].as_f64().unwrap() as f32, r[3].as_f64().unwrap() as f32);
+        assert!(q.angle_between(rake) < 1e-3, "the point carries the grip's angle: {r}");
+        let back: GunSpec = serde_json::from_str(&serde_json::to_string(m.gun.as_ref().unwrap()).unwrap()).unwrap();
+        assert!(back.points.iter().any(|t| t.pose.as_ref().is_some_and(|p| p.rotate)));
+        let old: HandPose = serde_json::from_str(r#"{"base":"","curl":[0,0,0,0,0],"trigger_finger":true,"hand":"both"}"#).unwrap();
+        assert!(!old.rotate, "maps saved before keep their grips unturned");
     }
 
     #[test]

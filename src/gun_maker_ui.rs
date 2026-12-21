@@ -527,6 +527,9 @@ fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
         }
     });
     ui.checkbox(&mut pose.trigger_finger, "Index finger on the trigger");
+    ui.checkbox(&mut pose.rotate, "Turn the hand with the arrow").on_hover_text(
+        "On: the game turns this grip to the arrow's angle (a rifle wrist on a pistol-grip base, a bolt knob on the other side). Off: the hand keeps the base gun's angle and only moves. \"Line up with the game\" sets the arrows to the game's own angles.",
+    );
     ui.label(RichText::new("The arrow is where the hand holds: point = along the fingers' wrap (toward the muzzle), fin = back of the hand.").weak().small());
 }
 
