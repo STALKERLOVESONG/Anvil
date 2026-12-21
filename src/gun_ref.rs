@@ -832,6 +832,9 @@ pub fn base_grip<'a>(info: &'a RefInfo, p: Point) -> Option<&'a RefGrip> {
 /// The game pose a grip uses: its own "Start from" name, else the base gun's pose for that grip.
 pub fn grip_pose(spec: &GunSpec, p: Point, hp: &HandPose) -> Option<Arc<PoseData>> {
     let b = hp.base.trim();
+    if let Some(g) = donor_grab(b) {
+        return pose(g.pose.as_deref()?);
+    }
     if !b.is_empty() {
         return pose(b);
     }
@@ -840,6 +843,52 @@ pub fn grip_pose(spec: &GunSpec, p: Point, hp: &HandPose) -> Option<Arc<PoseData
         return pose(g.pose.as_deref()?);
     }
     pose(base_grip(&info, p)?.pose.as_deref()?)
+}
+
+/// A pose borrowed from another game gun, "extref://footlong.base/<Item>#<grab point or pose name>" (H3VR2Lib): that
+/// gun's grab, from the game reference (read that gun once).
+pub fn donor_grab(spec: &str) -> Option<RefGrip> {
+    let (item, name) = spec.strip_prefix("extref://")?.split_once('#')?;
+    let info = info(&format!("extref://{item}"))?;
+    let name = name.trim();
+    info.grips.iter().find(|g| g.name == name).or_else(|| info.grips.iter().find(|g| g.pose.as_deref() == Some(name))).cloned()
+}
+
+/// How the game turns a grip: to the point's angle ("Turn the hand"), to a borrowed pose's own grab, else the base
+/// gun's grab stays as the game has it; then a rake turns the hand about the palm (H3VR2Lib's RakeGrip).
+pub fn game_grip_xf(spec: &GunSpec, p: Point, hp: &HandPose, at: Vec3, point_rot: Quat) -> (Vec3, Quat) {
+    let q = |r: [f32; 4]| Quat::from_array(r).normalize();
+    let rot = if hp.rotate {
+        point_rot
+    } else if let Some(d) = donor_grab(hp.base.trim()) {
+        q(d.rot)
+    } else {
+        info(&spec.base)
+            .and_then(|i| match hp.index {
+                Some(n) => i.grips.get(n as usize).map(|g| q(g.rot)),
+                None if matches!(p, Point::GripMain | Point::GripSupport | Point::GripSlide) => base_grip(&i, p).map(|g| q(g.rot)),
+                None => None,
+            })
+            .unwrap_or(point_rot)
+    };
+    let (Some(rake), false) = (hp.rake, hp.rotate) else { return (at, rot) };
+    let Some(pose) = grip_pose(spec, p, hp) else { return (at, rot) };
+    let (bones, _) = hand_bones(&pose, hp.curl, false);
+    let (palm, axis) = (at + rot * (bones[0].0 * 100.0), rot * (bones[7].0 - bones[22].0));
+    if axis.length_squared() < 1e-12 {
+        return (at, rot);
+    }
+    let have = axis.z.atan2(axis.y).to_degrees();
+    let turn = (rake - have + 540.0).rem_euclid(360.0) - 180.0;
+    let r = Quat::from_rotation_x(turn.to_radians());
+    (palm + r * (at - palm), r * rot)
+}
+
+/// The angle (degrees from vertical, top toward the muzzle +) a pose's hand holds a grip at, turned as `rot`.
+pub fn pose_rake(pose: &PoseData, curl: [f32; 5], rot: Quat) -> f32 {
+    let (bones, _) = hand_bones(pose, curl, false);
+    let a = rot * (bones[7].0 - bones[22].0);
+    a.z.atan2(a.y).to_degrees()
 }
 
 pub fn shows_left(p: Point, hp: &HandPose) -> bool {
@@ -1064,8 +1113,12 @@ pub fn overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> Vec<Ar
             // a pose hovered in the pose menu shows on the selected grip as a preview
             let hovered = crate::maker_ref::hover_pose().and_then(|n| pose(&n));
             let Some(pose) = hovered.or_else(|| grip_pose(spec, t.point, &hp)) else { continue };
+            if hp.off {
+                continue;
+            }
             let left = shows_left(t.point, &hp);
-            if let Some(w) = hand_overlay(&pose, &hp, left, o.pos, o.rotation(), t.point.key(), &pr, map, models) {
+            let (at, rot) = game_grip_xf(spec, t.point, &hp, o.pos, o.rotation());
+            if let Some(w) = hand_overlay(&pose, &hp, left, at, rot, t.point.key(), &pr, map, models) {
                 out.push(w);
             }
         }
@@ -1489,6 +1542,37 @@ mod layout_tests {
         let (a, b) = (at(&pts, Point::ChargingRest).unwrap(), at(&pts, Point::ChargingBack).unwrap());
         assert!((a.z - b.z - 8.5).abs() < 0.01);
         assert!(at(&pts, Point::Mount0).is_none(), "another gun's mounts aren't copied");
+    }
+}
+
+#[cfg(test)]
+mod rake_tests {
+    use super::*;
+
+    /// A flat hand: every bone under the wrist, the knuckle line (index 7 -> little 22) tilted `deg` from vertical.
+    fn hand(deg: f32) -> PoseData {
+        let mut pos = vec![[0.0f32; 3]; 26];
+        let t = deg.to_radians();
+        pos[0] = [0.0, 0.0, -0.02]; // palm, under the wrist (1)
+        pos[7] = [0.0, 0.04 * t.cos(), 0.04 * t.sin()];
+        pos[22] = [0.0, -0.04 * t.cos(), -0.04 * t.sin()];
+        PoseData { name: "flat".into(), pos, rot: vec![[0.0, 0.0, 0.0, 1.0]; 26], left_pos: None, left_rot: None }
+    }
+
+    #[test]
+    fn a_rake_turns_the_hand_about_the_palm_to_the_grips_angle() {
+        let p = hand(20.0);
+        assert!((pose_rake(&p, [0.0; 5], Quat::IDENTITY) - 20.0).abs() < 0.01);
+        // what game_grip_xf does with a rake of 35 on this pose
+        let (at, rot) = (Vec3::new(0.0, -10.0, -17.0), Quat::IDENTITY);
+        let (bones, _) = hand_bones(&p, [0.0; 5], false);
+        let palm = at + rot * (bones[0].0 * 100.0);
+        let have = pose_rake(&p, [0.0; 5], rot);
+        let r = Quat::from_rotation_x((35.0 - have).to_radians());
+        let (at2, rot2) = (palm + r * (at - palm), r * rot);
+        assert!((pose_rake(&p, [0.0; 5], rot2) - 35.0).abs() < 0.01, "turned to the grip's angle");
+        let palm2 = at2 + rot2 * (bones[0].0 * 100.0);
+        assert!((palm2 - palm).length() < 1e-4, "the palm stays on the grip");
     }
 }
 

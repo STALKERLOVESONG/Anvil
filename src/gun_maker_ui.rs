@@ -548,6 +548,16 @@ fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
         }
     });
     ui.checkbox(&mut pose.trigger_finger, "Index finger on the trigger");
+    ui.horizontal(|ui| {
+        let mut on = pose.rake.is_some();
+        if ui.checkbox(&mut on, "Grip angle").on_hover_text("The real grip's angle from vertical, top toward the muzzle (a pistol grip about 20-30, a rifle wrist 30-55). The game turns the hand about the palm to it, whatever angle its pose was made for. The hand shown here is turned the same way.").changed() {
+            pose.rake = on.then_some(25.0);
+        }
+        if let Some(r) = &mut pose.rake {
+            ui.add(egui::DragValue::new(r).range(-80.0..=80.0).speed(0.5).suffix("°"));
+        }
+    });
+    ui.checkbox(&mut pose.off, "Switch this grab off").on_hover_text("For a base grab your gun has no use for (an Other grab picked by number): no hand can take it.");
     ui.checkbox(&mut pose.rotate, "Turn the hand with the arrow").on_hover_text(
         "On: the game turns this grip to the arrow's angle (a rifle wrist on a pistol-grip base, a bolt knob on the other side). Off: the hand keeps the base gun's angle and only moves. \"Line up with the game\" sets the arrows to the game's own angles.",
     );

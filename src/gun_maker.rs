@@ -450,11 +450,16 @@ pub struct HandPose {
     /// Which of the base gun's grabs this grip moves: its number in the base gun's list (Game reference, the order
     /// the game lists them). None = picked by the point (main, support, slide); the Other grabs need one.
     pub index: Option<u32>,
+    /// The real grip's angle from vertical (degrees, top toward the muzzle +): H3VR2Lib measures the pose's own angle
+    /// from its knuckles and turns the hand about the palm to this one ("rake"). Not with Turn the hand.
+    pub rake: Option<f32>,
+    /// Switch this base grab off (an Other grab the new gun has no use for: a dust cover it doesn't have).
+    pub off: bool,
 }
 
 impl Default for HandPose {
     fn default() -> Self {
-        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false, index: None }
+        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false, index: None, rake: None, off: false }
     }
 }
 
@@ -955,6 +960,12 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
             if let Some(i) = p.index {
                 g["index"] = json!(i);
             }
+            if let Some(r) = p.rake.filter(|_| !p.rotate) {
+                g["rake"] = json!(r);
+            }
+            if p.off {
+                g["off"] = json!(true);
+            }
             g
         })
         .collect();
@@ -1422,6 +1433,31 @@ mod tests {
         assert_eq!(g["rotate"], true);
         assert!(v["points"]["grip_extra_1"]["pos"].is_array());
         assert!(v["grips"].as_array().unwrap().iter().filter(|g| g["point"] != "grip_extra_1").all(|g| g.get("index").is_none()), "the named grips are still picked by the loader");
+    }
+
+    #[test]
+    fn a_grip_angle_and_a_switched_off_grab_reach_the_pack() {
+        let mut m = sample_gun();
+        let mut spec = m.gun.clone().unwrap();
+        let main = spec.point_object(&m, Point::GripMain).unwrap();
+        spec.points.iter_mut().find(|t| t.object == main).unwrap().pose.get_or_insert_with(HandPose::default).rake = Some(32.0);
+        let off = add_point(&mut m, &mut spec, Point::GripExtra2, Vec3::ZERO, Quat::IDENTITY);
+        let hp = spec.points.iter_mut().find(|t| t.object == off).unwrap().pose.as_mut().unwrap();
+        hp.index = Some(5);
+        hp.off = true;
+        m.gun = Some(spec.clone());
+        let (_, v) = item_of(&m);
+        let g = |v: &Value, k: &str| v["grips"].as_array().unwrap().iter().find(|g| g["point"] == k).cloned().unwrap();
+        assert_eq!(g(&v, "grip_main")["rake"], 32.0);
+        assert_eq!(g(&v, "grip_extra_2")["off"], true);
+        assert_eq!(g(&v, "grip_extra_2")["index"], 5);
+        assert!(g(&v, "grip_support").get("rake").is_none() && g(&v, "grip_support").get("off").is_none());
+        // a grip turned to its arrow has its absolute angle: no rake on top (the loader ignores it there too)
+        let hp = spec.points.iter_mut().find(|t| t.object == main).unwrap().pose.as_mut().unwrap();
+        hp.rotate = true;
+        m.gun = Some(spec);
+        let (_, v) = item_of(&m);
+        assert!(g(&v, "grip_main").get("rake").is_none());
     }
 
     #[test]
