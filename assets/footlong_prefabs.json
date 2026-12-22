@@ -578,11 +578,38 @@
     {
      "key": "health",
      "type": "number",
-     "default": 100,
-     "label": "Health"
+     "default": 0,
+     "label": "Health (0 = automatic: wood 200, metal 1000)"
+    },
+    {
+     "key": "hinge",
+     "type": "enum",
+     "default": "left",
+     "values": [
+      "left",
+      "right"
+     ],
+     "label": "Hinge (seen from the arrow's side)"
+    },
+    {
+     "key": "swing",
+     "type": "enum",
+     "default": "both",
+     "values": [
+      "both",
+      "front",
+      "back"
+     ],
+     "label": "Opens to"
+    },
+    {
+     "key": "open",
+     "type": "bool",
+     "default": false,
+     "label": "Starts open"
     }
    ],
-   "note": "A door H3VR2Lib builds that shots, kicks and breaching break. Put the marker at the bottom middle of the opening, the arrow across it (either way); size it to the opening."
+   "note": "A door H3VR2Lib builds that shots, kicks and breaching break. Put the marker at the bottom middle of the opening, the arrow across it; size it to the opening and leave the opening empty (no door mesh, no step). Keep the door's width free on the side(s) it swings to."
   },
   {
    "id": "breakable_window",
@@ -621,11 +648,11 @@
     {
      "key": "health",
      "type": "number",
-     "default": 20,
-     "label": "Health"
+     "default": 0,
+     "label": "Health (0 = automatic: 10)"
     }
    ],
-   "note": "A glass pane H3VR2Lib builds that breaks when shot or hit. Put the marker at the bottom middle of the window opening (the sill), the arrow across it; size it to the opening."
+   "note": "A glass pane H3VR2Lib builds that breaks when shot or hit. Put the marker at the bottom middle of the window opening (the sill), the arrow across it; size it to the opening and leave the opening empty (no glass mesh)."
   },
   {
    "id": "loadout_pod",

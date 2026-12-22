@@ -473,8 +473,10 @@ mod tests {
         assert_eq!(p[0]["options"]["height"], json!(2.05));
         assert_eq!(p[0]["options"]["material"], "wood");
         assert_eq!(p[0]["options"]["locked"], true);
+        assert_eq!(p[0]["options"]["hinge"], "left");
+        assert_eq!(p[0]["options"]["health"], json!(0.0), "0 = the loader's automatic health");
         assert_eq!(p[1]["id"], "breakable_window");
-        assert_eq!(p[1]["options"]["health"], json!(20.0));
+        assert_eq!(p[1]["options"]["width"], json!(1.0));
         assert_eq!(p[2]["options"]["outfit"], "cult");
         assert!(p[3]["options"].get("outfit").is_none(), "no outfit: left out");
     }
