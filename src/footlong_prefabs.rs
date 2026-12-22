@@ -168,7 +168,7 @@ pub fn level_json(map: &Map, k: f32) -> Vec<Value> {
                     let typed = match get(prefab).and_then(|d| d.options.iter().find(|x| &x.key == key)).map(|x| x.kind.as_str()) {
                         Some("bool") => json!(v.as_bool().unwrap_or(false)),
                         Some("int") => json!(v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).unwrap_or(0)),
-                        Some("number") => json!(v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())).unwrap_or(0.0)),
+                        Some("number" | "float") => json!(v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())).unwrap_or(0.0)),
                         _ => v.clone(),
                     };
                     opts.insert(key.clone(), typed);
@@ -279,7 +279,7 @@ pub(crate) fn inspector_ui(ui: &mut egui::Ui, prefab: &mut String, options: &mut
                     ch = true;
                 }
             }
-            "number" => {
+            "number" | "float" => {
                 let mut f = v.as_f64().unwrap_or(0.0);
                 if ui.add(egui::DragValue::new(&mut f).speed(0.01).range(0.0..=100000.0).max_decimals(3)).changed() {
                     *v = json!(f);
