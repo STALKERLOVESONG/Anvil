@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Imported models keep their own shading.** Anvil threw away the normals in glTF, FBX and
+  OBJ files and smoothed every edge under 60° again, so crisp machined parts came out soft
+  and blotchy. On **Auto** at 60° (the default) the file's own normals are now used in the
+  3D view, the light bake, the Footlong packs, the Unity and Blender exports and Roblox
+  model uploads. Flat, Smooth or any other angle still replaces them. Re-export a gun, item
+  or level to get the change. "Edit as mesh" still makes its own.
+
 ## 1.2.5
 
 ### Wearable Maker

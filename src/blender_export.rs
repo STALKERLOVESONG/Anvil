@@ -198,7 +198,7 @@ impl Doc {
             }
         }
         let decal = matches!(o.kind, Kind::Decal { .. });
-        let smooth = crate::mesh::smooth_normals(&wm.mesh.tris, &wm.pos, o.smooth_angle);
+        let smooth = crate::mesh::object_normals(o, &wm.mesh, &wm.pos);
         let mut prims = Vec::new();
         for (slot, tris) in groups {
             let (mut pos, mut nrm, mut uvs, mut uv2) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());

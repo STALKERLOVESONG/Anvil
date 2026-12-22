@@ -7100,6 +7100,91 @@ mod smooth_shading {
         assert_eq!(back.smooth_angle, crate::map::AUTO_SMOOTH);
     }
 
+    /// A cube whose file says "shade me like a ball": smoothing at 60° would never do that.
+    fn round_cube() -> TriMesh {
+        let mut m = crate::mesh::unit_box();
+        m.normal = m.pos.iter().map(|p| p.normalize()).collect();
+        m
+    }
+
+    fn cube_file(name: &str, m: &TriMesh) -> String {
+        let p = out_dir("own_normals").join(name);
+        std::fs::write(&p, crate::glb::mesh_to_glb(m, 1.0, "cube")).unwrap();
+        p.to_string_lossy().to_string()
+    }
+
+    fn prop(model: String, scale: Vec3) -> Object {
+        Object::new(Kind::Prop { model, scale, roblox_mesh_id: String::new() }, Vec3::new(3.0, 1.0, -2.0), [200; 3], Material::Plastic)
+    }
+
+    /// A model's own normals reach the glTF export, whatever the object's turn and
+    /// (uneven, tiny) scale; Flat, Smooth and other angles still replace them.
+    #[test]
+    fn models_keep_their_own_normals() {
+        for (i, scale) in [Vec3::ONE, Vec3::new(1.0, 3.0, 0.5), Vec3::splat(0.001)].into_iter().enumerate() {
+            let mut map = Map::default();
+            let mut o = prop(cube_file("round.glb", &round_cube()), scale);
+            o.rot = Vec3::new(20.0, 35.0, -50.0);
+            map.add(o);
+            let back = |map: &Map| {
+                let p = out_dir("own_normals").join(format!("export{i}.glb"));
+                std::fs::write(&p, crate::blender_export::scene_glb(map, &mut ModelCache::default(), 1.0)).unwrap();
+                crate::mesh::load_model(&p.to_string_lossy()).unwrap()
+            };
+            let o = map.objects[0].clone();
+            // a normal goes through the inverse of the scale: 1 / scale, twice over from the corner's place
+            let own = |m: &TriMesh| m.pos.iter().zip(&m.normal).all(|(p, n)| (o.rotation() * (o.rotation().inverse() * (*p - o.pos) / (scale * scale)).normalize()).dot(*n) > 0.999);
+            let m = back(&map);
+            assert_eq!(m.normal.len(), m.pos.len());
+            assert!(own(&m), "scale {scale:?}: the export re-shaded the model");
+            for angle in [0.0, 30.0, 180.0] {
+                map.objects[0].smooth_angle = angle;
+                let m = back(&map);
+                assert!(angle == 180.0 || !own(&m), "{angle}° should replace the model's shading");
+            }
+        }
+        // the Roblox upload too
+        let m = crate::mesh::load_model(&cube_file("round.glb", &round_cube())).unwrap();
+        assert!(m.pos.iter().zip(&m.normal).all(|(p, n)| p.normalize().dot(*n) > 0.999));
+    }
+
+    /// Missing or inside-out normals in a file never reach the picture: those
+    /// triangles are smoothed the way every model used to be.
+    #[test]
+    fn bad_model_normals_are_replaced() {
+        let shade = |m: TriMesh| {
+            let mut c = ModelCache::default();
+            c.insert("m", m);
+            let o = prop("m".into(), Vec3::ONE);
+            let w = crate::mesh::world_mesh(&o, &[], &mut c);
+            crate::mesh::object_normals(&o, &w.mesh, &w.pos)
+        };
+        let plain = shade(crate::mesh::unit_box());
+        let mut inside_out = round_cube();
+        inside_out.normal.iter_mut().for_each(|n| *n = -*n);
+        assert_eq!(shade(inside_out), plain);
+        let mut gap = round_cube();
+        let t = gap.tris[0];
+        gap.normal[t[1] as usize] = Vec3::ZERO;
+        let cn = shade(gap);
+        assert_eq!(cn[0], plain[0], "a triangle with a missing normal is smoothed");
+        assert_ne!(cn[11], plain[11], "the others keep theirs");
+    }
+
+    /// `vn` lines of an OBJ are used, for a single model and a map import alike.
+    #[test]
+    fn obj_normals_are_read() {
+        let p = out_dir("own_normals").join("tri.obj");
+        std::fs::write(&p, "o t\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0.6 0.8\nvn 0 0 1\nf 1//1 2//2 3//1\n").unwrap();
+        let want = [Vec3::new(0.0, 0.6, 0.8), Vec3::Z, Vec3::new(0.0, 0.6, 0.8)];
+        let m = crate::mesh::load_model(&p.to_string_lossy()).unwrap();
+        assert_eq!(m.tris[0].map(|v| m.normal[v as usize]), want);
+        let mut map = Map::default();
+        crate::scene_import::import(&mut map, &p, &crate::scene_import::ImportOpts { scale: 1.0, apply: true, replace: false }, Vec3::ONE).unwrap();
+        let w = crate::mesh::world_mesh(&map.objects[0], &[], &mut ModelCache::default());
+        assert!(w.tri_cn[0].unwrap().iter().zip(want).all(|(a, b)| a.dot(b) > 0.9999));
+    }
+
     /// Smooth and flat spheres both draw, and they don't look the same.
     #[test]
     fn smooth_sphere_renders_differently() {

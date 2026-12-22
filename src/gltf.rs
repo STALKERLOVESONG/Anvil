@@ -452,6 +452,11 @@ fn add_primitives(g: &Gltf, mesh: &Value, xf: Mat4, no_mat: u16, uv_xf: &[UvXf],
         for p in &pos {
             m.pos.push(xf.transform_point3(Vec3::new(p[0], p[1], p[2])));
         }
+        let nrm = prim["attributes"]["NORMAL"].as_u64().and_then(|a| g.floats(a as usize)).filter(|n| n.len() == pos.len());
+        match &nrm {
+            Some(n) => m.normal.extend(n.iter().map(|n| if n.len() == 3 { crate::mesh::turn_normal(&xf, Vec3::new(n[0], n[1], n[2])) } else { Vec3::ZERO })),
+            None => m.normal.extend(std::iter::repeat_n(Vec3::ZERO, pos.len())),
+        }
         match &uv {
             Some(u) if u.len() == pos.len() => uvs.extend(u.iter().map(|r| t.apply(Vec2::new(r[0], r[1])))),
             _ => uvs.extend(std::iter::repeat_n(Vec2::ZERO, pos.len())),

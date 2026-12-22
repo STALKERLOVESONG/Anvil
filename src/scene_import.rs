@@ -222,6 +222,9 @@ pub fn load_part(model_path: &str) -> Result<TriMesh, String> {
     for p in &mut m.pos {
         *p = x.transform_point3(*p);
     }
+    for n in &mut m.normal {
+        *n = crate::mesh::turn_normal(&x, *n);
+    }
     if x.determinant() < 0.0 {
         for t in &mut m.tris {
             t.swap(1, 2);
@@ -245,6 +248,7 @@ pub fn load_whole(path: &str) -> Result<TriMesh, String> {
         let x = p.world * s.local_fix;
         let base = out.pos.len() as u32;
         out.pos.extend(m.pos.iter().map(|q| x.transform_point3(*q)));
+        out.normal.extend((0..m.pos.len()).map(|i| m.normal.get(i).map_or(Vec3::ZERO, |n| crate::mesh::turn_normal(&x, *n))));
         let uv_ok = m.uv.len() == m.pos.len();
         out.uv.extend((0..m.pos.len()).map(|i| if uv_ok { m.uv[i] } else { glam::Vec2::ZERO }));
         any_uv2 |= m.uv2.len() == m.pos.len();
@@ -721,6 +725,7 @@ fn obj_parts(path: &str) -> Result<Scene, String> {
         // the pivot: bottom middle of the object
         let pivot = Vec3::new((mn.x + mx.x) * 0.5, mn.y, (mn.z + mx.z) * 0.5);
         let mut m = TriMesh { pos: pos.iter().map(|p| *p - pivot).collect(), ..Default::default() };
+        m.normal = crate::mesh::obj_normals(&model.mesh);
         let has_uv = model.mesh.texcoords.len() / 2 == pos.len();
         m.uv = if has_uv { model.mesh.texcoords.chunks_exact(2).map(|t| glam::Vec2::new(t[0], 1.0 - t[1])).collect() } else { vec![glam::Vec2::ZERO; pos.len()] };
         let slot = model.mesh.material_id.unwrap_or(0) as u16;
@@ -843,6 +848,25 @@ pub(crate) mod tests {
         n("Geometry", vec![P::L(id), s(&format!("{name}\u{0}\u{1}Geometry")), s("Mesh")], kids)
     }
 
+    /// `geo` with normals pointing straight away from `mid` (nothing smoothing would come up with).
+    fn round_normals(mut geo: N, mid: [f64; 3], verts: &[[f64; 3]], per_corner: Option<&[Vec<i32>]>) -> N {
+        let of = |v: usize| [0, 1, 2].map(|k| verts[v][k] - mid[k]);
+        let (map, data) = match per_corner {
+            Some(polys) => ("ByPolygonVertex", polys.iter().flatten().flat_map(|v| of(*v as usize)).collect()),
+            None => ("ByVertice", (0..verts.len()).rev().flat_map(of).collect()),
+        };
+        let mut kids = vec![
+            n("MappingInformationType", vec![s(map)], vec![]),
+            n("ReferenceInformationType", vec![s(if per_corner.is_some() { "Direct" } else { "IndexToDirect" })], vec![]),
+            n("Normals", vec![P::Ad(data)], vec![]),
+        ];
+        if per_corner.is_none() {
+            kids.push(n("NormalsIndex", vec![P::Ai((0..verts.len() as i32).rev().collect())], vec![]));
+        }
+        geo.kids.push(n("LayerElementNormal", vec![P::I(0)], kids));
+        geo
+    }
+
     fn material(id: i64, name: &str, c: [f64; 3]) -> N {
         n(
             "Material",
@@ -883,8 +907,9 @@ pub(crate) mod tests {
         let floor = geometry(201, "Floor", &floor_v, &[vec![0, 1, 4, 5], vec![1, 2, 3, 4]], true, &[0, 1]);
         let ledge_v = vec![[0.0, 0.0, 1.0], [3.0, 0.0, 1.0], [3.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 3.0, 1.0], [0.0, 3.0, 1.0]];
         let ledge = geometry(202, "Ledge", &ledge_v, &[vec![0, 1, 2, 3, 4, 5]], false, &[0]);
-        let crate_g = geometry(203, "Crate", &cube([0.0, 0.0, 0.5], 0.5), &cube_faces(), false, &[0]);
-        let wall = geometry(204, "Wall_col", &cube([0.0, 0.0, 1.5], 1.5), &cube_faces(), false, &[0]);
+        let (crate_v, wall_v) = (cube([0.0, 0.0, 0.5], 0.5), cube([0.0, 0.0, 1.5], 1.5));
+        let crate_g = round_normals(geometry(203, "Crate", &crate_v, &cube_faces(), false, &[0]), [0.0, 0.0, 0.5], &crate_v, Some(&cube_faces()));
+        let wall = round_normals(geometry(204, "Wall_col", &wall_v, &cube_faces(), false, &[0]), [0.0, 0.0, 1.5], &wall_v, None);
         let glass = geometry(205, "Glass_nocol", &cube([0.0, 0.0, 1.0], 1.0), &cube_faces(), false, &[0]);
         let objects = n(
             "Objects",
@@ -1039,6 +1064,19 @@ pub(crate) mod tests {
                 assert!((mid - Vec3::new(2.0, 0.5, -3.0)).abs().max_element() < 1e-3, "crate at {mid:?}");
                 assert!(volume6(&c) > 0.0, "mirrored crate turned inside out");
                 assert!((volume6(&c) / 6.0 - k * k * k).abs() < 0.01 * k * k * k);
+
+                // both cubes keep the file's normals (straight out from the middle), turned and mirrored with them
+                for name in ["Crate", "Wall_col"] {
+                    let w = world_of(&map, name, &mut models);
+                    let mid = (w.min + w.max) * 0.5;
+                    assert_eq!(w.tri_cn.len(), 12, "{name}");
+                    for (t, cn) in w.mesh.tris.iter().zip(&w.tri_cn) {
+                        for (v, n) in t.iter().zip(cn.unwrap()) {
+                            let out = (w.pos[*v as usize] - mid).normalize();
+                            assert!(n.dot(out) > 0.9999, "{name}: {n:?}, should be {out:?}");
+                        }
+                    }
+                }
 
                 // names
                 let wall = map.objects.iter().find(|o| o.name == "Wall_col").unwrap();

@@ -58,7 +58,9 @@ pub fn mesh_to_glb(m: &TriMesh, scale: f32, name: &str) -> Vec<u8> {
             }
             let n = n.normalize();
             pos.extend([a, b, c]);
-            nrm.extend([n, n, n]);
+            // the model's own shading where its file has it
+            let own = |v: u32| m.normal.get(v as usize).copied().filter(|x| x.dot(n) > -0.5 && *x != Vec3::ZERO).unwrap_or(n);
+            nrm.extend(t.map(own));
             if textured {
                 uvs.extend([m.uv[t[0] as usize], m.uv[t[1] as usize], m.uv[t[2] as usize]]);
             }

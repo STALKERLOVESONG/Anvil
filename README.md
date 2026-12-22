@@ -546,7 +546,9 @@ Every object has a **Shading** setting in the Inspector:
 - **Flat:** every face shaded on its own (low-poly look).
 - **Auto** (the default, 60°): faces that meet at less than the angle are shaded as one
   smooth surface, and sharper edges stay crisp. So spheres, cylinders and imported models
-  look round, and boxes stay sharp.
+  look round, and boxes stay sharp. **An imported model that comes with its own normals
+  (glTF, FBX, OBJ) keeps them** at 60°, hard edges and all. Flat, Smooth or another angle
+  replaces them.
 - **Smooth:** the whole object is shaded as one smooth surface.
 
 The 3D view, lighting bake and the Unity, Blender and Footlong exports all use the same

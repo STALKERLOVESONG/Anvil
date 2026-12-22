@@ -2915,7 +2915,7 @@ impl AnvilApp {
                 ui.end_row();
                 if !matches!(o.kind, Kind::Light { .. } | Kind::Decal { .. } | Kind::Prompt { .. } | Kind::Target {} | Kind::GamePrefab { .. }) {
                     ui.label("Shading").on_hover_text(
-                        "Smooth: faces that meet at less than the angle are shaded as one smooth surface (sharper edges stay crisp). Also used by the Unity, Blender and Footlong exports.",
+                        "Smooth: faces that meet at less than the angle are shaded as one smooth surface (sharper edges stay crisp). An imported model keeps its own shading on Auto at 60°. Also used by the Unity, Blender and Footlong exports.",
                     );
                     changed |= shading_edit(ui, &mut o.smooth_angle);
                     ui.end_row();
@@ -4583,7 +4583,10 @@ pub(crate) fn shading_edit(ui: &mut egui::Ui, angle: &mut f32) -> bool {
         if ui.selectable_label(*angle <= 0.0, "Flat").on_hover_text("Every face shaded on its own (crisp, low-poly look)").clicked() {
             *angle = 0.0;
         }
-        if ui.selectable_label(*angle > 0.0 && *angle < 180.0, "Auto").on_hover_text("Smooth where faces meet at less than the angle; sharper edges stay hard").clicked()
+        if ui
+            .selectable_label(*angle > 0.0 && *angle < 180.0, "Auto")
+            .on_hover_text("Smooth where faces meet at less than the angle; sharper edges stay hard. At 60° an imported model keeps the shading it was made with")
+            .clicked()
             && (*angle <= 0.0 || *angle >= 180.0)
         {
             *angle = crate::map::AUTO_SMOOTH;

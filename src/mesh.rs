@@ -4,7 +4,7 @@
 use crate::csg::box_minus;
 use crate::map::{Hole, Kind, Map, Object, Shape, TextureDef};
 use crate::polymesh::poly_trimesh;
-use glam::{Mat3, Vec2, Vec3};
+use glam::{Mat3, Mat4, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::path::Path;
@@ -40,6 +40,32 @@ pub struct TriMesh {
     /// Per-vertex lightmap UVs from the model file (FBX / glTF UV1), empty = none:
     /// the baker then lays this mesh out as one chart from them instead of unwrapping it.
     pub uv2: Vec<Vec2>,
+    /// Per-vertex normals from the model file, as its author made them (hard edges,
+    /// weighted normals). Zero = none at that vertex; empty = the file has none.
+    pub normal: Vec<Vec3>,
+}
+
+/// Turns a model file's normals by `m` (positions went through the same matrix, and
+/// triangles are rewound when it mirrors). Vertices without a usable one get zero.
+pub fn turn_normal(m: &Mat4, n: Vec3) -> Vec3 {
+    let x = Mat3::from_mat4(*m);
+    let out = cofactor(x) * n * if x.determinant() < 0.0 { -1.0 } else { 1.0 };
+    unit(out)
+}
+
+/// The matrix that turns normals the way `m` turns a triangle's own (its corners' cross product).
+fn cofactor(m: Mat3) -> Mat3 {
+    Mat3::from_cols(m.y_axis.cross(m.z_axis), m.z_axis.cross(m.x_axis), m.x_axis.cross(m.y_axis))
+}
+
+/// `v` at length 1 however tiny it is (millimeter models scale normals by 1e-6), zero when it has no direction.
+fn unit(v: Vec3) -> Vec3 {
+    let big = v.abs().max_element();
+    if big > 0.0 && big.is_finite() {
+        (v / big).normalize_or_zero()
+    } else {
+        Vec3::ZERO
+    }
 }
 
 impl TriMesh {
@@ -275,6 +301,9 @@ pub fn load_model(path: &str) -> Result<TriMesh, String> {
     if m.tris.is_empty() {
         return Err("Model has no triangles".into());
     }
+    if m.normal.iter().all(|n| *n == Vec3::ZERO) {
+        m.normal.clear();
+    }
     match unique_edges(&m.tris, MAX_WIRE_EDGES) {
         Some(e) => m.edges = e,
         None => {
@@ -292,6 +321,9 @@ pub fn load_model(path: &str) -> Result<TriMesh, String> {
             }
             if !m.uv2.is_empty() {
                 m.uv2.extend(std::iter::repeat_n(Vec2::ZERO, n));
+            }
+            if !m.normal.is_empty() {
+                m.normal.extend(std::iter::repeat_n(Vec3::ZERO, n));
             }
             m.edges = bb.edges.iter().map(|e| [e[0] + base, e[1] + base]).collect();
         }
@@ -344,6 +376,7 @@ fn load_obj(path: &str) -> Result<TriMesh, String> {
         for p in model.mesh.positions.chunks_exact(3) {
             m.pos.push(Vec3::new(p[0], p[1], p[2]));
         }
+        m.normal.extend(obj_normals(&model.mesh));
         if has_tex && all_uv {
             for t in model.mesh.texcoords.chunks_exact(2) {
                 m.uv.push(Vec2::new(t[0], 1.0 - t[1]));
@@ -362,6 +395,16 @@ fn load_obj(path: &str) -> Result<TriMesh, String> {
         m.material_alpha.clear();
     }
     Ok(m)
+}
+
+/// An OBJ object's `vn` normals, one per vertex (zeros when it has none).
+pub fn obj_normals(mesh: &tobj::Mesh) -> Vec<Vec3> {
+    let n = mesh.positions.len() / 3;
+    if mesh.normals.len() == n * 3 {
+        mesh.normals.chunks_exact(3).map(|v| unit(Vec3::new(v[0], v[1], v[2]))).collect()
+    } else {
+        vec![Vec3::ZERO; n]
+    }
 }
 
 fn load_stl(path: &str) -> Result<TriMesh, String> {
@@ -903,7 +946,7 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
         _ => Arc::new(local_lods(&mesh)),
     };
     let lod_scale = obj.scale().abs().max_element();
-    let tri_cn = if decal || obj.smooth_angle <= 0.0 { Vec::new() } else { corner_normals(&mesh.tris, &pos, obj.smooth_angle) };
+    let tri_cn = if decal || obj.smooth_angle <= 0.0 { Vec::new() } else { corner_normals(&mesh.tris, &pos, object_normals(obj, &mesh, &pos)) };
     WorldMesh {
         id: obj.id,
         mesh,
@@ -924,6 +967,30 @@ pub fn world_mesh(obj: &Object, textures: &[TextureDef], cache: &mut ModelCache)
         lods,
         lod_scale,
     }
+}
+
+/// An object's per-triangle world corner normals (`pos` = its world positions, at any
+/// uniform scale). On Auto a model keeps the normals its file came with; Flat, Smooth
+/// or another angle replaces them, as do corners the file has no normal for.
+pub fn object_normals(obj: &Object, mesh: &TriMesh, pos: &[Vec3]) -> Vec<[Vec3; 3]> {
+    if obj.smooth_angle != crate::map::AUTO_SMOOTH || mesh.normal.is_empty() || mesh.normal.len() != mesh.pos.len() {
+        return smooth_normals(&mesh.tris, pos, obj.smooth_angle);
+    }
+    let x = cofactor(Mat3::from_mat4(obj.matrix()));
+    let world: Vec<Vec3> = mesh.normal.iter().map(|n| unit(x * *n)).collect();
+    let own = |t: &[u32; 3]| {
+        let n = t.map(|v| world[v as usize]);
+        let face = unit((pos[t[1] as usize] - pos[t[0] as usize]).cross(pos[t[2] as usize] - pos[t[0] as usize]));
+        // normals pointing into the model (a badly made file) would light it inside out
+        let facing = (n[0] + n[1] + n[2]).dot(face) > -1.5;
+        (facing && n.iter().all(|c| *c != Vec3::ZERO)).then_some(n)
+    };
+    let kept: Vec<Option<[Vec3; 3]>> = mesh.tris.iter().map(own).collect();
+    if kept.iter().all(|k| k.is_some()) {
+        return kept.into_iter().flatten().collect();
+    }
+    let made = smooth_normals(&mesh.tris, pos, obj.smooth_angle);
+    kept.into_iter().zip(made).map(|(k, m)| k.unwrap_or(m)).collect()
 }
 
 /// Per-triangle corner normals: faces meeting at under `angle` degrees are
@@ -971,10 +1038,9 @@ pub fn smooth_normals(tris: &[[u32; 3]], pos: &[Vec3], angle: f32) -> Vec<[Vec3;
         .collect()
 }
 
-/// `smooth_normals` for drawing: None where a triangle comes out flat anyway
+/// Corner normals for drawing: None where a triangle comes out flat anyway
 /// (box sides, walls), so only curved parts pay for smooth shading.
-pub fn corner_normals(tris: &[[u32; 3]], pos: &[Vec3], angle: f32) -> Vec<Option<[Vec3; 3]>> {
-    let cn = smooth_normals(tris, pos, angle);
+fn corner_normals(tris: &[[u32; 3]], pos: &[Vec3], cn: Vec<[Vec3; 3]>) -> Vec<Option<[Vec3; 3]>> {
     let out: Vec<Option<[Vec3; 3]>> = tris
         .iter()
         .zip(cn)

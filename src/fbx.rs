@@ -845,6 +845,21 @@ fn uv_at(l: &UvLayer, pv: usize, v: usize, poly: usize) -> Vec2 {
     layer_index(&l.mapping, &l.reference, &l.index, pv, v, poly).and_then(|i| Some(Vec2::new(*l.data.get(i * 2)? as f32, *l.data.get(i * 2 + 1)? as f32))).unwrap_or(Vec2::ZERO)
 }
 
+/// The mesh's normals (its first normal layer).
+fn normal_layer(geo: &Node) -> Option<UvLayer> {
+    let l = geo.children_named("LayerElementNormal").min_by_key(|l| l.id().unwrap_or(0))?;
+    Some(UvLayer {
+        mapping: l.str_of("MappingInformationType").unwrap_or("ByPolygonVertex").to_string(),
+        reference: l.str_of("ReferenceInformationType").unwrap_or("Direct").to_string(),
+        data: l.floats_of("Normals"),
+        index: l.ints_of("NormalsIndex"),
+    })
+}
+
+fn normal_at(l: &UvLayer, pv: usize, v: usize, poly: usize) -> Vec3 {
+    layer_index(&l.mapping, &l.reference, &l.index, pv, v, poly).and_then(|i| l.data.get(i * 3..i * 3 + 3)).map(|n| Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32)).unwrap_or(Vec3::ZERO)
+}
+
 /// One polygon -> triangles (indices into `ring`), following its own winding.
 pub(crate) fn triangulate(pts: &[Vec3]) -> Vec<[usize; 3]> {
     let n = pts.len();
@@ -901,6 +916,7 @@ fn geometry_mesh(cx: &Ctx, geo: &Node, geo_m: Mat4, looks: &[Look], tri_budget: 
     let cp: Vec<Vec3> = verts.chunks_exact(3).map(|c| geo_m.transform_point3(Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32))).collect();
     let flip = geo_m.determinant() < 0.0;
     let uvs = uv_layers(geo);
+    let normals = normal_layer(geo);
     // UV0 for pictures; UV1 (or the set named like "lightmap") for baked light
     let uv0 = uvs.first().map(|l| &l.2);
     let uv1 = uvs.iter().skip(1).find(|l| l.1.to_ascii_lowercase().contains("light")).or_else(|| uvs.get(1)).map(|l| &l.2);
@@ -909,7 +925,7 @@ fn geometry_mesh(cx: &Ctx, geo: &Node, geo_m: Mat4, looks: &[Look], tri_budget: 
     let mat_idx = mat_layer.map(|l| l.ints_of("Materials")).unwrap_or_default();
 
     let mut m = TriMesh::default();
-    let mut weld: HashMap<[u32; 7], u32> = HashMap::new();
+    let mut weld: HashMap<[u32; 10], u32> = HashMap::new();
     let mut poly: Vec<(usize, usize)> = Vec::new(); // (control point, polygon-vertex index)
     let mut poly_no = 0usize;
     let mut any_uv1 = false;
@@ -936,12 +952,14 @@ fn geometry_mesh(cx: &Ctx, geo: &Node, geo_m: Mat4, looks: &[Look], tri_budget: 
                     let t1 = uv1.map(|l| uv_at(l, pvx, v, poly_no));
                     any_uv1 |= t1.is_some();
                     let t1 = t1.unwrap_or(Vec2::ZERO);
-                    let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), t0.x.to_bits(), t0.y.to_bits(), t1.x.to_bits(), t1.y.to_bits()];
+                    let nr = normals.as_ref().map(|l| crate::mesh::turn_normal(&geo_m, normal_at(l, pvx, v, poly_no))).unwrap_or(Vec3::ZERO);
+                    let key = [p.x, p.y, p.z, t0.x, t0.y, t1.x, t1.y, nr.x, nr.y, nr.z].map(f32::to_bits);
                     *weld.entry(key).or_insert_with(|| {
                         m.pos.push(p);
                         // FBX UVs have v up; Anvil's pictures are v down
                         m.uv.push(Vec2::new(t0.x, 1.0 - t0.y));
                         m.uv2.push(t1);
+                        m.normal.push(nr);
                         (m.pos.len() - 1) as u32
                     })
                 })

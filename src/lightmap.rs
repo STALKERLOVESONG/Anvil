@@ -554,7 +554,7 @@ pub fn bake(map: &Map, models: &mut ModelCache, sun_dir: Vec3, lm: &LmSettings, 
             continue;
         }
         let pos: Vec<Vec3> = wm.pos.iter().map(|p| *p * k).collect();
-        let smooth = crate::mesh::smooth_normals(&wm.mesh.tris, &pos, o.smooth_angle);
+        let smooth = crate::mesh::object_normals(o, &wm.mesh, &pos);
         let albedo = (0..wm.mesh.tris.len())
             .map(|ti| {
                 let slot = wm.tri_tex.get(ti).copied().unwrap_or(NO_TEX);
