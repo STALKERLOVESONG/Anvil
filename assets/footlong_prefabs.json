@@ -520,6 +520,114 @@
    "note": "Animated tech door with a key-card slot and its own frame (3.2 x 2.7 m). Marker = bottom middle."
   },
   {
+   "id": "breakable_door",
+   "label": "Breakable door",
+   "category": "Breakables",
+   "kind": "breakable",
+   "min": [
+    -0.45,
+    0.0,
+    -0.0225
+   ],
+   "max": [
+    0.45,
+    2.05,
+    0.0225
+   ],
+   "mount": "floor",
+   "color": [
+    200,
+    140,
+    70
+   ],
+   "options": [
+    {
+     "key": "width",
+     "type": "number",
+     "default": 0.9,
+     "label": "Width (m)"
+    },
+    {
+     "key": "height",
+     "type": "number",
+     "default": 2.05,
+     "label": "Height (m)"
+    },
+    {
+     "key": "thickness",
+     "type": "number",
+     "default": 0.045,
+     "label": "Thickness (m)"
+    },
+    {
+     "key": "material",
+     "type": "enum",
+     "default": "wood",
+     "values": [
+      "wood",
+      "metal"
+     ],
+     "label": "Material"
+    },
+    {
+     "key": "locked",
+     "type": "bool",
+     "default": false,
+     "label": "Locked"
+    },
+    {
+     "key": "health",
+     "type": "number",
+     "default": 100,
+     "label": "Health"
+    }
+   ],
+   "note": "A door H3VR2Lib builds that shots, kicks and breaching break. Put the marker at the bottom middle of the opening, the arrow across it (either way); size it to the opening."
+  },
+  {
+   "id": "breakable_window",
+   "label": "Breakable window",
+   "category": "Breakables",
+   "kind": "breakable",
+   "min": [
+    -0.5,
+    0.0,
+    -0.02
+   ],
+   "max": [
+    0.5,
+    1.2,
+    0.02
+   ],
+   "mount": "wall",
+   "color": [
+    150,
+    210,
+    255
+   ],
+   "options": [
+    {
+     "key": "width",
+     "type": "number",
+     "default": 1.0,
+     "label": "Width (m)"
+    },
+    {
+     "key": "height",
+     "type": "number",
+     "default": 1.2,
+     "label": "Height (m)"
+    },
+    {
+     "key": "health",
+     "type": "number",
+     "default": 20,
+     "label": "Health"
+    }
+   ],
+   "note": "A glass pane H3VR2Lib builds that breaks when shot or hit. Put the marker at the bottom middle of the window opening (the sill), the arrow across it; size it to the opening."
+  },
+  {
    "id": "loadout_pod",
    "label": "Loadout pod (pneumatic station)",
    "category": "Facility",
@@ -1533,6 +1641,19 @@
       "infected"
      ],
      "label": "Team"
+    },
+    {
+     "key": "outfit",
+     "type": "enum",
+     "default": "none",
+     "values": [
+      "none",
+      "atf",
+      "cult",
+      "swat",
+      "redneck"
+     ],
+     "label": "Outfit (raid faction)"
     },
     {
      "key": "neutral",

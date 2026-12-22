@@ -389,6 +389,21 @@ mod tests {
         assert_eq!(lv["navigation"]["agentTypeID"], 0);
     }
 
+    /// Raid maps name their pads attack_<faction>_<n> / defend_<faction>_<n>: the mode reads side and
+    /// faction from the name, so both sides are player spawns with their names kept.
+    #[test]
+    fn raid_spawn_names_reach_level_json() {
+        let mut map = sample();
+        for name in ["attack_swat_1", "defend_redneck_1"] {
+            let mut pad = Object::new(Kind::Spawn { size: Vec3::new(4.0, 1.0, 4.0) }, Vec3::new(0.0, 0.5, 0.0), [0, 255, 0], Material::Plastic);
+            pad.name = name.into();
+            map.add(pad);
+        }
+        let lv = level_json(&map, &mut ModelCache::default(), &Settings::default(), METERS_PER_STUD);
+        let names: Vec<&str> = lv["playerSpawns"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()).collect();
+        assert_eq!(names, ["Start", "attack_swat_1", "defend_redneck_1"]);
+    }
+
     #[test]
     fn pack_is_data_only_zip() {
         let map = sample();

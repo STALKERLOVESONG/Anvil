@@ -161,9 +161,14 @@ pub fn level_json(map: &Map, k: f32) -> Vec<Value> {
                 // only the options the prefab has, with their catalog types
                 let mut opts = JsonMap::new();
                 for (key, v) in options {
+                    // no raid outfit: leave the option out
+                    if key == "outfit" && matches!(v.as_str(), Some("" | "none")) {
+                        continue;
+                    }
                     let typed = match get(prefab).and_then(|d| d.options.iter().find(|x| &x.key == key)).map(|x| x.kind.as_str()) {
                         Some("bool") => json!(v.as_bool().unwrap_or(false)),
                         Some("int") => json!(v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).unwrap_or(0)),
+                        Some("number") => json!(v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())).unwrap_or(0.0)),
                         _ => v.clone(),
                     };
                     opts.insert(key.clone(), typed);
@@ -271,6 +276,13 @@ pub(crate) fn inspector_ui(ui: &mut egui::Ui, prefab: &mut String, options: &mut
                 let mut i = v.as_i64().unwrap_or(0);
                 if ui.add(egui::DragValue::new(&mut i).range(0..=100000)).changed() {
                     *v = json!(i);
+                    ch = true;
+                }
+            }
+            "number" => {
+                let mut f = v.as_f64().unwrap_or(0.0);
+                if ui.add(egui::DragValue::new(&mut f).speed(0.01).range(0.0..=100000.0).max_decimals(3)).changed() {
+                    *v = json!(f);
                     ch = true;
                 }
             }
@@ -436,6 +448,35 @@ mod tests {
         let len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
         let js: Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
         assert_eq!(js["meshes"].as_array().map(|a| a.len()).unwrap_or(0), 1, "only the floor has a mesh");
+    }
+
+    #[test]
+    fn breakables_and_raid_outfit_export_typed() {
+        let mut m = Map::default();
+        let mut door = new_object("breakable_door", Vec3::new(10.0, 0.0, 0.0));
+        if let Kind::GamePrefab { options, .. } = &mut door.kind {
+            assert_eq!(options["width"], json!(0.9));
+            options.insert("width".into(), json!(1.2));
+            options.insert("locked".into(), json!(true));
+        }
+        m.add(door);
+        m.add(new_object("breakable_window", Vec3::new(0.0, 3.0, 0.0)));
+        let mut cultist = new_object("sosig_spawn", Vec3::ZERO);
+        if let Kind::GamePrefab { options, .. } = &mut cultist.kind {
+            options.insert("outfit".into(), json!("cult"));
+        }
+        m.add(cultist);
+        m.add(new_object("sosig_spawn", Vec3::ZERO));
+        let p = level_json(&m, 0.28);
+        assert_eq!(p[0]["id"], "breakable_door");
+        assert_eq!(p[0]["options"]["width"], json!(1.2));
+        assert_eq!(p[0]["options"]["height"], json!(2.05));
+        assert_eq!(p[0]["options"]["material"], "wood");
+        assert_eq!(p[0]["options"]["locked"], true);
+        assert_eq!(p[1]["id"], "breakable_window");
+        assert_eq!(p[1]["options"]["health"], json!(20.0));
+        assert_eq!(p[2]["options"]["outfit"], "cult");
+        assert!(p[3]["options"].get("outfit").is_none(), "no outfit: left out");
     }
 
     #[test]
