@@ -1148,7 +1148,9 @@ pub fn pack_bytes(map: &Map, models: &mut ModelCache) -> Result<Vec<u8>, String>
         check_own_file(&spec.base, &local, &bytes)?;
         files.push((packed, bytes, false));
     }
-    let item = item_json(map, spec, &part_models);
+    let mut item = item_json(map, spec, &part_models);
+    // the magazine's rounds are drawn where this shell is, not the base's
+    crate::mag_rounds::fit_item(&mut item, None, |p| files.iter().find(|f| f.0 == p).map(|f| f.1.clone()));
     let manifest = json!({
         "format": "mustard",
         "formatVersion": 1,
@@ -1323,7 +1325,9 @@ mod tests {
         assert!(v["points"]["mount_0"].is_object() && v["points"]["mount_1"].is_object());
         assert_eq!(v["mode"], "custom");
         assert_eq!(v["magazine"]["base"], "extref://footlong.base/GPistol_9mm_17rd_Magazine");
-        assert!(v.get("settings").is_none() && v.get("sounds").is_none() && v.get("skins").is_none(), "nothing set = the base gun's");
+        assert!(v.get("sounds").is_none() && v.get("skins").is_none(), "nothing set = the base gun's");
+        // the only setting: where this magazine model shows its rounds
+        assert_eq!(v["settings"].as_object().unwrap().keys().collect::<Vec<_>>(), ["roundLayout"], "nothing set = the base gun's");
     }
 
     #[test]

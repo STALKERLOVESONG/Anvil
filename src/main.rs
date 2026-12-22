@@ -43,6 +43,7 @@ mod lightmap;
 mod lightmap_ui;
 mod livesync;
 mod maker_ref;
+mod mag_rounds;
 mod map;
 mod mcp;
 mod mesh;
@@ -173,6 +174,24 @@ fn main() -> eframe::Result<()> {
         };
         match m.and_then(|m| gun_maker::export(&m, &mut mesh::ModelCache::default(), std::path::Path::new(dst))) {
             Ok(msg) => println!("{msg}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `anvil.exe --fit-rounds <in.mustard> <out.mustard>`: a gun pack's magazines given their own round layout
+    if let Some(i) = args.iter().position(|a| a == "--fit-rounds") {
+        let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
+            eprintln!("usage: anvil --fit-rounds <in.mustard> <out.mustard>");
+            std::process::exit(2);
+        };
+        match std::fs::read(src).map_err(|e| format!("Couldn't read {src}: {e}")).and_then(|b| mag_rounds::fit_pack(&b)).and_then(|(b, lines)| {
+            fsx::write_atomic(std::path::Path::new(dst), &b).map_err(|e| format!("Could not write {dst}: {e}"))?;
+            Ok(lines)
+        }) {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
             Err(e) => {
                 eprintln!("{e}");
                 std::process::exit(1);
