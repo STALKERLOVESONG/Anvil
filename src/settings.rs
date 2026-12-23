@@ -43,6 +43,9 @@ pub struct ModelEntry {
     /// Model asset id from an Open Cloud upload (inserted via InsertService).
     #[serde(default)]
     pub roblox_model_id: String,
+    /// Placed as separate parts: "objects", "loose" or "material" ("" = one piece).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub split: String,
 }
 
 pub fn default_presets() -> Vec<Preset> {

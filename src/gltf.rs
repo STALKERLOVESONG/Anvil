@@ -553,7 +553,7 @@ pub fn load_parts(path: &str) -> Result<crate::scene_import::Scene, String> {
         return Err("No meshes in this glTF".into());
     }
     // glTF is meters, Y up, like Anvil's exports; Blender's glTF exporter turns an object's front (-Y) into +Z
-    Ok(Scene { parts, forward_local: Vec3::Z, missing: Vec::new(), local_fix: Mat4::IDENTITY })
+    Ok(Scene { parts, forward_local: Vec3::Z, missing: Vec::new(), pictures: Vec::new(), local_fix: Mat4::IDENTITY })
 }
 
 /// Loads a .glb / .gltf into one triangle mesh.

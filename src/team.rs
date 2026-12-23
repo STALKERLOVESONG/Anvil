@@ -390,7 +390,7 @@ pub fn map_paths(map: &Map) -> HashSet<String> {
     for o in &map.objects {
         if let Kind::Prop { model, .. } = &o.kind {
             if !model.trim().is_empty() {
-                s.insert(model.clone());
+                s.insert(crate::scene_import::base_file(model));
             }
         }
     }
@@ -399,7 +399,7 @@ pub fn map_paths(map: &Map) -> HashSet<String> {
 
 fn object_paths(o: &Object) -> Vec<String> {
     match &o.kind {
-        Kind::Prop { model, .. } if !model.trim().is_empty() => vec![model.clone()],
+        Kind::Prop { model, .. } if !model.trim().is_empty() => vec![crate::scene_import::base_file(model)],
         _ => Vec::new(),
     }
 }

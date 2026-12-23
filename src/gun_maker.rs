@@ -1212,14 +1212,14 @@ pub fn open_window(template: &str, size: Option<[f32; 2]>) -> Result<(), String>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::map::Shape;
     use std::io::Read as _;
 
     /// A gun built on the G17 the way the panel builds one: the game's points (from its prefab data), then the
     /// player's own model pieces (boxes here) given roles.
-    fn sample_gun() -> Map {
+    pub(crate) fn sample_gun() -> Map {
         let mut m = new_gun("glock19", "gun", false);
         let mut spec = m.gun.clone().unwrap();
         for l in crate::gun_ref::layout_points(&crate::gun_ref::fixtures::g17(), true) {
@@ -1250,7 +1250,7 @@ mod tests {
         (names, serde_json::from_str(&item).unwrap())
     }
 
-    fn slug_of(m: &Map) -> String {
+    pub(crate) fn slug_of(m: &Map) -> String {
         crate::export_mustard::slug(&m.gun.as_ref().unwrap().id)
     }
 
@@ -1505,7 +1505,15 @@ mod tests {
         za.by_name(&format!("models/{}/trigger.glb", slug_of(&m))).unwrap().read_to_end(&mut glb).unwrap();
         let jl = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
         let doc: Value = serde_json::from_slice(&glb[20..20 + jl]).unwrap();
-        let tris: u64 = doc["meshes"].as_array().map(|ms| ms.iter().flat_map(|m| m["primitives"].as_array().cloned().unwrap_or_default()).map(|p| doc["accessors"][p["attributes"]["POSITION"].as_u64().unwrap() as usize]["count"].as_u64().unwrap() / 3).sum()).unwrap_or(0);
+        let tris: u64 = doc["meshes"]
+            .as_array()
+            .map(|ms| {
+                ms.iter()
+                    .flat_map(|m| m["primitives"].as_array().cloned().unwrap_or_default())
+                    .map(|p| doc["accessors"][p["attributes"]["POSITION"].as_u64().unwrap() as usize]["count"].as_u64().unwrap() / 3)
+                    .sum()
+            })
+            .unwrap_or(0);
         assert_eq!(tris, 2, "both triangles of the 2 cm² plate are exported: {doc}");
     }
 

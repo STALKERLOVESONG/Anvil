@@ -665,7 +665,10 @@ impl Map {
         }
         for o in &mut self.objects {
             if let Kind::Prop { model, .. } = &mut o.kind {
-                fix(model);
+                // a part of a file (`<file>#<part>`): the file is what may have moved
+                let mut file = crate::scene_import::base_file(model);
+                fix(&mut file);
+                *model = crate::scene_import::with_file(model, &file);
             }
         }
         n

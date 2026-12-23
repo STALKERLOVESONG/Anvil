@@ -9,6 +9,22 @@
   model uploads. Flat, Smooth or any other angle still replaces them. Re-export a gun, item
   or level to get the change. "Edit as mesh" still makes its own.
 
+### Models come in as separate parts
+- **A file with several objects (.fbx, .glb/.gltf, .obj) imports as separate, named parts in one
+  group**, for maps, props, guns, items and wearables: Add model, Import model in the Gun and
+  Item Maker, dropping a file on the window, and the `add_objects` MCP tool. Every part keeps its
+  place, pivot and materials and can be moved, hidden, tagged or deleted alone. The **Import
+  model** window lists the parts first: untick what you don't want, or pick **As one piece**.
+- **A single mesh can be split** into loose pieces or by material, when it's imported or later:
+  right-click > Split model, or **Split selected** in the Makers. Pieces keep their role.
+- **The Gun and Item Maker suggest a role for each part from its name** ("Slide", "mag_body",
+  "Trigger"...). Check them in the list and change any that are wrong.
+- Parts are saved as links into the model file, so they export, pack and share like any other
+  model. Old maps and library models open as they were.
+- A Blender .fbx imported as one piece now stands up instead of lying on its side. Maps that
+  already have one keep it the way it was, so nothing you turned by hand moves.
+- Pictures an .fbx uses are now packed with a map package.
+
 ## 1.2.5
 
 ### Wearable Maker

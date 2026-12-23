@@ -61,6 +61,8 @@ pub struct Scene {
     pub forward_local: Vec3,
     /// Pictures the file names that weren't found.
     pub missing: Vec<String>,
+    /// Picture files on this PC the model uses (FBX), for sharing it.
+    pub pictures: Vec<String>,
     /// A fixed turn of every node's own axes (Blender's Z-up objects -> Y up),
     /// put into the meshes so the props' rotations come out clean.
     pub local_fix: Mat4,
@@ -174,26 +176,124 @@ pub fn part_path(file: &str, key: &str, o: &ImportOpts) -> String {
     }
 }
 
-/// `<file>#<key>?...` -> (file, key, options), when the file part is a scene file.
-pub fn split_part_path(p: &str) -> Option<(String, String, ImportOpts)> {
-    let (file, rest) = p.rsplit_once('#')?;
-    if !is_scene_file(file) {
-        return None;
+/// How a mesh is cut into pieces (see `PartRef::steps`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cut {
+    /// Its loose pieces: triangles that share no corner position.
+    Loose,
+    /// One piece per material.
+    Material,
+}
+
+/// A prop's model path that names a part of a file:
+/// `<file>#<key>?apply=1&scale=2&same=1&pick=m1,l3`. An empty key is the whole file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartRef {
+    pub file: String,
+    pub key: String,
+    pub opts: ImportOpts,
+    /// OBJ: the object's other materials too (each material of an object is a part of its own there).
+    pub same: bool,
+    /// The whole of a Blender .fbx standing up. A plain path loads those on their side, as Anvil 1.2.3 to 1.2.5
+    /// did: maps made then have them turned by hand.
+    pub up: bool,
+    /// Then this piece of it, cut again for every further step.
+    pub steps: Vec<(Cut, usize)>,
+}
+
+impl PartRef {
+    pub fn parse(p: &str) -> Option<PartRef> {
+        let (file, rest) = p.rsplit_once('#')?;
+        let (key, query) = rest.split_once('?').unwrap_or((rest, ""));
+        if !is_scene_file(file) && !(key.is_empty() && ext_of(file) == "stl") {
+            return None;
+        }
+        let mut r = PartRef { file: file.to_string(), key: key.to_string(), opts: ImportOpts { scale: 1.0, apply: false, replace: false }, same: false, up: false, steps: Vec::new() };
+        for kv in query.split('&') {
+            match kv.split_once('=') {
+                Some(("apply", v)) => r.opts.apply = v == "1",
+                Some(("scale", v)) => r.opts.scale = v.parse().unwrap_or(1.0),
+                Some(("same", v)) => r.same = v == "1",
+                Some(("up", v)) => r.up = v == "1",
+                Some(("pick", v)) => {
+                    for x in v.split(',').take(MAX_CUTS) {
+                        let cut = match x.get(..1) {
+                            Some("l") => Cut::Loose,
+                            Some("m") => Cut::Material,
+                            _ => return None,
+                        };
+                        r.steps.push((cut, x[1..].parse().ok()?));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(r)
     }
-    let (key, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let mut o = ImportOpts { scale: 1.0, apply: false, replace: false };
-    for kv in query.split('&') {
-        match kv.split_once('=') {
-            Some(("apply", v)) => o.apply = v == "1",
-            Some(("scale", v)) => o.scale = v.parse().unwrap_or(1.0),
-            _ => {}
+
+    /// The model a cut starts from: the file itself when it's the whole of it.
+    pub fn base(&self) -> String {
+        if self.key.is_empty() && self.steps.is_empty() && !self.up {
+            self.file.clone()
+        } else {
+            self.path()
         }
     }
-    Some((file.to_string(), key.to_string(), o))
+
+    pub fn path(&self) -> String {
+        let mut p = part_path(&self.file, &self.key, &self.opts);
+        let mut add = |q: String| {
+            p.push(if p.rsplit_once('#').is_some_and(|x| x.1.contains('?')) { '&' } else { '?' });
+            p.push_str(&q);
+        };
+        if self.same {
+            add("same=1".into());
+        }
+        if self.up {
+            add("up=1".into());
+        }
+        if !self.steps.is_empty() {
+            let v: Vec<String> = self.steps.iter().map(|(c, i)| format!("{}{i}", if *c == Cut::Loose { "l" } else { "m" })).collect();
+            add(format!("pick={}", v.join(",")));
+        }
+        p
+    }
+}
+
+/// How often a piece can be cut again.
+const MAX_CUTS: usize = 6;
+
+/// `<file>#<key>?...` -> (file, key, options), when the file part is a scene file.
+pub fn split_part_path(p: &str) -> Option<(String, String, ImportOpts)> {
+    PartRef::parse(p).map(|r| (r.file, r.key, r.opts))
+}
+
+/// The model path that shows all of `file` in one piece, the way up it was made.
+pub fn whole_path(file: &str) -> String {
+    let turned = ext_of(file) == "fbx" && scene(file).is_ok_and(|(s, _)| s.local_fix != Mat4::IDENTITY);
+    if turned {
+        let opts = ImportOpts { scale: 1.0, apply: false, replace: false };
+        PartRef { file: file.to_string(), key: String::new(), opts, same: false, up: true, steps: Vec::new() }.path()
+    } else {
+        file.to_string()
+    }
+}
+
+/// The file behind a prop's model path (the path itself when it names no part).
+pub fn base_file(model: &str) -> String {
+    part_file(model).unwrap_or_else(|| model.to_string())
+}
+
+/// `model` with its file swapped for `file` (its part, options and cuts stay).
+pub fn with_file(model: &str, file: &str) -> String {
+    match model.rsplit_once('#') {
+        Some((_, part)) if PartRef::parse(model).is_some() => format!("{file}#{part}"),
+        _ => file.to_string(),
+    }
 }
 
 /// Where a node goes: (prop position, prop rotation, node space -> prop space).
-fn placement(world_m: Mat4, o: &ImportOpts, fix: Mat4) -> (Vec3, Quat, Mat4) {
+pub(crate) fn placement(world_m: Mat4, o: &ImportOpts, fix: Mat4) -> (Vec3, Quat, Mat4) {
     let w = Mat4::from_scale(Vec3::splat(o.scale / METERS_PER_STUD)) * world_m;
     let t = w.w_axis.truncate();
     if !o.apply {
@@ -213,10 +313,19 @@ fn placement(world_m: Mat4, o: &ImportOpts, fix: Mat4) -> (Vec3, Quat, Mat4) {
 
 /// The mesh of one part, in its prop's space (for `mesh::load_model`).
 pub fn load_part(model_path: &str) -> Result<TriMesh, String> {
-    let (file, key, o) = split_part_path(model_path).ok_or("not a model part path")?;
+    let mut r = PartRef::parse(model_path).ok_or("not a model part path")?;
+    if let Some((cut, i)) = r.steps.pop() {
+        let all = crate::model_parts::cut_model(&r.base(), cut)?;
+        return all.get(i).map(|p| p.mesh.clone()).ok_or_else(|| format!("{model_path}: the file has changed, that piece is gone"));
+    }
+    let PartRef { file, key, opts: o, same, up, .. } = r;
+    if key.is_empty() {
+        return if up { load_whole(&file, true) } else { crate::mesh::load_model(&file) };
+    }
     let (s, keys) = scene(&file)?;
     let i = keys.iter().position(|k| *k == key).ok_or_else(|| format!("'{key}' is no longer in {}", Path::new(&file).file_name().and_then(|n| n.to_str()).unwrap_or("the file")))?;
-    let part = &s.parts[i];
+    let joined = same.then(|| joined_part(&s, i)).flatten();
+    let part = joined.as_ref().unwrap_or(&s.parts[i]);
     let mut m = part.mesh.clone().ok_or_else(|| format!("'{key}' has no mesh"))?;
     let (_, _, x) = placement(part.world, &o, s.local_fix);
     for p in &mut m.pos {
@@ -234,9 +343,45 @@ pub fn load_part(model_path: &str) -> Result<TriMesh, String> {
     Ok(m)
 }
 
+/// The parts after `i` that are the same object (an OBJ object is read as one part per material).
+pub(crate) fn same_run(s: &Scene, i: usize) -> usize {
+    let p = &s.parts[i];
+    1 + s.parts[i + 1..].iter().take_while(|q| q.name == p.name && q.parent.is_none() && q.mesh.is_some()).count()
+}
+
+/// The object part `i` starts, with all its materials; its pivot is the bottom middle. None = it has one.
+pub(crate) fn joined_part(s: &Scene, i: usize) -> Option<Part> {
+    let n = same_run(s, i);
+    if n < 2 {
+        return None;
+    }
+    let mut m = TriMesh::default();
+    for p in &s.parts[i..i + n] {
+        let q = p.mesh.as_ref()?;
+        let base = m.pos.len() as u32;
+        m.pos.extend(q.pos.iter().map(|v| p.world.transform_point3(*v)));
+        m.normal.extend(q.normal.iter().copied());
+        m.uv.extend(q.uv.iter().copied());
+        m.tris.extend(q.tris.iter().map(|t| t.map(|v| v + base)));
+        m.tri_mat.extend(q.tri_mat.iter().copied());
+    }
+    let first = s.parts[i].mesh.as_ref()?;
+    m.materials = first.materials.clone();
+    m.material_normals = first.material_normals.clone();
+    m.material_alpha = first.material_alpha.clone();
+    m.material_mr = first.material_mr.clone();
+    m.material_metal = first.material_metal.clone();
+    m.material_rough = first.material_rough.clone();
+    let (mn, mx) = m.bounds();
+    let pivot = Vec3::new((mn.x + mx.x) * 0.5, mn.y, (mn.z + mx.z) * 0.5);
+    m.pos.iter_mut().for_each(|p| *p -= pivot);
+    Some(Part { world: Mat4::from_translation(pivot), mesh: Some(m), ..s.parts[i].clone() })
+}
+
 /// A whole scene file (an FBX model) as one mesh, the way glTF models load:
-/// every node in place (meters, Y up), materials merged into shared slots.
-pub fn load_whole(path: &str) -> Result<TriMesh, String> {
+/// every node in place (meters, Y up), materials merged into shared slots. Without `up` a Blender file's
+/// objects lie on their side (see `PartRef::up`).
+pub fn load_whole(path: &str, up: bool) -> Result<TriMesh, String> {
     let (s, _) = scene(path)?;
     let mut out = TriMesh::default();
     // slot key (picture, normal map, transparency, metal/rough picture, color) -> merged slot
@@ -245,7 +390,7 @@ pub fn load_whole(path: &str) -> Result<TriMesh, String> {
     let mut any_uv2 = false;
     for p in &s.parts {
         let Some(m) = &p.mesh else { continue };
-        let x = p.world * s.local_fix;
+        let x = if up { p.world } else { p.world * s.local_fix };
         let base = out.pos.len() as u32;
         out.pos.extend(m.pos.iter().map(|q| x.transform_point3(*q)));
         out.normal.extend((0..m.pos.len()).map(|i| m.normal.get(i).map_or(Vec3::ZERO, |n| crate::mesh::turn_normal(&x, *n))));
@@ -340,7 +485,7 @@ fn finish_materials(m: &mut TriMesh, colors: &[[f32; 3]]) {
 }
 
 /// The color an untextured, single-color part shows (sRGB).
-fn part_color(p: &Part) -> [u8; 3] {
+pub(crate) fn part_color(p: &Part) -> [u8; 3] {
     let c = p.colors.first().copied().unwrap_or([0.8; 3]);
     let s = |c: f32| {
         let c = c.clamp(0.0, 1.0);
@@ -388,7 +533,7 @@ pub fn spawn_kind(name: &str) -> Option<bool> {
 }
 
 /// A Roblox-style material that fits the names (footsteps, Roblox export).
-fn guess_material(names: &[&str]) -> Material {
+pub(crate) fn guess_material(names: &[&str]) -> Material {
     let all = names.join(" ").to_ascii_lowercase();
     let has = |w: &[&str]| w.iter().any(|x| all.contains(x));
     if has(&["glass", "window"]) {
@@ -480,7 +625,7 @@ pub fn part_file(model: &str) -> Option<String> {
 }
 
 /// The path a file's props name (canonical, without `\\?\`).
-fn canonical(path: &Path) -> String {
+pub(crate) fn canonical(path: &Path) -> String {
     std::fs::canonicalize(path).map(|p| strip_verbatim(&p)).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().to_string()
 }
 
@@ -759,7 +904,7 @@ fn obj_parts(path: &str) -> Result<Scene, String> {
     if parts.is_empty() {
         return Err("No meshes in this OBJ".into());
     }
-    Ok(Scene { parts, forward_local: Vec3::NEG_Z, missing, local_fix: Mat4::IDENTITY })
+    Ok(Scene { parts, forward_local: Vec3::NEG_Z, missing, pictures: Vec::new(), local_fix: Mat4::IDENTITY })
 }
 
 #[cfg(test)]

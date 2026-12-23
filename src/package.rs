@@ -68,6 +68,18 @@ pub fn model_bundle(model: &str, bytes: &[u8], allow: &dyn Fn(&Path) -> bool) ->
         }
         return out;
     }
+    if lower.ends_with(".fbx") {
+        // its pictures go next to it, under their own names (that's where they're looked for)
+        for p in crate::scene_import::scene(model).map(|(s, _)| s.pictures.clone()).unwrap_or_default() {
+            let (full, name) = (PathBuf::from(&p), file_name(&p));
+            if !out.files.iter().any(|f| f.0.eq_ignore_ascii_case(&name)) {
+                match allow(&full).then(|| std::fs::read(&full).ok()).flatten() {
+                    Some(b) => out.files.push((name, b)),
+                    None => out.missing.push(p),
+                }
+            }
+        }
+    }
     if !lower.ends_with(".obj") {
         return out;
     }
@@ -169,6 +181,8 @@ pub fn save_package(map: &Map, settings: &Settings, path: &Path) -> Result<Strin
     let mut model_map: HashMap<String, String> = HashMap::new();
     for o in &map.objects {
         let Kind::Prop { model, .. } = &o.kind else { continue };
+        // the parts of a file share the file
+        let model = &crate::scene_import::base_file(model);
         if model_map.contains_key(model) {
             continue;
         }
@@ -188,12 +202,16 @@ pub fn save_package(map: &Map, settings: &Settings, path: &Path) -> Result<Strin
     }
     for o in &mut out_map.objects {
         if let Kind::Prop { model, .. } = &mut o.kind {
-            if let Some(d) = model_map.get(model.as_str()) {
-                *model = d.clone();
+            if let Some(d) = model_map.get(&crate::scene_import::base_file(model)) {
+                *model = crate::scene_import::with_file(model, d);
             }
         }
     }
-    let library: Vec<ModelEntry> = settings.model_library.iter().filter_map(|e| model_map.get(&e.path).map(|d| ModelEntry { path: d.clone(), ..e.clone() })).collect();
+    let library: Vec<ModelEntry> = settings
+        .model_library
+        .iter()
+        .filter_map(|e| model_map.get(&crate::scene_import::base_file(&e.path)).map(|d| ModelEntry { path: crate::scene_import::with_file(&e.path, d), ..e.clone() }))
+        .collect();
 
     let map_json = serde_json::to_string_pretty(&out_map).map_err(|e| e.to_string())?;
     let library_json = serde_json::to_string_pretty(&library).map_err(|e| e.to_string())?;

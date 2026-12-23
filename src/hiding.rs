@@ -163,6 +163,16 @@ impl AnvilApp {
             self.push_undo();
             self.duplicate(glam::Vec3::ZERO);
         }
+        let model = self.selection.iter().any(|id| self.map.get(*id).is_some_and(|o| matches!(o.kind, crate::map::Kind::Prop { .. })));
+        if model {
+            use crate::scene_import::Cut;
+            for (label, cut) in [("Split model into loose pieces", Cut::Loose), ("Split model by material", Cut::Material)] {
+                if ui.button(label).clicked() {
+                    ui.close_menu();
+                    self.split_selection(cut);
+                }
+            }
+        }
         if ui.add_enabled(has && self.active_texture.is_some(), egui::Button::new("Apply active texture")).clicked() {
             ui.close_menu();
             self.push_undo();

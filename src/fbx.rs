@@ -527,6 +527,8 @@ struct Ctx<'a> {
     nearby: std::cell::OnceCell<Vec<PathBuf>>,
     /// Pictures the file names that weren't found.
     missing: std::cell::RefCell<Vec<String>>,
+    /// Picture files used (not the embedded ones).
+    pictures: std::cell::RefCell<Vec<String>>,
 }
 
 impl Ctx<'_> {
@@ -573,7 +575,7 @@ impl Ctx<'_> {
                 }
             }
         }
-        self.find_image(&names)
+        self.used(self.find_image(&names))
     }
 
     /// Folders a model's pictures usually sit in: next to the .fbx, a textures
@@ -638,6 +640,15 @@ impl Ctx<'_> {
             Some(c) => (c, normal.unwrap_or_default()),
             None => (String::new(), String::new()),
         }
+    }
+
+    /// Notes a picture file the model uses.
+    fn used(&self, p: String) -> String {
+        let mut all = self.pictures.borrow_mut();
+        if !p.is_empty() && !all.contains(&p) {
+            all.push(p.clone());
+        }
+        p
     }
 
     /// The first of `names` that exists: as written (relative to the .fbx, or
@@ -773,6 +784,7 @@ fn material_look(cx: &Ctx, mat: &Node) -> Look {
     // pictures named after the material, next to the model
     if l.image.is_empty() {
         let (c, n) = cx.pictures_by_name(&l.name);
+        let (c, n) = (cx.used(c), cx.used(n));
         if !c.is_empty() {
             l.image = c;
             if l.normal.is_empty() {
@@ -1058,8 +1070,21 @@ pub fn load_scene(path: &str) -> Result<Scene, String> {
     }
     let stem = Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
     let material_count = objects_node.children.iter().filter(|n| n.name == "Material").count();
-    let cx =
-        Ctx { dir, path: path.to_string(), cache: crate::gltf::cache_dir(), objects, parents, kids, blender, embedded, stem, material_count, nearby: Default::default(), missing: Default::default() };
+    let cx = Ctx {
+        dir,
+        path: path.to_string(),
+        cache: crate::gltf::cache_dir(),
+        objects,
+        parents,
+        kids,
+        blender,
+        embedded,
+        stem,
+        material_count,
+        nearby: Default::default(),
+        missing: Default::default(),
+        pictures: Default::default(),
+    };
 
     // models in file order, each with its parent model
     let models: Vec<&Node> = objects_node.children.iter().filter(|n| n.name == "Model" && n.id().is_some()).collect();
@@ -1122,9 +1147,10 @@ pub fn load_scene(path: &str) -> Result<Scene, String> {
         parts.push(part);
     }
     let missing = cx.missing.take();
+    let pictures = cx.pictures.take();
     // Blender objects are Z up inside: turn that into the mesh so props don't all carry -90 X
     let local_fix = if blender { Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2) } else { Mat4::IDENTITY };
-    Ok(Scene { parts, forward_local: -Vec3::Y, missing, local_fix })
+    Ok(Scene { parts, forward_local: -Vec3::Y, missing, pictures, local_fix })
 }
 
 #[cfg(test)]

@@ -110,7 +110,7 @@ impl Server {
         })
     }
 
-    fn add_one(&mut self, o: &Value) -> Result<u64, String> {
+    fn add_one(&mut self, o: &Value) -> Result<Vec<u64>, String> {
         let kind = s(o, "kind").to_ascii_lowercase();
         let pos = v3(o, "pos").ok_or("each object needs pos [x, y, z]")?;
         let rot = v3(o, "rot").unwrap_or(Vec3::new(0.0, f(o, "rot_y", 0.0), 0.0));
@@ -145,10 +145,62 @@ impl Server {
         obj.folder = folder;
         obj.texture = self.texture(o, "texture");
         obj.transparency = f(o, "transparency", 0.0).clamp(0.0, 1.0);
-        if let Some(c) = o.get("collide").and_then(|x| x.as_bool()) {
+        let collide = o.get("collide").and_then(|x| x.as_bool());
+        if let Some(c) = collide {
             obj.collide = c;
         }
-        Ok(self.map.add(obj))
+        if let Some(items) = Self::prop_parts(&obj, s(o, "parts"))? {
+            let Kind::Prop { model, .. } = &obj.kind else { return Err("not a model".into()) };
+            let stem = std::path::Path::new(model).file_stem().and_then(|x| x.to_str()).unwrap_or("model").to_string();
+            let ids = crate::model_parts::add(&mut self.map, &mut self.models, &items, if obj.name.is_empty() { &stem } else { &obj.name }, folder, pos, obj.rotation());
+            for id in &ids {
+                let Some(n) = self.map.get_mut(*id) else { continue };
+                n.texture = obj.texture;
+                if o.get("transparency").is_some() {
+                    n.transparency = obj.transparency;
+                }
+                if let Some(c) = collide {
+                    n.collide = c;
+                }
+                if o.get("color").is_some() {
+                    n.color = obj.color;
+                }
+            }
+            if let Some(g) = self.map.gun.as_mut() {
+                ids.iter().zip(crate::model_parts::gun_roles(&items)).for_each(|(id, r)| g.set_role(*id, Some(r)));
+            }
+            return Ok(ids);
+        }
+        if let Kind::Prop { model, .. } = &mut obj.kind {
+            // a Blender .fbx stands up in one piece too
+            if std::path::Path::new(model.as_str()).is_file() && !crate::texture::is_network_path(model) {
+                *model = crate::scene_import::whole_path(model);
+            }
+        }
+        Ok(vec![self.map.add(obj)])
+    }
+
+    /// The parts a prop comes in as: a file with several objects as those unless `how` says otherwise, None = one prop.
+    fn prop_parts(o: &Object, how: &str) -> Result<Option<Vec<crate::model_parts::Item>>, String> {
+        use crate::model_parts::Split;
+        let Kind::Prop { model, scale, .. } = &o.kind else { return Ok(None) };
+        let p = std::path::Path::new(model);
+        // converted Half-Life models are one prop each; game files stay whole
+        let whole = !p.is_file() || crate::texture::is_network_path(model) || crate::gun_ref::is_game_asset(model) || p.starts_with(crate::mount::content_dir());
+        let split = match how {
+            "one" => return Ok(None),
+            "" if whole => return Ok(None),
+            "" => Split::Objects,
+            k => match Split::from_key(k) {
+                Split::Whole => return Err("parts: objects, one, loose or material".into()),
+                s => s,
+            },
+        };
+        match crate::model_parts::placed_items(model, split, *scale) {
+            Ok(i) if i.len() > 1 => Ok(Some(i)),
+            Err(e) if !how.is_empty() => Err(e),
+            _ => Ok(None),
+        }
     }
 
     fn call(&mut self, name: &str, a: &Value) -> Result<Vec<Value>, String> {
@@ -186,17 +238,26 @@ impl Server {
             "add_objects" => {
                 let list = a.get("objects").and_then(|x| x.as_array()).ok_or("objects: [...] needed")?.clone();
                 // the good ones are added; each bad one is listed with why
-                let (mut ids, mut errors) = (Vec::new(), Vec::new());
+                let (mut ids, mut errors, mut parts) = (Vec::new(), Vec::new(), Vec::new());
                 for (i, o) in list.iter().enumerate() {
                     match self.add_one(o) {
-                        Ok(id) => ids.push(json!(id)),
+                        Ok(new) if new.len() == 1 => ids.push(json!(new[0])),
+                        Ok(new) => {
+                            let list: Vec<Value> = new.iter().filter_map(|id| self.map.get(*id)).map(|o| json!({ "id": o.id, "name": o.name })).collect();
+                            parts.push(json!({ "index": i, "parts": list }));
+                            ids.push(json!(new));
+                        }
                         Err(e) => {
                             ids.push(Value::Null);
                             errors.push(json!({ "index": i, "error": e }));
                         }
                     }
                 }
-                Ok(json!({ "ids": ids, "errors": errors }))
+                let mut r = json!({ "ids": ids, "errors": errors });
+                if !parts.is_empty() {
+                    r["parts"] = json!(parts);
+                }
+                Ok(r)
             }
             "build_house" => {
                 let pts: Vec<Vec3> = a
@@ -641,7 +702,7 @@ fn tools() -> Value {
         { "name": "open_map", "description": "Open an existing .anvil map (edits save back to it).", "inputSchema": obj(json!({ "path": { "type": "string" } }), &["path"]) },
         { "name": "save_map", "description": "Save the map (optionally to a new .anvil path).", "inputSchema": obj(json!({ "path": { "type": "string" } }), &[]) },
         { "name": "map_summary", "description": "The map's objects (id, name, kind, position, world bounds), folders and textures.", "inputSchema": obj(json!({}), &[]) },
-        { "name": "add_objects", "description": format!("Add objects. Each: kind (box | wedge | cylinder | sphere | stairs | prop | light | spawn), pos [x,y,z] (center for brushes; a prop's origin), size [x,y,z] for brushes, rot_y (degrees) or rot [x,y,z], color [r,g,b], material ({mats}), texture (texture id), name, folder (name; made if new), transparency 0-1, collide (bool). Props: model (file path from import_model), scale. Lights: range, brightness. Wedges rise toward +Z; stairs climb toward +Z (steps). Returns ids."), "inputSchema": obj(json!({ "objects": { "type": "array", "items": { "type": "object" } } }), &["objects"]) },
+        { "name": "add_objects", "description": format!("Add objects. Each: kind (box | wedge | cylinder | sphere | stairs | prop | light | spawn), pos [x,y,z] (center for brushes; a prop's origin), size [x,y,z] for brushes, rot_y (degrees) or rot [x,y,z], color [r,g,b], material ({mats}), texture (texture id), name, folder (name; made if new), transparency 0-1, collide (bool). Props: model (a file path: from import_model, or an .fbx / .glb / .gltf / .obj / .stl on this PC), scale; a file with several objects comes in as separate props in one folder (ids then holds a list, and parts their names), parts: one keeps it whole, loose / material cut a single mesh into its loose pieces / by material. Lights: range, brightness. Wedges rise toward +Z; stairs climb toward +Z (steps). Returns ids."), "inputSchema": obj(json!({ "objects": { "type": "array", "items": { "type": "object" } } }), &["objects"]) },
         { "name": "build_house", "description": "Walls (with clean corners) along a closed outline of [x, z] corners at their center line, plus floor and ceiling flush with the walls' outside. Returns ids; walls are Wall1..WallN in outline order (WallK runs from corner K to K+1).", "inputSchema": obj(json!({ "outline": { "type": "array", "items": xz }, "base_y": { "type": "number" }, "wall_height": { "type": "number" }, "wall_thickness": { "type": "number" }, "floor": { "type": "boolean" }, "ceiling": { "type": "boolean" }, "floor_thickness": { "type": "number" }, "color": rgb, "material": { "type": "string" }, "wall_texture": { "type": "integer" }, "floor_texture": { "type": "integer" }, "ceiling_texture": { "type": "integer" }, "baseboard": { "type": "boolean" }, "folder": { "type": "string" } }), &["outline"]) },
         { "name": "cut_opening", "description": "Cut a door or window hole through a Box wall at a point on it: width along the wall, height, bottom = height of the hole's bottom above the wall's bottom (0 for a door). glass: add a glass pane.", "inputSchema": obj(json!({ "object_id": { "type": "integer" }, "at": xyz, "width": { "type": "number" }, "height": { "type": "number" }, "bottom": { "type": "number" }, "glass": { "type": "boolean" } }), &["object_id", "at"]) },
         { "name": "add_roof", "description": "A roof over the rectangle min [x,z]..max [x,z] (overhang added around it): kind gable | hip | flat, base_y (eaves height), height (eaves to ridge), ridge x | z (the ridge's direction), hip (hip only: how far the ridge stops short of each end), thickness, color, material, texture, folder, name.", "inputSchema": obj(json!({ "kind": { "type": "string" }, "min": xz, "max": xz, "base_y": { "type": "number" }, "height": { "type": "number" }, "overhang": { "type": "number" }, "ridge": { "type": "string" }, "hip": { "type": "number" }, "thickness": { "type": "number" }, "color": rgb, "material": { "type": "string" }, "texture": { "type": "integer" }, "folder": { "type": "string" }, "name": { "type": "string" } }), &["kind", "min", "max"]) },

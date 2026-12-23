@@ -5,8 +5,8 @@ use crate::gun_maker::HandPose;
 use crate::gun_ref;
 use crate::item_maker::{self, Category, PocketSize, Point, Role, Slot, TEMPLATES, WEAR_TEMPLATES};
 use crate::maker_ref::{self, Issue, RefAct, Step};
+use crate::map::Kind;
 use crate::map::Map;
-use crate::map::{Kind, Material, Object};
 use eframe::egui::{self, RichText};
 use glam::Vec3;
 
@@ -15,7 +15,9 @@ const FINGERS: [&str; 5] = ["Thumb", "Index", "Middle", "Ring", "Little"];
 enum Act {
     Select(Vec<u64>),
     AddPoint(Point),
-    Import(Role),
+    /// None: roles from the parts' names.
+    Import(Option<Role>),
+    Split(crate::scene_import::Cut),
     Export,
     NewWindow(String),
     Ref(RefAct),
@@ -282,6 +284,29 @@ impl AnvilApp {
 
                 // ---- parts
                 egui::CollapsingHeader::new("Parts").default_open(true).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button("Import model in parts…")
+                            .on_hover_text(
+                                "A file with several objects comes in as separate parts, each with a role guessed from its name (you can change them). You can also drop the file on the window.",
+                            )
+                            .clicked()
+                        {
+                            act = Some(Act::Import(None));
+                        }
+                        if sel.iter().any(|id| self.map.get(*id).is_some_and(|o| matches!(o.kind, Kind::Prop { .. }))) {
+                            ui.menu_button("Split selected", |ui| {
+                                if ui.button("Into loose pieces").clicked() {
+                                    act = Some(Act::Split(crate::scene_import::Cut::Loose));
+                                    ui.close_menu();
+                                }
+                                if ui.button("By material").clicked() {
+                                    act = Some(Act::Split(crate::scene_import::Cut::Material));
+                                    ui.close_menu();
+                                }
+                            });
+                        }
+                    });
                     for r in Role::ALL {
                         let ids: Vec<u64> = spec.parts.iter().filter(|p| p.role == r).map(|p| p.object).collect();
                         let collider = spec.parts.iter().find(|p| p.role == r).map(|p| p.collider.as_str()).unwrap_or("");
@@ -289,8 +314,8 @@ impl AnvilApp {
                             let txt = if ids.is_empty() { RichText::new(r.label()).weak() } else { RichText::new(format!("{} ({}, {} collision)", r.label(), ids.len(), collider)) };
                             ui.label(txt);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Import model…").on_hover_text("A .glb / .gltf / .obj model in meters (it's scaled to cm), as this part").clicked() {
-                                    act = Some(Act::Import(r));
+                                if ui.small_button("Import model…").on_hover_text("An .fbx, .glb, .gltf, .obj or .stl model in meters (it's scaled to cm), as this part").clicked() {
+                                    act = Some(Act::Import(Some(r)));
                                 }
                                 if !ids.is_empty() && ui.small_button("Select").clicked() {
                                     act = Some(Act::Select(ids.clone()));
@@ -398,6 +423,7 @@ impl AnvilApp {
             }
             Some(Act::AddPoint(p)) => self.add_item_point(p),
             Some(Act::Import(r)) => self.import_item_model(r),
+            Some(Act::Split(c)) => self.split_selection(c),
             Some(Act::Export) => self.export_item(),
             Some(Act::NewWindow(t)) => self.open_item_window(ctx, &t),
             Some(Act::Ref(RefAct::StartFromLayout)) => {
@@ -450,32 +476,9 @@ impl AnvilApp {
         self.status = format!("Added point: {}. Move it with the gizmo.", p.label());
     }
 
-    fn import_item_model(&mut self, role: Role) {
-        let Some(f) = rfd::FileDialog::new().add_filter("3D model (meters)", &["glb", "gltf", "fbx", "obj", "stl"]).pick_file() else { return };
-        let path = f.to_string_lossy().to_string();
-        self.models.forget(&path);
-        self.scene_cache.clear();
-        if let Err(e) = self.models.get(&path) {
-            self.status = format!("{}: {e}", f.display());
-            return;
-        }
-        self.push_undo();
-        let folder = match self.map.folders.iter().find(|f| f.name == "Item parts") {
-            Some(f) => f.id,
-            None => self.map.add_folder("Item parts", None),
-        };
-        // models are in meters; an item map is in cm
-        let mut o = Object::new(Kind::Prop { model: path.clone(), scale: Vec3::splat(100.0), roblox_mesh_id: String::new() }, Vec3::ZERO, [255, 255, 255], Material::SmoothPlastic);
-        o.name = f.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
-        o.folder = Some(folder);
-        let id = self.map.add(o);
-        if let Some(spec) = self.map.item.as_mut() {
-            spec.set_role(id, Some(role));
-        }
-        self.selection = vec![id];
-        self.focus();
-        self.dirty = true;
-        self.status = format!("Imported {} as the {}. Hide or delete the blockout pieces it replaces.", f.display(), role.label());
+    fn import_item_model(&mut self, role: Option<Role>) {
+        let Some(files) = rfd::FileDialog::new().add_filter("3D model (meters)", &["fbx", "glb", "gltf", "obj", "stl"]).pick_files() else { return };
+        self.import_model_files(files, crate::model_parts_ui::Target::Item(role));
     }
 
     pub(crate) fn export_item(&mut self) {

@@ -10,7 +10,7 @@ use crate::map::{Kind, Map, Material, Object, Shape};
 use crate::mesh::{build_scene, world_mesh, ModelCache, SceneCache, WorldMesh};
 use crate::playtest::{Play, PlayInput};
 use crate::plugins::{event_map, DrawCmd, Hit, Outcome, PluginHost, PluginKind, ViewInfo};
-use crate::settings::{ModelEntry, Preset, Settings};
+use crate::settings::{Preset, Settings};
 use crate::texture::TexCache;
 use crate::view2d::{self, View2D, ViewKind};
 use crate::view3d::{pick_ray, ray_plane, Camera, RenderOpts, Renderer};
@@ -366,6 +366,7 @@ pub struct AnvilApp {
     pub(crate) prop_alpha: std::collections::HashMap<String, Option<u8>>,
     pub(crate) bsp_report: Option<crate::bsp_ui::BspReport>,
     pub(crate) scene_import: crate::scene_import_ui::SceneImportUi,
+    pub(crate) model_import: crate::model_parts_ui::ModelImportUi,
     pub(crate) content_search: String,
     pub(crate) content_tab_models: bool,
     pub(crate) content_filtered: Vec<String>,
@@ -730,6 +731,7 @@ impl AnvilApp {
             prop_alpha: Default::default(),
             bsp_report: None,
             scene_import: Default::default(),
+            model_import: Default::default(),
             content_search: String::new(),
             content_tab_models: true,
             content_filtered: Vec::new(),
@@ -1153,11 +1155,29 @@ impl AnvilApp {
     fn place(&mut self, at: Vec3, on_surface: bool) {
         match self.placement(at, on_surface) {
             Ok(o) => {
-                self.add_and_select(o);
+                if !self.place_parts(&o) {
+                    self.add_and_select(o);
+                }
             }
             Err(e) if !e.is_empty() => self.status = e,
             Err(_) => {}
         }
+    }
+
+    /// A library model set to come in as separate parts: placed as those, in one folder.
+    fn place_parts(&mut self, o: &Object) -> bool {
+        let Kind::Prop { model, scale, .. } = &o.kind else { return false };
+        let Some(e) = self.settings.model_library.iter().find(|e| e.path == *model) else { return false };
+        let split = crate::model_parts::Split::from_key(&e.split);
+        let items = match crate::model_parts::placed_items(&crate::scene_import::base_file(model), split, *scale) {
+            Ok(i) if !i.is_empty() => i,
+            _ => return false,
+        };
+        self.push_undo();
+        let name = Path::new(&crate::scene_import::base_file(model)).file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
+        self.selection = crate::model_parts::add(&mut self.map, &mut self.models, &items, &name, None, o.pos, o.rotation());
+        self.status = format!("Placed {name} as {} parts", items.len());
+        true
     }
 
     /// Tools that drop one object per click (placed the moment you press).
@@ -1651,21 +1671,7 @@ impl AnvilApp {
 
     pub(crate) fn add_models(&mut self) {
         let Some(files) = rfd::FileDialog::new().add_filter("3D model", &["obj", "fbx", "stl", "glb", "gltf"]).pick_files() else { return };
-        for f in files {
-            let path = f.to_string_lossy().to_string();
-            self.models.forget(&path);
-            self.scene_cache.clear();
-            if !self.settings.model_library.iter().any(|m| m.path == path) {
-                self.settings.model_library.push(ModelEntry { path: path.clone(), ..Default::default() });
-            }
-            match self.models.get(&path) {
-                Ok(m) => self.status = format!("Added {} ({} triangles)", file_name(&path), m.tris.len()),
-                Err(e) => self.status = format!("{}: {e}", file_name(&path)),
-            }
-            self.active_model = Some(path);
-            self.tool = Tool::Prop;
-        }
-        let _ = self.settings.save();
+        self.import_model_files(files, crate::model_parts_ui::Target::Library);
     }
 
     // ----- playtest -------------------------------------------------------
@@ -2560,7 +2566,7 @@ impl AnvilApp {
                     "Models",
                     |ui| {
                         open_content = ui.small_button("Half-Life…").on_hover_text("Browse mounted Half-Life / GMod props").clicked();
-                        add_models = ui.small_button("Add…").on_hover_text("Add .obj, .stl, .glb or .gltf files").clicked();
+                        add_models = ui.small_button("Add…").on_hover_text("Add .fbx, .glb, .gltf, .obj or .stl files (or drop them on the window)").clicked();
                     },
                     |_| models_open = true,
                 );
@@ -2572,7 +2578,7 @@ impl AnvilApp {
                 }
                 if models_open {
                     if self.settings.model_library.is_empty() {
-                        ui.label(RichText::new("Add .obj or .stl files to place them as props.").small().weak());
+                        ui.label(RichText::new("Add model files (.fbx, .glb, .obj, .stl) to place them as props, or drop them on the window.").small().weak());
                     }
                     let mut remove: Option<usize> = None;
                     let lib_paths: Vec<String> = self.settings.model_library.iter().map(|m| m.path.clone()).collect();
@@ -2596,6 +2602,14 @@ impl AnvilApp {
                             if ui.selectable_label(sel, name).on_hover_text(path).clicked() || pick {
                                 self.active_model = Some(path.clone());
                                 self.tool = Tool::Prop;
+                            }
+                            if let Some(e) = self.settings.model_library.iter().find(|e| e.path == *path).filter(|e| !e.split.is_empty()) {
+                                let tip = match e.split.as_str() {
+                                    "loose" => "Placed as separate parts (its loose pieces). Add the file again to change that.",
+                                    "material" => "Placed as separate parts (one per material). Add the file again to change that.",
+                                    _ => "Placed as separate parts (one per object). Add the file again to change that.",
+                                };
+                                ui.label(RichText::new("parts").small().weak()).on_hover_text(tip);
                             }
                             if ui.small_button("x").on_hover_text("Remove from library").clicked() {
                                 remove = Some(i);
@@ -4692,6 +4706,7 @@ impl AnvilApp {
             self.restore_banner(ctx);
             self.bsp_report_window(ctx);
             self.scene_import_window(ctx);
+            self.model_import_window(ctx);
             self.status_bar(ctx);
             self.library_panel(ctx);
             self.right_panel(ctx);

@@ -295,7 +295,7 @@ pub fn load_model(path: &str) -> Result<TriMesh, String> {
         "obj" => load_obj(path)?,
         "stl" => load_stl(path)?,
         "glb" | "gltf" => crate::gltf::load(path)?,
-        "fbx" => crate::scene_import::load_whole(path)?,
+        "fbx" => crate::scene_import::load_whole(path, false)?,
         _ => return Err(format!("Unsupported model format '.{ext}' (use .obj, .fbx, .stl, .glb or .gltf)")),
     };
     if m.tris.is_empty() {
@@ -475,9 +475,12 @@ impl ModelCache {
         if let Some(v) = self.items.get(path) {
             return v.clone();
         }
-        let v = match self.alias.get(path) {
+        // a part of a file (`<file>#<part>`) comes from wherever that file does
+        let of_file = || crate::scene_import::part_file(path).and_then(|f| self.alias.get(&f));
+        let known = if self.alias.is_empty() { None } else { self.alias.get(path).or_else(of_file) };
+        let v = match known {
             Some(None) => return Err("Waiting for this model from the Team Create host".into()),
-            Some(Some(real)) => load_model(real),
+            Some(Some(real)) => load_model(&crate::scene_import::with_file(path, real)),
             None => load_model(path),
         }
         .map(Arc::new);
@@ -487,7 +490,7 @@ impl ModelCache {
 
     /// Makes `path` load from `real` instead (None: never open `path`).
     pub fn alias(&mut self, path: &str, real: Option<String>) {
-        self.items.remove(path);
+        self.items.retain(|k, _| k != path && crate::scene_import::part_file(k).is_none_or(|f| f != path));
         self.alias.insert(path.to_string(), real);
     }
 
