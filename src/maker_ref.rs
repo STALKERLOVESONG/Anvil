@@ -160,6 +160,24 @@ pub fn glove_for(pick: &str, left: bool) -> Option<Arc<Glove>> {
 
 // ------------------------------------------------------------------ item map overlays
 
+/// The pose an item's grip is held in: its own bones, a game pose by name, else the base item's
+/// (main = its first grab point, support = its second).
+pub fn item_pose(spec: &crate::item_maker::ItemSpec, p: crate::item_maker::Point, hp: &crate::gun_maker::HandPose) -> Option<Arc<gun_ref::PoseData>> {
+    if let Some(c) = hp.custom.as_ref().filter(|c| c.valid()) {
+        return Some(Arc::new(c.data()));
+    }
+    if !hp.base.trim().is_empty() {
+        return gun_ref::pose(&hp.base);
+    }
+    let i = if p == crate::item_maker::Point::GripMain { 0 } else { 1 };
+    let info = gun_ref::info(&spec.base)?;
+    gun_ref::pose(info.grips.get(i).or(info.grips.first())?.pose.as_deref()?)
+}
+
+pub fn item_shows_left(p: crate::item_maker::Point, hp: &crate::gun_maker::HandPose) -> bool {
+    gun_ref::side_shown(&hp.hand, p != crate::item_maker::Point::GripMain)
+}
+
 /// Overlays for an item map: the base item (or the picked reference) see-through, and the game's hand
 /// on each selected grip point, posed as that grip will be held.
 pub fn item_overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> Vec<Arc<WorldMesh>> {
@@ -195,24 +213,12 @@ pub fn item_overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> V
         }
     }
     if pr.show_hands {
-        let base_info = gun_ref::info(&spec.base);
         for t in spec.points.iter().filter(|t| t.point.is_grip() && selection.contains(&t.object)) {
             let Some(o) = map.get(t.object).filter(|o| !o.hidden) else { continue };
             let hp = t.pose.clone().unwrap_or_default();
-            let name = if hp.base.trim().is_empty() {
-                // the base item's own grab point pose: main = its first grab point, support = its second
-                let i = if t.point == crate::item_maker::Point::GripMain { 0 } else { 1 };
-                base_info.as_ref().and_then(|b| b.grips.get(i).or(b.grips.first())).and_then(|g| g.pose.clone())
-            } else {
-                Some(hp.base.clone())
-            };
             let hovered = hover_pose().and_then(|n| gun_ref::pose(&n));
-            let Some(pose) = hovered.or_else(|| name.as_deref().and_then(gun_ref::pose)) else { continue };
-            let left = match hp.hand.as_str() {
-                "left" => true,
-                "right" => false,
-                _ => t.point != crate::item_maker::Point::GripMain,
-            };
+            let Some(pose) = hovered.or_else(|| item_pose(spec, t.point, &hp)) else { continue };
+            let left = item_shows_left(t.point, &hp);
             if let Some(w) = gun_ref::hand_overlay(&pose, &hp, left, o.pos, o.rotation(), t.point.key(), &pr, map, models) {
                 out.push(w);
             }

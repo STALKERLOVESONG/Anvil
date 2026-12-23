@@ -709,7 +709,12 @@ pub fn item_json(map: &Map, spec: &ItemSpec, roles: &[Role], bounds: Option<(Vec
         .filter(|t| t.point.is_grip() && map.get(t.object).is_some())
         .map(|t| {
             let p = t.pose.clone().unwrap_or_default();
-            json!({ "point": t.point.key(), "hand": p.hand, "pose": { "base": p.base, "curl": p.curl, "triggerFinger": p.trigger_finger } })
+            let mut g = json!({ "point": t.point.key(), "hand": p.hand, "pose": crate::hand_poses::pose_json(&p) });
+            if p.custom.as_ref().is_some_and(|c| c.valid()) {
+                // the bones are made for the arrow as it's drawn: the game's grab turns to it too
+                g["rotate"] = json!(true);
+            }
+            g
         })
         .collect();
     let s = &spec.storage;

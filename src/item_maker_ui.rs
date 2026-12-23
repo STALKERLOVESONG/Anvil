@@ -99,12 +99,13 @@ impl AnvilApp {
         }
         let (title, thing) = if wearable { ("Wearable Maker", "wearable") } else { ("Item Maker", "item") };
 
-        egui::Window::new(title).id(egui::Id::new("item_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
+        egui::Window::new(title).id(egui::Id::new("item_maker")).default_width(360.0).default_height(ctx.screen_rect().height() - 220.0).default_pos([256.0, 84.0]).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 160.0).show(ui, |ui| {
                 // ---- what to do, in order
                 let issues = item_issues(&self.map, &before);
-                egui::CollapsingHeader::new(RichText::new(format!("Steps: your first {thing}")).strong()).id_salt("item_steps").default_open(true).show(ui, |ui| {
-                    if let Some(id) = maker_ref::checklist_ui(ui, &item_steps(&self.map, &before, &issues)) {
+                let steps = item_steps(&self.map, &before, &issues);
+                egui::CollapsingHeader::new(RichText::new(format!("Steps: your first {thing}")).strong()).id_salt("item_steps").default_open(steps.iter().any(|s| !s.done)).show(ui, |ui| {
+                    if let Some(id) = maker_ref::checklist_ui(ui, &steps) {
                         act = Some(Act::Select(vec![id]));
                     }
                 });
@@ -224,20 +225,16 @@ impl AnvilApp {
                     });
                     ui.label(RichText::new(p.help()).weak());
                     if p.is_grip() {
-                        let using = {
-                            let tag = spec.points.iter().find(|t| t.object == id);
-                            let b = tag.and_then(|t| t.pose.as_ref()).map(|p| p.base.trim().to_string()).unwrap_or_default();
-                            if b.is_empty() {
-                                let i = if p == Point::GripMain { 0 } else { 1 };
-                                gun_ref::info(&before.base).and_then(|inf| inf.grips.get(i).or(inf.grips.first()).and_then(|g| g.pose.clone()))
-                            } else {
-                                gun_ref::pose(&b).map(|d| d.name.clone())
+                        if spec.points.iter().any(|t| t.object == id) {
+                            let mut pose = spec.points.iter().find(|t| t.object == id).and_then(|t| t.pose.clone()).unwrap_or_default();
+                            let using = maker_ref::item_pose(&before, p, &pose).map(|d| d.name.clone());
+                            if let Some(g) = crate::hand_pose_ui::grip(&self.map, id, &pose) {
+                                crate::hand_pose_ui::panel(ui, &mut pose, &mut self.pose_edit, &g);
                             }
-                        };
-                        if let Some(tag) = spec.points.iter_mut().find(|t| t.object == id) {
-                            let mut pose = tag.pose.clone().unwrap_or_default();
                             pose_ui(ui, &mut pose, using);
-                            tag.pose = Some(pose);
+                            if let Some(tag) = spec.points.iter_mut().find(|t| t.object == id) {
+                                tag.pose = Some(pose);
+                            }
                         }
                     }
                 } else if !sel.is_empty() {
@@ -464,6 +461,7 @@ impl AnvilApp {
             Some(Act::Ref(_)) => {}
             None => {}
         }
+        self.pose_wrap_pressed();
     }
 
     fn add_item_point(&mut self, p: Point) {
@@ -495,8 +493,12 @@ impl AnvilApp {
 
 /// A grip's hand pose: a game pose (or the base item's own) with each finger curled more or less.
 fn pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
-    ui.label("Hand pose (the game's own; hover one to preview it on the hand):");
-    maker_ref::pose_picker_ui(ui, &mut pose.base, using, "The base item's");
+    // your own fingers replace the game's pose and the curls on top of it
+    let own = pose.custom.is_some();
+    if !own {
+        ui.label("Hand pose (the game's own; hover one to preview it on the hand):");
+        maker_ref::pose_picker_ui(ui, &mut pose.base, using, "The base item's");
+    }
     egui::Grid::new("item_hand_pose").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
         ui.label("Hands");
         egui::ComboBox::from_id_salt("item_pose_hand").selected_text(pose.hand.clone()).show_ui(ui, |ui| {
@@ -505,7 +507,7 @@ fn pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
             }
         });
         ui.end_row();
-        for (i, f) in FINGERS.iter().enumerate() {
+        for (i, f) in FINGERS.iter().enumerate().filter(|_| !own) {
             ui.label(*f);
             ui.add(egui::Slider::new(&mut pose.curl[i], -1.0..=1.0).text("open ↔ fist")).on_hover_text("On top of the game pose: 0 = as the pose has it");
             ui.end_row();

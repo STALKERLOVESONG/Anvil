@@ -21,6 +21,10 @@ enum Act {
     SetRest(Role),
     Capture(Role),
     Fit,
+    /// Hold the handguard anywhere along it (true), or in one place again.
+    HoldAlong(bool),
+    /// This map's own hand poses into a finished pack of the same gun.
+    HandsIntoPack,
     Ref(RefAct),
 }
 
@@ -91,12 +95,13 @@ impl AnvilApp {
         let info = gun_ref::info(&spec.base);
         let defs = gun_ref::defs();
 
-        egui::Window::new("Gun Maker").id(egui::Id::new("gun_maker")).default_width(360.0).default_pos([330.0, 90.0]).resizable(true).show(ctx, |ui| {
+        egui::Window::new("Gun Maker").id(egui::Id::new("gun_maker")).default_width(360.0).default_height(ctx.screen_rect().height() - 220.0).default_pos([256.0, 84.0]).resizable(true).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 160.0).show(ui, |ui| {
-                // ---- what to do, in order
+                // ---- what to do, in order (folded for a gun that has it all)
                 let issues = gun_issues(&self.map, &before);
-                egui::CollapsingHeader::new(RichText::new("Steps: your first gun").strong()).id_salt("gun_steps").default_open(true).show(ui, |ui| {
-                    if let Some(id) = maker_ref::checklist_ui(ui, &gun_steps(&self.map, &before, &issues)) {
+                let steps = gun_steps(&self.map, &before, &issues);
+                egui::CollapsingHeader::new(RichText::new("Steps: your first gun").strong()).id_salt("gun_steps").default_open(steps.iter().any(|s| !s.done)).show(ui, |ui| {
+                    if let Some(id) = maker_ref::checklist_ui(ui, &steps) {
                         act = Some(Act::Select(vec![id]));
                     }
                 });
@@ -180,7 +185,15 @@ impl AnvilApp {
                             let mut pose = spec.points.iter().find(|t| t.object == id).and_then(|t| t.pose.clone()).unwrap_or_default();
                             let using = gun_ref::grip_pose(&before, p, &pose).map(|d| d.name.clone());
                             base_grab_ui(ui, &mut pose, gun_ref::info(&before.base).as_deref(), p);
+                            if let Some(g) = crate::hand_pose_ui::grip(&self.map, id, &pose) {
+                                crate::hand_pose_ui::panel(ui, &mut pose, &mut self.pose_edit, &g);
+                            }
                             hand_pose_ui(ui, &mut pose, using);
+                            if p == Point::GripSupport {
+                                if let Some(on) = hold_along_ui(ui, &mut pose, &self.map, &before) {
+                                    act = Some(Act::HoldAlong(on));
+                                }
+                            }
                             if let Some(tag) = spec.points.iter_mut().find(|t| t.object == id) {
                                 tag.pose = Some(pose);
                             }
@@ -343,6 +356,9 @@ impl AnvilApp {
                             act = Some(Act::Export);
                         }
                     }
+                    if ui.button("Hands into a finished pack…").on_hover_text("For a pack that has more in it than this map (stocks, mounts...): puts your own hand poses and the handguard line into it and changes nothing else").clicked() {
+                        act = Some(Act::HandsIntoPack);
+                    }
                     ui.menu_button("New window", |ui| {
                         for (k, l) in STARTERS {
                             if ui.button(l).clicked() {
@@ -403,10 +419,16 @@ impl AnvilApp {
             Some(Act::Import(r)) => self.import_gun_model(r),
             Some(Act::Split(c)) => self.split_selection(c),
             Some(Act::Export) => self.export_gun(),
+            Some(Act::HandsIntoPack) => self.hands_into_pack(),
             Some(Act::NewWindow(t)) => self.open_gun_window(ctx, &t),
             Some(Act::SetRest(r)) => self.gun_edit(|m| gun_maker::set_rest(m, r)),
             Some(Act::Capture(r)) => self.gun_edit(|m| gun_maker::capture_moved(m, r)),
             Some(Act::Fit) => self.gun_edit(gun_ref::fit_to_game),
+            Some(Act::HoldAlong(on)) => {
+                let mut models = std::mem::take(&mut self.models);
+                self.gun_edit(|m| if on { crate::grab_line::hold_along(m, &mut models) } else { crate::grab_line::hold_one_place(m) });
+                self.models = models;
+            }
             Some(Act::Ref(RefAct::Fetch(refs))) => gun_ref::fetch(refs, Vec::new()),
             Some(Act::Ref(RefAct::Setup)) => gun_ref::fetch_setup(),
             Some(Act::Ref(RefAct::StartFromLayout)) => self.gun_edit(gun_ref::start_from_layout),
@@ -424,6 +446,7 @@ impl AnvilApp {
             Some(Act::Ref(RefAct::LineUp)) => self.gun_edit(gun_ref::fit_to_game),
             None => {}
         }
+        self.pose_wrap_pressed();
     }
 
     /// An undoable change to the gun map; the status line says how it went.
@@ -488,6 +511,25 @@ impl AnvilApp {
         self.import_model_files(files, crate::model_parts_ui::Target::Gun(role));
     }
 
+    fn hands_into_pack(&mut self) {
+        let dialog = || rfd::FileDialog::new().add_filter("Footlong item pack", &["mustard"]);
+        let Some(src) = dialog().set_title("The finished pack").pick_file() else { return };
+        let done = std::fs::read(&src).map_err(|e| format!("Couldn't read {}: {e}", src.display())).and_then(|b| crate::grab_line::hands_into_pack(&self.map, &b));
+        let (bytes, what) = match done {
+            Ok(d) => d,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        let name = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let Some(dst) = dialog().set_title("Save the pack with your hands in it").set_file_name(name).save_file() else { return };
+        self.status = match crate::fsx::write_atomic(&dst, &bytes) {
+            Ok(()) => format!("Saved {}: {what}", dst.display()),
+            Err(e) => format!("Could not write {}: {e}", dst.display()),
+        };
+    }
+
     pub(crate) fn export_gun(&mut self) {
         let Some(spec) = &self.map.gun else { return };
         let name = format!("{}.mustard", crate::export_mustard::slug(&spec.id));
@@ -521,13 +563,48 @@ fn base_grab_ui(ui: &mut egui::Ui, pose: &mut HandPose, info: Option<&gun_ref::R
     });
 }
 
+/// The support grip on a handguard: one place, or anywhere along it. Some(true) = measure it, Some(false) = one place.
+fn hold_along_ui(ui: &mut egui::Ui, pose: &mut HandPose, map: &crate::map::Map, spec: &gun_maker::GunSpec) -> Option<bool> {
+    let mut out = None;
+    let ends = spec.point_object(map, Point::GripSupport).zip(spec.point_object(map, Point::SupportEnd)).and_then(|(a, b)| Some((map.get(a)?.pos, map.get(b)?.pos)));
+    let Some((a, b)) = ends else {
+        if ui
+            .button("Hold anywhere along the handguard")
+            .on_hover_text("Measures the handguard and lets the hand take it anywhere between its ends, not only here. Not for a pump: its hand has to stay put to work the action.")
+            .clicked()
+        {
+            out = Some(true);
+        }
+        return out;
+    };
+    ui.label(format!("The hand can hold {:.0} cm of the handguard, from here (G2) to its front end (G2+).", (b - a).length()));
+    ui.horizontal(|ui| {
+        if ui.button("Measure again").on_hover_text("Puts both ends where the handguard starts and stops").clicked() {
+            out = Some(true);
+        }
+        if ui.button("One place only").clicked() {
+            out = Some(false);
+        }
+        let mut slide = !pose.line_fixed;
+        if ui.checkbox(&mut slide, "Hand can slide while holding").on_hover_text("Off: it stays where it took hold").changed() {
+            pose.line_fixed = !slide;
+        }
+    });
+    out
+}
+
 fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
-    ui.label("Hand pose (the game's own; hover one to preview it on the hand):");
-    maker_ref::pose_picker_ui(ui, &mut pose.base, using.clone(), "The base gun's");
+    // your own fingers replace the game's pose and everything set on top of it
+    let own = pose.custom.is_some();
+    if !own {
+        ui.label("Hand pose (the game's own; hover one to preview it on the hand):");
+        maker_ref::pose_picker_ui(ui, &mut pose.base, using.clone(), "The base gun's");
+    }
     egui::Grid::new("hand_pose").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
         ui.label("Showing");
         ui.label(
             RichText::new(match &using {
+                _ if own => "your own pose".to_string(),
                 Some(n) => format!("the game's \"{n}\" pose"),
                 None if pose.base.trim().is_empty() => "no game pose yet: read your game files (Game reference)".to_string(),
                 None => "reading that pose from your game files…".to_string(),
@@ -543,22 +620,24 @@ fn hand_pose_ui(ui: &mut egui::Ui, pose: &mut HandPose, using: Option<String>) {
             }
         });
         ui.end_row();
-        for (i, f) in FINGERS.iter().enumerate() {
+        for (i, f) in FINGERS.iter().enumerate().filter(|_| !own) {
             ui.label(*f);
             ui.add(egui::Slider::new(&mut pose.curl[i], -1.0..=1.0).text("open ↔ fist")).on_hover_text("On top of the game pose: 0 = as the pose has it");
             ui.end_row();
         }
     });
     ui.checkbox(&mut pose.trigger_finger, "Index finger on the trigger");
-    ui.horizontal(|ui| {
-        let mut on = pose.rake.is_some();
-        if ui.checkbox(&mut on, "Grip angle").on_hover_text("The real grip's angle from vertical, top toward the muzzle (a pistol grip about 20-30, a rifle wrist 30-55). The game turns the hand about the palm to it, whatever angle its pose was made for. The hand shown here is turned the same way.").changed() {
-            pose.rake = on.then_some(25.0);
-        }
-        if let Some(r) = &mut pose.rake {
-            ui.add(egui::DragValue::new(r).range(-80.0..=80.0).speed(0.5).suffix("°"));
-        }
-    });
+    if !own {
+        ui.horizontal(|ui| {
+            let mut on = pose.rake.is_some();
+            if ui.checkbox(&mut on, "Grip angle").on_hover_text("The real grip's angle from vertical, top toward the muzzle (a pistol grip about 20-30, a rifle wrist 30-55). The game turns the hand about the palm to it, whatever angle its pose was made for. The hand shown here is turned the same way.").changed() {
+                pose.rake = on.then_some(25.0);
+            }
+            if let Some(r) = &mut pose.rake {
+                ui.add(egui::DragValue::new(r).range(-80.0..=80.0).speed(0.5).suffix("°"));
+            }
+        });
+    }
     ui.checkbox(&mut pose.off, "Switch this grab off").on_hover_text("For a base grab your gun has no use for (an Other grab picked by number): no hand can take it.");
     ui.checkbox(&mut pose.rotate, "Turn the hand with the arrow").on_hover_text(
         "On: the game turns this grip to the arrow's angle (a rifle wrist on a pistol-grip base, a bolt knob on the other side). Off: the hand keeps the base gun's angle and only moves. \"Line up with the game\" sets the arrows to the game's own angles.",

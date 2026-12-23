@@ -554,6 +554,33 @@ Every object has a **Shading** setting in the Inspector:
 The 3D view, lighting bake and the Unity, Blender and Footlong exports all use the same
 normals. It applies to the whole selection at once.
 
+## Models in separate parts
+
+Add a model file with several objects in it (`.fbx`, `.glb`/`.gltf`, `.obj`) with **Add model**,
+by dropping it on the window, or with **Import model in parts** in the Gun or Item Maker. The
+**Import model** window lists what's inside: untick what you don't need, or pick **As one piece**.
+The parts arrive in one folder, each with its own name, place and pivot. In the Makers each part
+also gets a suggested role from its name; check them there.
+
+A model that is one mesh can be cut **into loose pieces** or **by material**, on import or later
+(right-click the model > Split model).
+
+## Hand poses (Gun, Item and Wearable Maker)
+
+Select a grip point and press **Edit fingers on the hand**. Drag the dots: a fingertip bends the
+whole finger, a joint bends up to there. **Move hand** and **Turn hand** place the hand, and
+**Wrap fingers** closes every finger until it touches your model. Name the pose and **Save** it to
+find it under **My poses** for any other gun, or use **Copy pose** and **Paste pose**. The game's
+own poses are never changed. The hand shows once Anvil has read your game files (Game reference).
+
+**Hold anywhere along the handguard** (on the Support grip) lets the hand take a handguard anywhere
+between its two ends and slide along it, instead of in one place. Anvil measures the handguard; move
+the two points (G2 and G2+) to change where it starts and stops. Leave it off for pumps.
+
+A finished pack that has more in it than your map (stocks, mounts) can still get your hands:
+**Hands into a finished pack…** changes the grips and nothing else. `anvil --grab-lines in.mustard
+out.mustard` adds only the handguard line to one.
+
 ## Mesh editing (Tab)
 
 Select a mesh and press Tab. Brushes, **models (props)** and **decals** are converted to an

@@ -29,10 +29,13 @@ mod game_pull;
 mod gizmo;
 mod glb;
 mod gltf;
+mod grab_line;
 mod gun_maker;
 mod gun_maker_ui;
 mod gun_ref;
 mod gun_settings_ui;
+mod hand_pose_ui;
+mod hand_poses;
 mod hiding;
 mod item_maker;
 mod item_maker_ui;
@@ -90,6 +93,8 @@ mod windows;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_shots;
 
 use eframe::egui;
 
@@ -190,6 +195,24 @@ fn main() -> eframe::Result<()> {
             std::process::exit(2);
         };
         match std::fs::read(src).map_err(|e| format!("Couldn't read {src}: {e}")).and_then(|b| mag_rounds::fit_pack(&b)).and_then(|(b, lines)| {
+            fsx::write_atomic(std::path::Path::new(dst), &b).map_err(|e| format!("Could not write {dst}: {e}"))?;
+            Ok(lines)
+        }) {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // `anvil.exe --grab-lines <in.mustard> <out.mustard>`: a finished gun held anywhere along its handguard
+    if let Some(i) = args.iter().position(|a| a == "--grab-lines") {
+        let (Some(src), Some(dst)) = (args.get(i + 1), args.get(i + 2)) else {
+            eprintln!("usage: anvil --grab-lines <in.mustard> <out.mustard>");
+            std::process::exit(2);
+        };
+        match std::fs::read(src).map_err(|e| format!("Couldn't read {src}: {e}")).and_then(|b| grab_line::add_to_pack(&b)).and_then(|(b, lines)| {
             fsx::write_atomic(std::path::Path::new(dst), &b).map_err(|e| format!("Could not write {dst}: {e}"))?;
             Ok(lines)
         }) {

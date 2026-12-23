@@ -829,8 +829,11 @@ pub fn base_grip<'a>(info: &'a RefInfo, p: Point) -> Option<&'a RefGrip> {
     .or_else(|| info.grips.first())
 }
 
-/// The game pose a grip uses: its own "Start from" name, else the base gun's pose for that grip.
+/// The pose a grip uses: its own bones, else the game's: its own "Start from" name, else the base gun's pose for that grip.
 pub fn grip_pose(spec: &GunSpec, p: Point, hp: &HandPose) -> Option<Arc<PoseData>> {
+    if let Some(c) = hp.custom.as_ref().filter(|c| c.valid()) {
+        return Some(Arc::new(c.data()));
+    }
     let b = hp.base.trim();
     if let Some(g) = donor_grab(b) {
         return pose(g.pose.as_deref()?);
@@ -871,7 +874,7 @@ pub fn game_grip_xf(spec: &GunSpec, p: Point, hp: &HandPose, at: Vec3, point_rot
             })
             .unwrap_or(point_rot)
     };
-    let (Some(rake), false) = (hp.rake, hp.rotate) else { return (at, rot) };
+    let (Some(rake), false, None) = (hp.rake, hp.rotate, &hp.custom) else { return (at, rot) };
     let Some(pose) = grip_pose(spec, p, hp) else { return (at, rot) };
     let (bones, _) = hand_bones(&pose, hp.curl, false);
     let (palm, axis) = (at + rot * (bones[0].0 * 100.0), rot * (bones[7].0 - bones[22].0));
@@ -891,12 +894,32 @@ pub fn pose_rake(pose: &PoseData, curl: [f32; 5], rot: Quat) -> f32 {
     a.z.atan2(a.y).to_degrees()
 }
 
-pub fn shows_left(p: Point, hp: &HandPose) -> bool {
-    match hp.hand.as_str() {
-        "left" => true,
-        "right" => false,
-        _ => p != Point::GripMain,
+/// Which hand to show on a grip both hands can hold: 0 = the usual one, 1 = right, 2 = left.
+static SIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn show_side(left: Option<bool>) {
+    SIDE.store(left.map_or(0, |l| 1 + l as u8), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The hand that shows on a grip: the only one that can hold it, the one picked, else the usual one.
+pub fn side_shown(hand: &str, usual_left: bool) -> bool {
+    match (hand, SIDE.load(std::sync::atomic::Ordering::Relaxed)) {
+        ("left", _) => true,
+        ("right", _) => false,
+        (_, 0) => usual_left,
+        (_, s) => s == 2,
     }
+}
+
+pub fn shows_left(p: Point, hp: &HandPose) -> bool {
+    side_shown(&hp.hand, p != Point::GripMain)
+}
+
+/// The base gun's or item's own model from the player's game files, where the game has it.
+pub fn base_model(map: &Map, models: &mut ModelCache) -> Option<Arc<WorldMesh>> {
+    let base = map.gun.as_ref().map(|g| g.base.clone()).or_else(|| map.item.as_ref().map(|i| i.base.clone()))?;
+    let file = cache_dir().join(&info(&base)?.model);
+    reference_mesh(&file, Vec3::ZERO, Quat::IDENTITY, 1.0, &map.textures, models).map(Arc::new)
 }
 
 /// A hand mesh (cm, map space) for a grip at `at`/`rot`: bones as six-sided tubes, a palm plate.
@@ -1107,8 +1130,17 @@ pub fn overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> Vec<Ar
     }
     // hands on the grip points
     if pr.show_hands {
-        for t in spec.points.iter().filter(|t| t.point.is_grip() && selection.contains(&t.object)) {
+        // the front end of a handguard shows the support hand as it holds there
+        let support = spec.points.iter().find(|t| t.point == Point::GripSupport);
+        for (t, at) in spec.points.iter().filter(|t| selection.contains(&t.object)).filter_map(|t| {
+            if t.point == Point::SupportEnd {
+                support.map(|s| (s, t.object))
+            } else {
+                t.point.is_grip().then_some((t, t.object))
+            }
+        }) {
             let Some(o) = map.get(t.object).filter(|o| !o.hidden) else { continue };
+            let Some(at_pos) = map.get(at).map(|o| o.pos) else { continue };
             let hp = t.pose.clone().unwrap_or_default();
             // a pose hovered in the pose menu shows on the selected grip as a preview
             let hovered = crate::maker_ref::hover_pose().and_then(|n| pose(&n));
@@ -1117,7 +1149,7 @@ pub fn overlays(map: &Map, models: &mut ModelCache, selection: &[u64]) -> Vec<Ar
                 continue;
             }
             let left = shows_left(t.point, &hp);
-            let (at, rot) = game_grip_xf(spec, t.point, &hp, o.pos, o.rotation());
+            let (at, rot) = game_grip_xf(spec, t.point, &hp, at_pos, o.rotation());
             if let Some(w) = hand_overlay(&pose, &hp, left, at, rot, t.point.key(), &pr, map, models) {
                 out.push(w);
             }

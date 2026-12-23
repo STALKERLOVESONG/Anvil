@@ -367,6 +367,7 @@ pub struct AnvilApp {
     pub(crate) bsp_report: Option<crate::bsp_ui::BspReport>,
     pub(crate) scene_import: crate::scene_import_ui::SceneImportUi,
     pub(crate) model_import: crate::model_parts_ui::ModelImportUi,
+    pub(crate) pose_edit: crate::hand_pose_ui::PoseEdit,
     pub(crate) content_search: String,
     pub(crate) content_tab_models: bool,
     pub(crate) content_filtered: Vec<String>,
@@ -732,6 +733,7 @@ impl AnvilApp {
             bsp_report: None,
             scene_import: Default::default(),
             model_import: Default::default(),
+            pose_edit: Default::default(),
             content_search: String::new(),
             content_tab_models: true,
             content_filtered: Vec::new(),
@@ -1794,6 +1796,10 @@ impl AnvilApp {
             return;
         }
         if ctx.wants_keyboard_input() || self.key_capture.is_some() {
+            return;
+        }
+        if self.pose_edit.on.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.pose_edit.on = None;
             return;
         }
         let km = self.keymap.clone();
@@ -3265,6 +3271,13 @@ impl AnvilApp {
             return;
         }
         let (cam, fov) = (self.cam, self.settings.fov);
+        // a handguard the hand can hold anywhere on
+        let end = |p| self.map.gun.as_ref().and_then(|s| s.point_object(&self.map, p)).and_then(|id| self.map.get(id)).filter(|o| !o.hidden).map(|o| o.pos);
+        if let (Some(a), Some(b)) = (end(crate::gun_maker::Point::GripSupport), end(crate::gun_maker::Point::SupportEnd)) {
+            if let Some((a, b)) = cam.project_segment(rect, fov, a, b) {
+                painter.line_segment([a, b], Stroke::new(3.0f32, Color32::from_rgb(255, 170, 60)));
+            }
+        }
         let clicked = resp.clicked_by(egui::PointerButton::Primary);
         if let Some(id) = crate::maker_ref::paint_labels(painter, |p| cam.project(rect, fov, p), &labels, &self.selection, resp.hover_pos(), clicked).filter(|id| *id != WEAR_LABEL_ID) {
             self.selection = vec![id];
@@ -3823,12 +3836,15 @@ impl AnvilApp {
             self.toggle_max(0);
         }
         let gview = ViewInfo::Persp { cam: self.cam, rect, fov: self.settings.fov };
-        if self.gizmo_input(0, gview, &resp, scene, &ctx) {
+        let posing = self.pose_input(rect, &resp, &ctx);
+        if posing || self.gizmo_input(0, gview, &resp, scene, &ctx) {
             self.camera_nav(rect, &resp, &ctx);
         } else {
             self.input_3d(rect, &resp, scene, &ctx);
         }
-        self.context_pick_3d(rect, &resp, scene);
+        if !posing {
+            self.context_pick_3d(rect, &resp, scene);
+        }
         resp.context_menu(|ui| self.object_context_menu(ui));
         self.texture_drop_3d(rect, &resp, scene, &ctx);
         let drop_resp = resp.clone();
@@ -3910,7 +3926,9 @@ impl AnvilApp {
         }
         self.paint_team_3d(&painter, rect);
         self.paint_entities_3d(&painter, rect);
-        self.paint_maker_labels_3d(&painter, rect, &resp);
+        if !posing {
+            self.paint_maker_labels_3d(&painter, rect, &resp);
+        }
         self.paint_texture_drop_hover(&painter, rect, &drop_resp, scene);
         if self.tool == Tool::Stairs {
             self.paint_stair_preview_3d(&painter, rect, scene, resp.hover_pos());
@@ -3922,7 +3940,11 @@ impl AnvilApp {
             let (down, free) = ui.input(|i| (i.pointer.primary_down(), i.modifiers.command));
             self.paint_previews_3d(&painter, rect, scene, resp.hover_pos(), down, free);
         }
-        self.paint_gizmo(&painter, ViewInfo::Persp { cam: self.cam, rect, fov }, scene);
+        if posing {
+            self.paint_pose_edit(&painter, rect);
+        } else {
+            self.paint_gizmo(&painter, ViewInfo::Persp { cam: self.cam, rect, fov }, scene);
+        }
         if self.edit.is_some() {
             self.paint_edit_3d(&painter, rect);
             if let Drag::EditMarquee { view: None, start } = &self.drag {

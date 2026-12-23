@@ -205,15 +205,18 @@ pub enum Point {
     GripExtra2,
     GripExtra3,
     GripExtra4,
+    /// The front end of a handguard the other hand can hold anywhere on: from the support grip to here.
+    SupportEnd,
 }
 
 impl Point {
     /// The base gun's attachment mounts, in its own order (mount_0..mount_7).
     pub const MOUNTS: [Point; 8] = [Point::Mount0, Point::Mount1, Point::Mount2, Point::Mount3, Point::Mount4, Point::Mount5, Point::Mount6, Point::Mount7];
 
-    pub const ALL: [Point; 42] = [
+    pub const ALL: [Point; 43] = [
         Point::GripMain,
         Point::GripSupport,
+        Point::SupportEnd,
         Point::GripSlide,
         Point::Muzzle,
         Point::SightRear,
@@ -260,6 +263,7 @@ impl Point {
         match self {
             Point::GripMain => "grip_main",
             Point::GripSupport => "grip_support",
+            Point::SupportEnd => "grip_support_end",
             Point::GripSlide => "grip_slide",
             Point::Muzzle => "muzzle",
             Point::SightRear => "sight_rear",
@@ -307,6 +311,7 @@ impl Point {
         match self {
             Point::GripMain => "Main grip (shooting hand)",
             Point::GripSupport => "Support grip (other hand)",
+            Point::SupportEnd => "Support grip: front end of the handguard",
             Point::GripSlide => "Slide / bolt grab (racking)",
             Point::Muzzle => "Muzzle (bullets leave here, forward)",
             Point::SightRear => "Rear sight",
@@ -355,6 +360,7 @@ impl Point {
         match self {
             Point::GripMain => "G1",
             Point::GripSupport => "G2",
+            Point::SupportEnd => "G2+",
             Point::GripSlide => "RK",
             Point::Muzzle => "MZ",
             Point::SightRear => "RS",
@@ -384,6 +390,7 @@ impl Point {
         match self {
             Point::GripMain => "Where your shooting hand holds the gun. The hand shows here in the game pose it will use: the arrow runs along the fingers' wrap (toward the muzzle), the fin is the back of the hand. Required.",
             Point::GripSupport => "Where the other hand holds (handguard, foregrip, pump, or the pistol's support hand). Optional but needed for two-handed guns.",
+            Point::SupportEnd => "The other hand can hold the gun anywhere from the Support grip (G2) to here, not only in one place. Put it where the hand should stop at the front.",
             Point::GripSlide => "Where the hand grabs to rack the slide, bolt or charging handle. Optional.",
             Point::Muzzle => "Bullets, flash and suppressors come out here, along the arrow. Required.",
             Point::SightRear | Point::SightFront => "The iron sights: the aiming line runs from the rear through the front sight. Saved in the pack for reference; the game aims down the base gun's sights for now.",
@@ -416,7 +423,7 @@ impl Point {
     }
 
     pub fn color(self) -> [u8; 3] {
-        if self.is_grip() {
+        if self.is_grip() || self == Point::SupportEnd {
             [255, 170, 60]
         } else {
             match self {
@@ -453,13 +460,20 @@ pub struct HandPose {
     /// The real grip's angle from vertical (degrees, top toward the muzzle +): H3VR2Lib measures the pose's own angle
     /// from its knuckles and turns the hand about the palm to this one ("rake"). Not with Turn the hand.
     pub rake: Option<f32>,
+    /// This grip's own bones, made in Anvil (H3VR2Lib "pose.right" / "pose.left"): used instead of the game pose,
+    /// the curls and the rake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom: Option<crate::hand_poses::CustomPose>,
+    /// A support grip with a front end: the hand stays where it took hold instead of sliding along.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub line_fixed: bool,
     /// Switch this base grab off (an Other grab the new gun has no use for: a dust cover it doesn't have).
     pub off: bool,
 }
 
 impl Default for HandPose {
     fn default() -> Self {
-        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false, index: None, rake: None, off: false }
+        HandPose { base: String::new(), curl: [0.0; 5], trigger_finger: true, hand: "both".into(), rotate: false, index: None, rake: None, off: false, custom: None, line_fixed: false }
     }
 }
 
@@ -947,20 +961,20 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
         let angle = ra.rotation().angle_between(rb.rotation()).to_degrees();
         moving.insert(role.key().into(), json!({ "rest": pose_json(ra, k), "moved": pose_json(rb, k), "travel": travel, "angle": angle }));
     }
-    let grips: Vec<Value> = spec
+    let mut grips: Vec<Value> = spec
         .points
         .iter()
         .filter(|t| t.point.is_grip() && map.get(t.object).is_some())
         .map(|t| {
             let p = t.pose.clone().unwrap_or_default();
-            let mut g = json!({ "point": t.point.key(), "hand": p.hand, "pose": { "base": p.base, "curl": p.curl, "triggerFinger": p.trigger_finger } });
+            let mut g = json!({ "point": t.point.key(), "hand": p.hand, "pose": crate::hand_poses::pose_json(&p) });
             if p.rotate {
                 g["rotate"] = json!(true);
             }
             if let Some(i) = p.index {
                 g["index"] = json!(i);
             }
-            if let Some(r) = p.rake.filter(|_| !p.rotate) {
+            if let Some(r) = p.rake.filter(|_| !p.rotate && p.custom.is_none()) {
                 g["rake"] = json!(r);
             }
             if p.off {
@@ -969,6 +983,7 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
             g
         })
         .collect();
+    let lines = crate::grab_line::export(map, spec, &mut grips);
     let reskin = spec.is_reskin();
     let files = own_files(spec);
     let packed = |local: &str| packed_name(&files, local);
@@ -991,6 +1006,9 @@ pub fn item_json(map: &Map, spec: &GunSpec, part_models: &[(Role, Value)]) -> Va
         "grips": grips,
     });
     let o = v.as_object_mut().expect("object");
+    if let Some(l) = lines {
+        o.insert("grabLines".into(), l);
+    }
     if let Some(skins) = skins_json(&spec.skins, &files) {
         o.insert("skins".into(), skins);
     }

@@ -2,12 +2,21 @@
 
 ## Unreleased
 
-- **Imported models keep their own shading.** Anvil threw away the normals in glTF, FBX and
-  OBJ files and smoothed every edge under 60° again, so crisp machined parts came out soft
-  and blotchy. On **Auto** at 60° (the default) the file's own normals are now used in the
-  3D view, the light bake, the Footlong packs, the Unity and Blender exports and Roblox
-  model uploads. Flat, Smooth or any other angle still replaces them. Re-export a gun, item
-  or level to get the change. "Edit as mesh" still makes its own.
+### Your own hand poses (Gun, Item and Wearable Maker)
+- **Edit fingers on the hand.** Select a grip and press it: the game's pose is copied, and dots
+  appear on the hand in the 3D view. Drag a fingertip to bend the whole finger, a joint to bend
+  up to there, sideways to spread it. **Move hand** and **Turn hand** place the whole hand. The
+  exact degrees of the picked finger are in the panel. Fingers stop where a real one does.
+- **Wrap fingers** closes every finger until it touches your model (the index finger stays for
+  the trigger on a main grip).
+- **Save poses and use them again**: name one, Save, and it's under **My poses** for every gun
+  and item, to use, rename or delete. **Copy pose** / **Paste pose** moves one between grips; the
+  copy is that grip's own, so you can fit it without changing the first.
+- Both hands the same (mirrored), or each its own. The curl sliders are still there for a
+  game pose you only want a little more open or closed.
+- **Hands into a finished pack** (next to Export gun) puts your poses into a pack that has more in
+  it than your map, such as added stocks or mounts, and changes nothing else.
+- Packs carry the pose as finger bones, which H3VR2Lib already reads.
 
 ### Models come in as separate parts
 - **A file with several objects (.fbx, .glb/.gltf, .obj) imports as separate, named parts in one
@@ -24,6 +33,42 @@
 - A Blender .fbx imported as one piece now stands up instead of lying on its side. Maps that
   already have one keep it the way it was, so nothing you turned by hand moves.
 - Pictures an .fbx uses are now packed with a map package.
+
+### Gun Maker
+- **Hold a handguard anywhere along its length**, not only in one place: select the Support grip
+  and press it. Anvil measures the handguard and marks both ends, which you can move; the hand can
+  slide along it, or stay where it took hold. `anvil --grab-lines in.mustard out.mustard` adds it
+  to a finished pack. New in the game too, so try it on one gun first.
+- The Gun and Item Maker windows open taller, at the left of the view, and fold the step list away for
+  a map that has every step done.
+- **Grip angle**: type the real grip's angle and the game turns the hand to it. A grip can also
+  borrow another game gun's hand pose, and grabs your gun has no use for can be switched off.
+- **Turn the hand with the arrow**, for a grip at another angle than the base gun's.
+- **Other grab 1-4** move any other of the base gun's grabs onto your model.
+- The hand on a grip now shows at the angle the game gives it.
+- **Self-loading action** and a **Loading port** point turn a pump base into a semi-auto
+  tube-fed gun.
+- **A magazine's rounds sit inside its own shell** instead of where the base magazine has them.
+  `anvil --fit-rounds in.mustard out.mustard` does it for a finished pack.
+
+### Wearable Maker
+- **Shirt and Pants slots**, for the Clothing+ plugin.
+
+### Footlong levels
+- **Breakable door and window** prefabs, a **sosig raid outfit** option, and number options in
+  the Inspector.
+
+### Models and export
+- **Imported models keep their own shading.** Anvil threw away the normals in glTF, FBX and
+  OBJ files and smoothed every edge under 60° again, so crisp machined parts came out soft
+  and blotchy. On **Auto** at 60° (the default) the file's own normals are now used in the
+  3D view, the light bake, the Footlong packs, the Unity and Blender exports and Roblox
+  model uploads. Flat, Smooth or any other angle still replaces them. Re-export a gun, item
+  or level to get the change. "Edit as mesh" still makes its own.
+- A model's ambient occlusion is exported, so its crevices stay dark in the game.
+
+The new pack options (hand poses, grip angle, self-loading action, rounds, clothing slots,
+breakables) need a current H3VR2Lib.
 
 ## 1.2.5
 
