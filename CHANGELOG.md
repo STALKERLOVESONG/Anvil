@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 ### Your own hand poses (Gun, Item and Wearable Maker)
 - **Edit fingers on the hand.** Select a grip and press it: the game's pose is copied, and dots
