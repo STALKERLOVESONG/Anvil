@@ -108,7 +108,10 @@ impl Doc {
     /// A full PBR material for a textured surface: color, normal map, metal and
     /// roughness (packed the glTF way), and its transparency (cut-out or blended).
     fn material_tex(&mut self, t: &SceneTex, obj_alpha: f32, force_blend: bool) -> usize {
-        let key = format!("tex|{}|{}|{}|{}|{}|{}|{:?}|{}|{:.3}|{:.3}|{:.3}|{force_blend}", t.image, t.normal, t.mr_map, t.occ_map, t.rough_map, t.metal_map, t.tint, t.alpha, t.metal_f, t.rough_f, obj_alpha);
+        let key = format!(
+            "tex|{}|{}|{}|{}|{}|{}|{:?}|{}|{:.3}|{:.3}|{:.3}|{force_blend}",
+            t.image, t.normal, t.mr_map, t.occ_map, t.rough_map, t.metal_map, t.tint, t.alpha, t.metal_f, t.rough_f, obj_alpha
+        );
         if let Some(i) = self.mat_keys.get(&key) {
             return *i;
         }

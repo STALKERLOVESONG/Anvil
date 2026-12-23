@@ -208,7 +208,14 @@ fn profile(c: &Cartridge) -> [(f32, f32); 6] {
     let (r, b) = (c.head / 2.0, c.bullet / 2.0);
     let bottleneck = c.case > c.bullet * 3.0;
     let nose = c.length - c.case;
-    [(0.0, r), (c.case * 0.7, r * if bottleneck { 0.95 } else { 1.0 }), (c.case, if bottleneck { b * 1.12 } else { r }), (c.case + nose * 0.4, b * 0.94), (c.case + nose * 0.85, b * 0.54), (c.length, 0.0)]
+    [
+        (0.0, r),
+        (c.case * 0.7, r * if bottleneck { 0.95 } else { 1.0 }),
+        (c.case, if bottleneck { b * 1.12 } else { r }),
+        (c.case + nose * 0.4, b * 0.94),
+        (c.case + nose * 0.85, b * 0.54),
+        (c.length, 0.0),
+    ]
 }
 
 /// One set of numbers tried by the fit, in the side view (y up, z forward).
@@ -471,14 +478,16 @@ pub fn fit_item(item: &mut Value, gun: Option<&Value>, model: impl Fn(&str) -> O
 /// What a game magazine takes when the item doesn't say.
 fn default_round(base: &str) -> Option<String> {
     let b = base.rsplit('/').next()?;
-    Some(match () {
-        _ if b.starts_with("GPistol_9mm") || b.starts_with("Vz68") || b.starts_with("Sterling") => "RoundType_9x19mmParabellum",
-        _ if b.starts_with("Magazine_PM") || b.starts_with("Magazine_USGI") => "RoundType_556x45mm",
-        _ if b.starts_with("AKMagazine_762x39") => "RoundType_762x39mm",
-        _ if b.starts_with("SCARH_") => "RoundType_762x51mm",
-        _ => return None,
-    }
-    .into())
+    Some(
+        match () {
+            _ if b.starts_with("GPistol_9mm") || b.starts_with("Vz68") || b.starts_with("Sterling") => "RoundType_9x19mmParabellum",
+            _ if b.starts_with("Magazine_PM") || b.starts_with("Magazine_USGI") => "RoundType_556x45mm",
+            _ if b.starts_with("AKMagazine_762x39") => "RoundType_762x39mm",
+            _ if b.starts_with("SCARH_") => "RoundType_762x51mm",
+            _ => return None,
+        }
+        .into(),
+    )
 }
 
 /// Every magazine of a finished pack fitted: the new pack and a line for each. Everything else is kept as it is.
